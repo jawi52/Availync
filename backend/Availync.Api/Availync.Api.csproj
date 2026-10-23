@@ -9,12 +9,17 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.13" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.*">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Availync.Core\Availync.Core.csproj" />
     <ProjectReference Include="..\Availync.Engine\Availync.Engine.csproj" />
     <ProjectReference Include="..\Availync.Data\Availync.Data.csproj" />
+    <ProjectReference Include="..\Availync.Identity\Availync.Identity.csproj" />
   </ItemGroup>
 
 </Project>

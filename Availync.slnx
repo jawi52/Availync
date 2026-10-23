@@ -5,6 +5,7 @@
     <Project Path="backend/Availync.Core/Availync.Core.csproj" />
     <Project Path="backend/Availync.Data/Availync.Data.csproj" />
     <Project Path="backend/Availync.Engine/Availync.Engine.csproj" />
+    <Project Path="backend/Availync.Identity/Availync.Identity.csproj" />
     <Project Path="backend/Availync.Tests/Availync.Tests.csproj" />
   </Folder>
 </Solution>
