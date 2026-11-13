@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using Availync.Api.Dev;
+using Microsoft.EntityFrameworkCore;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
@@ -12,6 +13,8 @@ builder.Services.AddDbContext<Availync.Identity.AvailyncIdentityDbContext>(optio
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 var app = builder.Build();
+
+if (await app.UseDemoSeederAsync(args)) return;
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
