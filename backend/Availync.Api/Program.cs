@@ -1,29 +1,60 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿
+using Availync.Api.Extensions;
+using Availync.Data;
+using Availync.Identity;
+using Microsoft.EntityFrameworkCore;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
-
+// Register MVC controllers and OpenAPI.
 builder.Services.AddControllers();
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
-builder.Services.AddSingleton(new Availync.Data.SqlConnectionFactory(
-    builder.Configuration.GetConnectionString("DefaultConnection")!));
-builder.Services.AddDbContext<Availync.Identity.AvailyncIdentityDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+
+// Register the SQL connection factory exactly once.
+var connectionString =
+    builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException(
+        "Connection string 'DefaultConnection' is missing.");
+
+builder.Services.AddSingleton(
+    new SqlConnectionFactory(connectionString));
+
+// Identity database context.
+builder.Services.AddDbContext<AvailyncIdentityDbContext>(
+    options => options.UseSqlServer(connectionString));
+
+// Register authentication, authorization and supporting services.
+builder.Services.AddAvailyncAuth(
+    builder.Configuration,
+    builder.Environment);
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
+// Handle unexpected errors and HTTP error responses.
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+
+// Redirect HTTP requests to HTTPS.
+app.UseHttpsRedirection();
+
+// Configure the request pipeline.
+app.UseRouting();
+
+app.UseRateLimiter();
+
+app.UseAuthentication();
+app.UseAuthorization();
+
+// OpenAPI is available in development.
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
 
-app.UseHttpsRedirection();
-
-app.UseAuthorization();
-
+// Map API controllers once.
 app.MapControllers();
 
 app.Run();
 
+// Required for integration testing with WebApplicationFactory.
+public partial class Program { }
