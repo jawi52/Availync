@@ -1,38 +1,28 @@
-﻿
-using Availync.Api.Extensions;
-using Availync.Data;
-using Availync.Identity;
+﻿using Availync.Api.Dev;
+using Availync.Api.Marketplace;
 using Microsoft.EntityFrameworkCore;
+var builder = WebApplication.CreateBuilder(args);
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Register MVC controllers and OpenAPI.
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
-
-// Register the SQL connection factory exactly once.
-var connectionString =
-    builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? throw new InvalidOperationException(
-        "Connection string 'DefaultConnection' is missing.");
-
-builder.Services.AddSingleton(
-    new SqlConnectionFactory(connectionString));
-
-// Identity database context.
-builder.Services.AddDbContext<AvailyncIdentityDbContext>(
-    options => options.UseSqlServer(connectionString));
-
-// Register authentication, authorization and supporting services.
-builder.Services.AddAvailyncAuth(
-    builder.Configuration,
-    builder.Environment);
+builder.Services.AddSingleton(new Availync.Data.SqlConnectionFactory(
+    builder.Configuration.GetConnectionString("DefaultConnection")!));
+builder.Services.AddDbContext<Availync.Identity.AvailyncIdentityDbContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+builder.Services.AddMarketplaceServices();
 
 var app = builder.Build();
 
-// Handle unexpected errors and HTTP error responses.
-app.UseExceptionHandler();
-app.UseStatusCodePages();
+if (await app.UseDemoSeederAsync(args)) return;
+
+// Configure the HTTP request pipeline.
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
 
 // Redirect HTTP requests to HTTPS.
 app.UseHttpsRedirection();
