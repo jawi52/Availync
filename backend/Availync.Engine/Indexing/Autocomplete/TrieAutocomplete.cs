@@ -9,7 +9,7 @@ namespace Availync.Engine.Indexing.Autocomplete
     {
         private readonly TrieNode _root = new();
 
-        // Initial local services supported by Availync.
+        // Initial local services supported by Availync alrready in the arr
         private static readonly string[] InitialServices =
         {
             "AC Repair",

@@ -10,7 +10,7 @@ namespace Availync.Engine.Indexing.Autocomplete
 
         //bcz we are making in the tree it can differentiate between car cart so that's why we used a bool to control it.
         public bool IsEndOfWord { get; set; }
-
+        
         public string? StoredWord { get; set; }
     }
 }
