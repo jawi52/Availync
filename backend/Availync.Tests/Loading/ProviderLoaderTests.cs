@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace Availync.Tests.Loading;
 
+[Collection("DatabaseIntegrationTests")]
 public class ProviderLoaderTests : IAsyncLifetime
 {
     private readonly string _connectionString;

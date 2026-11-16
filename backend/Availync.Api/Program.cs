@@ -1,4 +1,5 @@
 ﻿using Availync.Api.Dev;
+using Availync.Api.Marketplace;
 using Microsoft.EntityFrameworkCore;
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,6 +12,7 @@ builder.Services.AddSingleton(new Availync.Data.SqlConnectionFactory(
     builder.Configuration.GetConnectionString("DefaultConnection")!));
 builder.Services.AddDbContext<Availync.Identity.AvailyncIdentityDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+builder.Services.AddMarketplaceServices();
 
 var app = builder.Build();
 
