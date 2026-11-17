@@ -1,7 +1,6 @@
 ﻿using Availync.Api.Dev;
 using Availync.Api.Marketplace;
 using Microsoft.EntityFrameworkCore;
-var builder = WebApplication.CreateBuilder(args);
 
 var builder = WebApplication.CreateBuilder(args);
 
