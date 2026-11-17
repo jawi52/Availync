@@ -3,10 +3,10 @@ using Availync.Api.Marketplace;
 using Microsoft.EntityFrameworkCore;
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
+var builder = WebApplication.CreateBuilder(args);
 
+// Register MVC controllers and OpenAPI.
 builder.Services.AddControllers();
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 builder.Services.AddSingleton(new Availync.Data.SqlConnectionFactory(
     builder.Configuration.GetConnectionString("DefaultConnection")!));
@@ -24,11 +24,27 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+// Redirect HTTP requests to HTTPS.
 app.UseHttpsRedirection();
 
+// Configure the request pipeline.
+app.UseRouting();
+
+app.UseRateLimiter();
+
+app.UseAuthentication();
 app.UseAuthorization();
 
+// OpenAPI is available in development.
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
+
+// Map API controllers once.
 app.MapControllers();
 
 app.Run();
 
+// Required for integration testing with WebApplicationFactory.
+public partial class Program { }
