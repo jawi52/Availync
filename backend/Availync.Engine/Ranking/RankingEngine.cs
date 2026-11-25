@@ -1,6 +1,7 @@
 using System.Globalization;
 using Availync.Core.Contracts;
 using Availync.Core.Models;
+using Availync.Engine.Spatial;
 
 namespace Availync.Engine.Ranking;
 
@@ -26,6 +27,13 @@ public class RankingEngine : IRankingEngine
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(candidates);
 
+        // Uzair's Haversine throws on invalid coordinates. Checking the customer's point once,
+        // OUTSIDE the loop, means a bad request fails loudly (U2 will turn it into a 400 error)
+        // instead of silently skipping every provider. Distance from a point to itself is 0.
+        HaversineDistance.CalculateKm(
+            query.CustomerLatitude, query.CustomerLongitude,
+            query.CustomerLatitude, query.CustomerLongitude);
+
         var response = new SearchResponse();
         var scored = new List<(RankedCandidate Key, ProviderMatch Match)>();
 
@@ -37,8 +45,18 @@ public class RankingEngine : IRankingEngine
             var status = BudgetClassifier.Classify(listing, query.Budget);
             if (status == BudgetStatus.OverBudget) continue; // not a valid match
 
-            double distance = TempHaversine.DistanceKm(
-                query.CustomerLatitude, query.CustomerLongitude, p.Latitude, p.Longitude);
+            // One provider with invalid stored coordinates must not break everyone's search,
+            // so only that provider is skipped.
+            double distance;
+            try
+            {
+                distance = HaversineDistance.CalculateKm(
+                    query.CustomerLatitude, query.CustomerLongitude, p.Latitude, p.Longitude);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                continue;
+            }
 
             int extraSkills = listing.SkillIds.Count(id => !query.RequiredSkillIds.Contains(id));
 
