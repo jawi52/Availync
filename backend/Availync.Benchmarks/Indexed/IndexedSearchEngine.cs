@@ -266,37 +266,15 @@ public class IndexedSearchEngine : IRankingEngine
         return false;
     }
 
-    private static (BudgetStatus Status, bool PassesFilter) EvaluateBudget(ProviderServiceListing service, decimal? budget)
+    private static (BudgetStatus Status, bool PassesFilter) EvaluateBudget(
+        ProviderServiceListing service, decimal? budget)
     {
-        if (service.PriceModel == PricingModel.Quote)
-            return (BudgetStatus.QuoteRequired, true);
+        // Keep benchmark ranking semantics identical to the production ranking engine
+        // and the naive baseline. Starting and Hourly prices can increase at final
+        // pricing, so the shared classifier marks them as potentially within budget.
+        BudgetStatus status =
+            Availync.Engine.Ranking.BudgetClassifier.Classify(service, budget);
 
-        if (!budget.HasValue)
-            return (BudgetStatus.WithinBudget, true);
-
-        decimal price = service.PriceAmount ?? 0m;
-
-        if (service.PriceModel == PricingModel.Fixed)
-        {
-            return price <= budget.Value
-                ? (BudgetStatus.WithinBudget, true)
-                : (BudgetStatus.OverBudget, false);
-        }
-
-        if (service.PriceModel == PricingModel.Starting)
-        {
-            return price <= budget.Value
-                ? (BudgetStatus.PotentiallyWithinBudget, true)
-                : (BudgetStatus.OverBudget, false);
-        }
-
-        if (service.PriceModel == PricingModel.Hourly)
-        {
-            return price <= budget.Value
-                ? (BudgetStatus.WithinBudget, true)
-                : (BudgetStatus.OverBudget, false);
-        }
-
-        return (BudgetStatus.QuoteRequired, true);
+        return (status, status != BudgetStatus.OverBudget);
     }
 }

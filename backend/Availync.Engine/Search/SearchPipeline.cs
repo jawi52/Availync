@@ -15,13 +15,14 @@ namespace Availync.Engine.Search;
 public sealed record SearchPipelineOptions
 {
     /// <summary>Same order as the project guide and the naive baseline.</summary>
-    public static readonly IReadOnlyList<SearchConstraint> DefaultFilterOrder = new[]
-    {
-        SearchConstraint.Availability,
-        SearchConstraint.MinRating,
-        SearchConstraint.MinExperience,
-        SearchConstraint.Budget
-    };
+    public static readonly IReadOnlyList<SearchConstraint> DefaultFilterOrder =
+        Array.AsReadOnly(new[]
+        {
+            SearchConstraint.Availability,
+            SearchConstraint.MinRating,
+            SearchConstraint.MinExperience,
+            SearchConstraint.Budget
+        });
 
     public IReadOnlyList<SearchConstraint> FilterOrder { get; init; } = DefaultFilterOrder;
 
@@ -198,14 +199,17 @@ public sealed class SearchPipeline
             return errors;
         }
 
-        if (overrides.SearchRadiusKm is { } radius && radius < query.SearchRadiusKm)
-            errors.Add("SearchRadiusKm can only be increased when relaxing a search.");
+        if (overrides.SearchRadiusKm is { } radius)
+        {
+            if (!double.IsFinite(radius) || radius <= query.SearchRadiusKm)
+                errors.Add("SearchRadiusKm can only be increased when relaxing a search.");
+        }
 
         if (overrides.MinRating is { } minRating)
         {
             if (query.MinRating is null)
                 errors.Add("MinRating cannot be relaxed because the original search had no minimum rating.");
-            else if (minRating > query.MinRating.Value)
+            else if (!double.IsFinite(minRating) || minRating >= query.MinRating.Value)
                 errors.Add("MinRating can only be lowered when relaxing a search.");
         }
 
@@ -213,7 +217,7 @@ public sealed class SearchPipeline
         {
             if (query.Budget is null)
                 errors.Add("Budget cannot be relaxed because the original search had no budget.");
-            else if (budget < query.Budget.Value)
+            else if (budget <= query.Budget.Value)
                 errors.Add("Budget can only be increased when relaxing a search.");
         }
 
