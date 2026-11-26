@@ -1,0 +1,184 @@
+using Availync.Core.Contracts;
+using Availync.Core.Models;
+using Availync.Engine.Indexing;
+using Availync.Engine.Ranking;
+using Availync.Engine.Spatial;
+
+namespace Availync.Engine.Search;
+
+/// <summary>
+/// The order of the filters that run AFTER the three index-backed stages
+/// (Category, Skills, Location, which always come first).
+/// All four are AND filters, so the final result is the same in any order.
+/// Only the funnel numbers and the amount of work change. We have NOT measured which order is fastest.
+/// </summary>
+public sealed record SearchPipelineOptions
+{
+    /// <summary>Same order as the project guide and the naive baseline.</summary>
+    public static readonly IReadOnlyList<SearchConstraint> DefaultFilterOrder = new[]
+    {
+        SearchConstraint.Availability,
+        SearchConstraint.MinRating,
+        SearchConstraint.MinExperience,
+        SearchConstraint.Budget
+    };
+
+    public IReadOnlyList<SearchConstraint> FilterOrder { get; init; } = DefaultFilterOrder;
+
+    public void Validate()
+    {
+        var expected = DefaultFilterOrder.ToHashSet();
+        if (FilterOrder is null || FilterOrder.Count != expected.Count || !expected.SetEquals(FilterOrder))
+            throw new ArgumentException(
+                "FilterOrder must contain Availability, MinRating, MinExperience and Budget exactly once each.");
+    }
+}
+
+/// <summary>
+/// The search pipeline: validate, index candidates, spatial candidates, exact distance check,
+/// then the configurable filters, then ranking and Top-K.
+///
+/// It keeps no state, so many searches can run at once as long as each reads one SearchSnapshot.
+/// Funnel counts are CUMULATIVE: each number is how many providers are left after that stage.
+/// </summary>
+public sealed class SearchPipeline
+{
+    private readonly IAvailabilityChecker _availability;
+    private readonly IRankingEngine _ranker;
+    private readonly IReadOnlyList<SearchConstraint> _filterOrder;
+
+    public SearchPipeline(
+        IAvailabilityChecker availability,
+        IRankingEngine ranker,
+        SearchPipelineOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(availability);
+        ArgumentNullException.ThrowIfNull(ranker);
+
+        var opts = options ?? new SearchPipelineOptions();
+        opts.Validate();
+
+        _availability = availability;
+        _ranker = ranker;
+        _filterOrder = opts.FilterOrder.ToArray(); // private copy: the caller cannot change it later
+    }
+
+    /// <summary>Runs one exact search. The query is only read, never changed.</summary>
+    public SearchOutcome Search(SearchSnapshot snapshot, SearchQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(query);
+
+        // Stage 0: validate. A bad query stops here, before any index is touched.
+        var errors = SearchQueryValidator.Validate(query);
+        if (errors.Count > 0)
+            return new SearchOutcome { ValidationErrors = errors };
+
+        var funnel = new List<StageCount>();
+
+        // Stage 1: category (hash lookup in the service index).
+        var ids = snapshot.ServiceIndex.GetCandidates(query.CategoryId, new HashSet<int>());
+        funnel.Add(new StageCount(nameof(SearchConstraint.Category), ids.Count));
+
+        // Stage 2: skills (intersection of the per-skill sets). Skipped when no skills were asked for.
+        if (query.RequiredSkillIds.Count > 0)
+        {
+            ids = snapshot.ServiceIndex.GetCandidates(query.CategoryId, query.RequiredSkillIds);
+            funnel.Add(new StageCount(nameof(SearchConstraint.Skills), ids.Count));
+        }
+
+        // Stage 3: location = grid lookup (fast, may include false positives) + exact two-radius check.
+        var located = FindLocated(snapshot, query, ids);
+        funnel.Add(new StageCount(nameof(SearchConstraint.Location), located.Count));
+
+        // Stage 4+: the configurable filters. Constraints the customer did not set are skipped.
+        var survivors = located;
+        foreach (var constraint in _filterOrder)
+        {
+            var filter = BuildFilter(constraint, query);
+            if (filter is null) continue;
+
+            survivors = survivors.Where(filter).ToList();
+            funnel.Add(new StageCount(constraint.ToString(), survivors.Count));
+        }
+
+        // Final stage: rank the survivors and keep the best K (U1).
+        var ranked = _ranker.Search(query, survivors);
+        var hits = ranked.Results
+            .Select(match => new SearchHit(match, Array.Empty<string>()))
+            .ToList();
+
+        return new SearchOutcome { Hits = hits, Funnel = funnel };
+    }
+
+    private static List<Provider> FindLocated(SearchSnapshot snapshot, SearchQuery query, HashSet<int> ids)
+    {
+        // The grid is queried with the CUSTOMER's radius. The provider's own radius can only
+        // remove more providers, so it is applied in the exact check below.
+        var nearby = snapshot.SpatialIndex.QueryRadius(
+            query.CustomerLatitude, query.CustomerLongitude, query.SearchRadiusKm);
+
+        // Intersect by walking the smaller set and checking membership in the larger one.
+        var (small, large) = ids.Count <= nearby.Count ? (ids, nearby) : (nearby, ids);
+
+        var result = new List<Provider>();
+        foreach (var id in small)
+        {
+            if (!large.Contains(id)) continue;
+            if (!snapshot.Providers.TryGetValue(id, out var provider)) continue;
+
+            try
+            {
+                if (GeographicEligibility.IsEligible(
+                        query.CustomerLatitude, query.CustomerLongitude, query.SearchRadiusKm,
+                        provider.Latitude, provider.Longitude, provider.ServiceRadiusKm, out _))
+                {
+                    result.Add(provider);
+                }
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // Bad stored coordinates or radius: skip only this provider, not the whole search.
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Returns the test for one constraint, or null when the customer did not set it.</summary>
+    private Func<Provider, bool>? BuildFilter(SearchConstraint constraint, SearchQuery query)
+    {
+        switch (constraint)
+        {
+            case SearchConstraint.Availability:
+                if (query.RequestedStartUtc is { } start && query.RequestedEndUtc is { } end)
+                    return provider => _availability.IsAvailable(provider, start, end);
+                return null;
+
+            case SearchConstraint.MinRating:
+                // A provider with no reviews has RatingAvg 0, so it fails any minimum above 0.
+                if (query.MinRating is { } minRating)
+                    return provider => provider.RatingAvg >= minRating;
+                return null;
+
+            case SearchConstraint.MinExperience:
+                // Unknown (null) claimed experience counts as 0 years.
+                if (query.MinExperienceYears is { } minYears)
+                    return provider => (provider.ClaimedExperienceYears ?? 0) >= minYears;
+                return null;
+
+            case SearchConstraint.Budget:
+                // OverBudget is removed. QuoteRequired and PotentiallyWithinBudget stay.
+                if (query.Budget is { } budget)
+                {
+                    return provider =>
+                        provider.Services.TryGetValue(query.CategoryId, out var listing)
+                        && BudgetClassifier.Classify(listing, budget) != BudgetStatus.OverBudget;
+                }
+                return null;
+
+            default:
+                return null;
+        }
+    }
+}
