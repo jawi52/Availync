@@ -36,6 +36,9 @@ public record RankingWeights
     public void Validate()
     {
         double[] weights = { Skill, Distance, Rating, CompletedJobs, Experience, Budget };
+        if (weights.Any(w => !double.IsFinite(w)))
+            throw new ArgumentException("Ranking weights must all be finite numbers.");
+
         if (weights.Any(w => w < 0))
             throw new ArgumentException("Ranking weights must not be negative.");
 
@@ -43,10 +46,26 @@ public record RankingWeights
         if (Math.Abs(WeightSum - 1.0) > 1e-9)
             throw new ArgumentException($"Ranking weights must sum to 1, but sum to {WeightSum}.");
 
+        if (!double.IsFinite(GlobalMeanRating) || !double.IsFinite(PriorStrength))
+            throw new ArgumentException("GlobalMeanRating and PriorStrength must be finite numbers.");
+
         if (PriorStrength < 0 || ExtraSkillsCap <= 0 || CompletedJobsCap <= 0 || ExperienceCapYears <= 0)
             throw new ArgumentException("Caps must be positive and PriorStrength must not be negative.");
 
         if (GlobalMeanRating < 1 || GlobalMeanRating > 5)
             throw new ArgumentException("GlobalMeanRating must be between 1 and 5.");
+
+        double[] budgetScores =
+        {
+            WithinBudgetScore,
+            PotentiallyWithinBudgetScore,
+            QuoteRequiredScore
+        };
+
+        if (budgetScores.Any(score => !double.IsFinite(score)))
+            throw new ArgumentException("Budget scoring values must all be finite numbers.");
+
+        if (budgetScores.Any(score => score < 0 || score > 1))
+            throw new ArgumentException("Budget scores must be between 0 and 1.");
     }
 }

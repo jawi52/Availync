@@ -1,4 +1,3 @@
-
 using Availync.Core.Models;
 
 namespace Availync.Engine.Indexing;
@@ -72,10 +71,18 @@ public static class SearchQueryValidator
             errors.Add(
                 "RequestedStartUtc and RequestedEndUtc must either both be supplied or both be omitted.");
         }
-        else if (hasStart &&
-                 query.RequestedEndUtc!.Value <= query.RequestedStartUtc!.Value)
+        else if (query.RequestedStartUtc is { } start &&
+                 query.RequestedEndUtc is { } end)
         {
-            errors.Add("RequestedEndUtc must be later than RequestedStartUtc.");
+            if (start.Kind != DateTimeKind.Utc ||
+                end.Kind != DateTimeKind.Utc)
+            {
+                errors.Add(
+                    "RequestedStartUtc and RequestedEndUtc must have DateTimeKind.Utc.");
+            }
+
+            if (end <= start)
+                errors.Add("RequestedEndUtc must be later than RequestedStartUtc.");
         }
 
         return errors;
