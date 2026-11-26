@@ -25,6 +25,13 @@ public sealed record SearchPipelineOptions
 
     public IReadOnlyList<SearchConstraint> FilterOrder { get; init; } = DefaultFilterOrder;
 
+    /// <summary>
+    /// When true, each constraint is also tested ALONE against the category candidates.
+    /// This costs one extra pass per active constraint (availability is the expensive one),
+    /// so callers that only need the results can switch it off.
+    /// </summary>
+    public bool ComputeIndependentCounts { get; init; } = true;
+
     public void Validate()
     {
         var expected = DefaultFilterOrder.ToHashSet();
@@ -40,12 +47,14 @@ public sealed record SearchPipelineOptions
 ///
 /// It keeps no state, so many searches can run at once as long as each reads one SearchSnapshot.
 /// Funnel counts are CUMULATIVE: each number is how many providers are left after that stage.
+/// Independent counts test each constraint ALONE against the category candidates.
 /// </summary>
 public sealed class SearchPipeline
 {
     private readonly IAvailabilityChecker _availability;
     private readonly IRankingEngine _ranker;
     private readonly IReadOnlyList<SearchConstraint> _filterOrder;
+    private readonly bool _computeIndependentCounts;
 
     public SearchPipeline(
         IAvailabilityChecker availability,
@@ -61,6 +70,7 @@ public sealed class SearchPipeline
         _availability = availability;
         _ranker = ranker;
         _filterOrder = opts.FilterOrder.ToArray(); // private copy: the caller cannot change it later
+        _computeIndependentCounts = opts.ComputeIndependentCounts;
     }
 
     /// <summary>Runs one exact search. The query is only read, never changed.</summary>
@@ -77,10 +87,11 @@ public sealed class SearchPipeline
         var funnel = new List<StageCount>();
 
         // Stage 1: category (hash lookup in the service index).
-        var ids = snapshot.ServiceIndex.GetCandidates(query.CategoryId, new HashSet<int>());
-        funnel.Add(new StageCount(nameof(SearchConstraint.Category), ids.Count));
+        var categoryIds = snapshot.ServiceIndex.GetCandidates(query.CategoryId, new HashSet<int>());
+        funnel.Add(new StageCount(nameof(SearchConstraint.Category), categoryIds.Count));
 
         // Stage 2: skills (intersection of the per-skill sets). Skipped when no skills were asked for.
+        var ids = categoryIds;
         if (query.RequiredSkillIds.Count > 0)
         {
             ids = snapshot.ServiceIndex.GetCandidates(query.CategoryId, query.RequiredSkillIds);
@@ -108,7 +119,50 @@ public sealed class SearchPipeline
             .Select(match => new SearchHit(match, Array.Empty<string>()))
             .ToList();
 
-        return new SearchOutcome { Hits = hits, Funnel = funnel };
+        var independent = _computeIndependentCounts
+            ? CountIndependently(snapshot, query, categoryIds)
+            : new List<IndependentCount>();
+
+        return new SearchOutcome { Hits = hits, Funnel = funnel, IndependentCounts = independent };
+    }
+
+    /// <summary>
+    /// Tests each active constraint ALONE against every provider in the category.
+    /// The result does not depend on the filter order, which is the point.
+    /// </summary>
+    private List<IndependentCount> CountIndependently(
+        SearchSnapshot snapshot, SearchQuery query, HashSet<int> categoryIds)
+    {
+        var counts = new List<IndependentCount>
+        {
+            new(SearchConstraint.Category, categoryIds.Count)
+        };
+
+        if (query.RequiredSkillIds.Count > 0)
+        {
+            int withSkills = snapshot.ServiceIndex.GetCandidates(query.CategoryId, query.RequiredSkillIds).Count;
+            counts.Add(new(SearchConstraint.Skills, withSkills));
+        }
+
+        // Same location code as the funnel, but over the whole category and not only the survivors.
+        counts.Add(new(SearchConstraint.Location, FindLocated(snapshot, query, categoryIds).Count));
+
+        var categoryProviders = new List<Provider>();
+        foreach (var id in categoryIds)
+        {
+            if (snapshot.Providers.TryGetValue(id, out var provider))
+                categoryProviders.Add(provider);
+        }
+
+        // Fixed order, so the output does not change when the filter order changes.
+        foreach (var constraint in SearchPipelineOptions.DefaultFilterOrder)
+        {
+            var filter = BuildFilter(constraint, query);
+            if (filter is null) continue;
+            counts.Add(new(constraint, categoryProviders.Count(filter)));
+        }
+
+        return counts;
     }
 
     private static List<Provider> FindLocated(SearchSnapshot snapshot, SearchQuery query, HashSet<int> ids)

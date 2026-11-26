@@ -184,7 +184,9 @@ public class SearchPipelineTests
         var (snapshot, firstFake) = Scenario();
         var (_, lastFake) = Scenario();
 
-        new SearchPipeline(firstFake, new RankingEngine()).Search(snapshot, FullQuery());
+        // Independent counts are switched off: they would add their own availability checks.
+        new SearchPipeline(firstFake, new RankingEngine(),
+            new SearchPipelineOptions { ComputeIndependentCounts = false }).Search(snapshot, FullQuery());
 
         var availabilityLast = new SearchPipelineOptions
         {
@@ -192,14 +194,14 @@ public class SearchPipelineTests
             {
                 SearchConstraint.Budget, SearchConstraint.MinExperience,
                 SearchConstraint.MinRating, SearchConstraint.Availability
-            }
+            },
+            ComputeIndependentCounts = false
         };
         new SearchPipeline(lastFake, new RankingEngine(), availabilityLast).Search(snapshot, FullQuery());
 
         Assert.Equal(5, firstFake.Calls); // everyone who passed Location
         Assert.Equal(2, lastFake.Calls);  // only those who passed Budget, experience and rating
     }
-
     [Fact]
     public void Availability_is_not_asked_when_no_time_window_is_given()
     {
