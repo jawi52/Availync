@@ -1,6 +1,7 @@
 using Availync.Benchmarks.Baseline;
 using Availync.Core.Contracts;
 using Availync.Core.Models;
+using Availync.Engine.Ranking;
 using Availync.Engine.Spatial;
 
 namespace Availync.Benchmarks.Indexed;
@@ -268,35 +269,7 @@ public class IndexedSearchEngine : IRankingEngine
 
     private static (BudgetStatus Status, bool PassesFilter) EvaluateBudget(ProviderServiceListing service, decimal? budget)
     {
-        if (service.PriceModel == PricingModel.Quote)
-            return (BudgetStatus.QuoteRequired, true);
-
-        if (!budget.HasValue)
-            return (BudgetStatus.WithinBudget, true);
-
-        decimal price = service.PriceAmount ?? 0m;
-
-        if (service.PriceModel == PricingModel.Fixed)
-        {
-            return price <= budget.Value
-                ? (BudgetStatus.WithinBudget, true)
-                : (BudgetStatus.OverBudget, false);
-        }
-
-        if (service.PriceModel == PricingModel.Starting)
-        {
-            return price <= budget.Value
-                ? (BudgetStatus.PotentiallyWithinBudget, true)
-                : (BudgetStatus.OverBudget, false);
-        }
-
-        if (service.PriceModel == PricingModel.Hourly)
-        {
-            return price <= budget.Value
-                ? (BudgetStatus.WithinBudget, true)
-                : (BudgetStatus.OverBudget, false);
-        }
-
-        return (BudgetStatus.QuoteRequired, true);
+        var status = BudgetClassifier.Classify(service, budget);
+        return (status, status != BudgetStatus.OverBudget);
     }
 }
