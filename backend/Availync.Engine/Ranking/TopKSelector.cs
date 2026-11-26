@@ -2,7 +2,7 @@ namespace Availync.Engine.Ranking;
 
 /// <summary>What the heap needs in order to compare two providers.</summary>
 public record RankedCandidate(int ProviderId, double Score, double DistanceKm, int CompletedJobs);
-
+//
 /// <summary>
 /// Total order, best first. Compare(a, b) &lt; 0 means "a is better than b".
 /// Tie-break: score desc, distance asc, completed jobs desc, provider id asc.
