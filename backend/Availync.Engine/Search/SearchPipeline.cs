@@ -32,12 +32,28 @@ public sealed record SearchPipelineOptions
     /// </summary>
     public bool ComputeIndependentCounts { get; init; } = true;
 
+    /// <summary>Step sizes and caps for relaxation suggestions.</summary>
+    public RelaxationOptions Relaxation { get; init; } = new();
+
+    /// <summary>
+    /// Relaxation suggestions are computed only when the search returned at most this many hits.
+    /// 0 means "only when there are no results". -1 turns suggestions off.
+    /// </summary>
+    public int SuggestRelaxationsWhenHitsAtMost { get; init; } = 0;
+
     public void Validate()
     {
         var expected = DefaultFilterOrder.ToHashSet();
         if (FilterOrder is null || FilterOrder.Count != expected.Count || !expected.SetEquals(FilterOrder))
             throw new ArgumentException(
                 "FilterOrder must contain Availability, MinRating, MinExperience and Budget exactly once each.");
+
+        if (Relaxation is null)
+            throw new ArgumentException("Relaxation options are required.");
+        Relaxation.Validate();
+
+        if (SuggestRelaxationsWhenHitsAtMost < -1)
+            throw new ArgumentException("SuggestRelaxationsWhenHitsAtMost must be -1 or higher.");
     }
 }
 
@@ -55,6 +71,8 @@ public sealed class SearchPipeline
     private readonly IRankingEngine _ranker;
     private readonly IReadOnlyList<SearchConstraint> _filterOrder;
     private readonly bool _computeIndependentCounts;
+    private readonly int _suggestWhenHitsAtMost;
+    private readonly RelaxationFinder _relaxationFinder;
 
     public SearchPipeline(
         IAvailabilityChecker availability,
@@ -71,7 +89,13 @@ public sealed class SearchPipeline
         _ranker = ranker;
         _filterOrder = opts.FilterOrder.ToArray(); // private copy: the caller cannot change it later
         _computeIndependentCounts = opts.ComputeIndependentCounts;
+        _suggestWhenHitsAtMost = opts.SuggestRelaxationsWhenHitsAtMost;
+        _relaxationFinder = new RelaxationFinder(CountMatches, opts.Relaxation);
     }
+
+    /// <summary>What the retrieval and filter stages produced, before ranking.</summary>
+    private sealed record StageResult(
+        List<StageCount> Funnel, HashSet<int> CategoryIds, List<Provider> Survivors);
 
     /// <summary>Runs one exact search. The query is only read, never changed.</summary>
     public SearchOutcome Search(SearchSnapshot snapshot, SearchQuery query)
@@ -84,6 +108,39 @@ public sealed class SearchPipeline
         if (errors.Count > 0)
             return new SearchOutcome { ValidationErrors = errors };
 
+        var stages = RunStages(snapshot, query);
+
+        // Final stage: rank the survivors and keep the best K (U1).
+        var ranked = _ranker.Search(query, stages.Survivors);
+        var hits = ranked.Results
+            .Select(match => new SearchHit(match, Array.Empty<string>()))
+            .ToList();
+
+        var independent = _computeIndependentCounts
+            ? CountIndependently(snapshot, query, stages.CategoryIds)
+            : new List<IndependentCount>();
+
+        // Explain an empty result using both views of the counts.
+        var diagnosis = SearchDiagnoser.Diagnose(query, stages.Funnel, independent, hits.Count);
+
+        // Suggest loosenings only for weak searches. Suggestions are never applied automatically.
+        IReadOnlyList<RelaxationSuggestion> suggestions = hits.Count <= _suggestWhenHitsAtMost
+            ? _relaxationFinder.Suggest(snapshot, query)
+            : Array.Empty<RelaxationSuggestion>();
+
+        return new SearchOutcome
+        {
+            Hits = hits,
+            Funnel = stages.Funnel,
+            IndependentCounts = independent,
+            Diagnosis = diagnosis,
+            Suggestions = suggestions
+        };
+    }
+
+    /// <summary>Stages 1 to 4+: category, skills, location, then the configurable filters.</summary>
+    private StageResult RunStages(SearchSnapshot snapshot, SearchQuery query)
+    {
         var funnel = new List<StageCount>();
 
         // Stage 1: category (hash lookup in the service index).
@@ -113,27 +170,12 @@ public sealed class SearchPipeline
             funnel.Add(new StageCount(constraint.ToString(), survivors.Count));
         }
 
-        // Final stage: rank the survivors and keep the best K (U1).
-        var ranked = _ranker.Search(query, survivors);
-        var hits = ranked.Results
-            .Select(match => new SearchHit(match, Array.Empty<string>()))
-            .ToList();
-
-        var independent = _computeIndependentCounts
-            ? CountIndependently(snapshot, query, categoryIds)
-            : new List<IndependentCount>();
-
-        // Explain an empty result using both views of the counts.
-        var diagnosis = SearchDiagnoser.Diagnose(query, funnel, independent, hits.Count);
-
-        return new SearchOutcome
-        {
-            Hits = hits,
-            Funnel = funnel,
-            IndependentCounts = independent,
-            Diagnosis = diagnosis
-        };
+        return new StageResult(funnel, categoryIds, survivors);
     }
+
+    /// <summary>How many providers pass every filter. Used by relaxation trials (no ranking needed).</summary>
+    private int CountMatches(SearchSnapshot snapshot, SearchQuery query) =>
+        RunStages(snapshot, query).Survivors.Count;
 
     /// <summary>
     /// Tests each active constraint ALONE against every provider in the category.
