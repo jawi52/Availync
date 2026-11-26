@@ -123,7 +123,16 @@ public sealed class SearchPipeline
             ? CountIndependently(snapshot, query, categoryIds)
             : new List<IndependentCount>();
 
-        return new SearchOutcome { Hits = hits, Funnel = funnel, IndependentCounts = independent };
+        // Explain an empty result using both views of the counts.
+        var diagnosis = SearchDiagnoser.Diagnose(query, funnel, independent, hits.Count);
+
+        return new SearchOutcome
+        {
+            Hits = hits,
+            Funnel = funnel,
+            IndependentCounts = independent,
+            Diagnosis = diagnosis
+        };
     }
 
     /// <summary>
