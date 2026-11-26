@@ -258,7 +258,9 @@ public class NaiveBaselineSearch : IRankingEngine
             budgetStatus switch
             {
                 BudgetStatus.WithinBudget => $"Within budget ({service.PriceModel}: PKR {service.PriceAmount:N0})",
-                BudgetStatus.PotentiallyWithinBudget => $"Starting from PKR {service.PriceAmount:N0}",
+                BudgetStatus.PotentiallyWithinBudget => service.PriceModel == PricingModel.Hourly
+                    ? $"Hourly rate (PKR {service.PriceAmount:N0}/hr) fits budget"
+                    : $"Starting from PKR {service.PriceAmount:N0}",
                 BudgetStatus.QuoteRequired => "Custom quote required",
                 _ => "Price exceeds requested budget"
             }

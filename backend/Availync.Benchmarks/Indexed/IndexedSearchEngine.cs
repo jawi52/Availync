@@ -1,6 +1,7 @@
 using Availync.Benchmarks.Baseline;
 using Availync.Core.Contracts;
 using Availync.Core.Models;
+using Availync.Engine.Ranking;
 using Availync.Engine.Spatial;
 
 namespace Availync.Benchmarks.Indexed;
