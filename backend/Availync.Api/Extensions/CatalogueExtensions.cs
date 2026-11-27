@@ -1,4 +1,3 @@
-
 using Availync.Api.Services;
 using Availync.Data;
 using Availync.Data.Catalogue;
@@ -22,7 +21,20 @@ public static class CatalogueExtensions
         services.TryAddScoped<
             IProviderIndexRefresher,
             NoOpProviderIndexRefresher>();
-        services.AddScoped<IProviderCatalogueRepository, ProviderCatalogueRepository>();
+
+        services.AddScoped<
+            IProviderCatalogueRepository,
+            ProviderCatalogueRepository>();
+
+        services.AddScoped<
+            IProviderListingRepository,
+            ProviderListingRepository>();
+        services.AddScoped<
+            IProviderPortfolioRepository,
+            ProviderPortfolioRepository>();
+        services.AddScoped<
+            IPublicProviderProfileRepository,
+            PublicProviderProfileRepository>();
 
         return services;
     }
