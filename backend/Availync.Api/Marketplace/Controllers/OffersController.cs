@@ -1,4 +1,4 @@
-using Availync.Api.Marketplace.Common;
+using Availync.Api.Auth;
 using Availync.Data.Marketplace;
 using Availync.Data.Marketplace.StateMachines;
 using Microsoft.AspNetCore.Authorization;
