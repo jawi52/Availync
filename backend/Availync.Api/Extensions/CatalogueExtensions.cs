@@ -1,4 +1,5 @@
 using Availync.Api.Services;
+using Availync.Data;
 using Availync.Data.Catalogue;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -9,6 +10,10 @@ public static class CatalogueExtensions
     public static IServiceCollection AddAvailyncCatalogue(
         this IServiceCollection services)
     {
+        services.TryAddSingleton<ISqlConnectionFactory>(
+            serviceProvider =>
+                serviceProvider.GetRequiredService<SqlConnectionFactory>());
+
         services.AddScoped<
             ICatalogueNameRepository,
             CatalogueNameRepository>();
@@ -16,6 +21,20 @@ public static class CatalogueExtensions
         services.TryAddScoped<
             IProviderIndexRefresher,
             NoOpProviderIndexRefresher>();
+
+        services.AddScoped<
+            IProviderCatalogueRepository,
+            ProviderCatalogueRepository>();
+
+        services.AddScoped<
+            IProviderListingRepository,
+            ProviderListingRepository>();
+        services.AddScoped<
+            IProviderPortfolioRepository,
+            ProviderPortfolioRepository>();
+        services.AddScoped<
+            IPublicProviderProfileRepository,
+            PublicProviderProfileRepository>();
 
         return services;
     }
