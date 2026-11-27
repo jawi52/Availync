@@ -35,6 +35,8 @@ builder.Services.AddAvailyncAuth(
 // provider-index refresher.
 builder.Services.AddAvailyncCatalogue();
 
+builder.Services.AddAvailyncAvailability();
+
 var app = builder.Build();
 
 if (await app.UseDemoSeederAsync(args))
