@@ -1,4 +1,5 @@
 ﻿using Availync.Api.Dev;
+using Availync.Api.Extensions;
 using Availync.Api.Marketplace;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,26 +8,48 @@ var builder = WebApplication.CreateBuilder(args);
 // Register MVC controllers and OpenAPI.
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
-builder.Services.AddSingleton(new Availync.Data.SqlConnectionFactory(
-    builder.Configuration.GetConnectionString("DefaultConnection")!));
-builder.Services.AddDbContext<Availync.Identity.AvailyncIdentityDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+
+// Register the concrete SQL connection factory.
+builder.Services.AddSingleton(
+    new Availync.Data.SqlConnectionFactory(
+        builder.Configuration.GetConnectionString("DefaultConnection")
+        ?? throw new InvalidOperationException(
+            "ConnectionStrings:DefaultConnection is not configured.")));
+
+// Identity database.
+builder.Services.AddDbContext<
+    Availync.Identity.AvailyncIdentityDbContext>(
+    options =>
+        options.UseSqlServer(
+            builder.Configuration.GetConnectionString("DefaultConnection")));
+
+// Register marketplace services.
 builder.Services.AddMarketplaceServices();
+
+// Register authentication and authorization.
+builder.Services.AddAvailyncAuth(
+    builder.Configuration,
+    builder.Environment);
+
+// Register catalogue repositories and the temporary
+// provider-index refresher.
+builder.Services.AddAvailyncCatalogue();
 
 var app = builder.Build();
 
-if (await app.UseDemoSeederAsync(args)) return;
+if (await app.UseDemoSeederAsync(args))
+{
+    return;
+}
 
-// Configure the HTTP request pipeline.
+// Configure the request pipeline.
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
 
-// Redirect HTTP requests to HTTPS.
 app.UseHttpsRedirection();
 
-// Configure the request pipeline.
 app.UseRouting();
 
 app.UseRateLimiter();
@@ -34,13 +57,6 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// OpenAPI is available in development.
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
-
-// Map API controllers once.
 app.MapControllers();
 
 app.Run();
