@@ -1,5 +1,6 @@
 using Availync.Data;
 using Availync.Data.Marketplace;
+using Availync.Data.Reviews;
 using Microsoft.AspNetCore.Authorization;
 
 namespace Availync.Api.Marketplace;
@@ -34,12 +35,14 @@ public static class MarketplaceServiceCollectionExtensions
             return new SqlConnectionFactory(connectionString);
         });
 
-        // Dapper marketplace repository.
         services.AddScoped<
             IMarketplaceRepository,
             MarketplaceRepository>();
 
-        // Temporary fallback policy.
+        services.AddScoped<
+            IReviewsRepository,
+            ReviewsRepository>();
+
         // AddAvailyncAuth registers the real policy afterwards.
         services.AddAuthorization(options =>
         {
