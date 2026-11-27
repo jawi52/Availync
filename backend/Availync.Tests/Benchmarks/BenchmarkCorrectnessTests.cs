@@ -2,6 +2,7 @@ using Availync.Benchmarks.Baseline;
 using Availync.Benchmarks.Generation;
 using Availync.Benchmarks.Harness;
 using Availync.Benchmarks.Indexed;
+using Availync.Core.Models;
 
 namespace Availync.Tests.Benchmarks;
 
@@ -49,5 +50,32 @@ public class BenchmarkCorrectnessTests
 
         indexed.Insert(target);
         Assert.Equal(100, indexed.ProviderCount);
+    }
+
+    [Fact]
+    public void ProductionPipelineEngine_ProducesMatchingCandidates_WithNaiveBaseline()
+    {
+        var providers = SyntheticDataGenerator.Generate(100, 789);
+        var baseline = new NaiveBaselineSearch();
+        var pipeline = new ProductionPipelineSearchEngine();
+        pipeline.Index(providers);
+
+        var query = new SearchQuery
+        {
+            CategoryId = 1,
+            CustomerLatitude = 31.5204,
+            CustomerLongitude = 74.3587,
+            SearchRadiusKm = 10.0,
+            MinRating = 3.5,
+            TopK = 100
+        };
+
+        var bResp = baseline.Search(query, providers);
+        var pResp = pipeline.Search(query);
+
+        var bIds = bResp.Results.Select(r => r.ProviderId).OrderBy(id => id).ToList();
+        var pIds = pResp.Results.Select(r => r.ProviderId).OrderBy(id => id).ToList();
+
+        Assert.Equal(bIds, pIds);
     }
 }
