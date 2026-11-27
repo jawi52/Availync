@@ -25,6 +25,7 @@
     <ProjectReference Include="..\Availync.Core\Availync.Core.csproj" />
     <ProjectReference Include="..\Availync.Engine\Availync.Engine.csproj" />
     <ProjectReference Include="..\Availync.Data\Availync.Data.csproj" />
+    <ProjectReference Include="..\Availync.Api\Availync.Api.csproj" />
     <ProjectReference Include="..\Availync.Benchmarks\Availync.Benchmarks.csproj" />
   </ItemGroup>
 
