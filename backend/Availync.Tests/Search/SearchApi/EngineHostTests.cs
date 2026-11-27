@@ -162,5 +162,12 @@ public sealed class EngineHostTests
                     }
                     : Array.Empty<CatalogueName>());
         }
+
+        public Task<IReadOnlyList<CatalogueName>> GetActiveAreasAsync(
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<IReadOnlyList<CatalogueName>>(
+                Array.Empty<CatalogueName>());
+        }
     }
 }
