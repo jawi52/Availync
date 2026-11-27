@@ -31,9 +31,8 @@ builder.Services.AddAvailyncAuth(
     builder.Configuration,
     builder.Environment);
 
-// Register catalogue repositories and the temporary
-// provider-index refresher.
-builder.Services.AddAvailyncCatalogue();
+// Register the singleton search engine host and its provider refresher.
+builder.Services.AddAvailyncEngineHost();
 
 builder.Services.AddAvailyncAvailability();
 
