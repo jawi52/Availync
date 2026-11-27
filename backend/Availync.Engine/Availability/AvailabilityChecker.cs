@@ -58,6 +58,25 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
         return AvailabilityCheckResult.Available;
     }
 
+    /// <summary>
+    /// Returns the effective rule-based availability windows intersecting a UTC range.
+    /// This is the same weekly/exception union-minus-block calculation used by CheckAvailability;
+    /// booked jobs are intentionally excluded because this method previews the provider's schedule,
+    /// while CheckAvailability additionally rejects intervals that overlap bookings.
+    /// </summary>
+    public IReadOnlyList<TimeInterval> GetEffectiveAvailabilityIntervals(
+        Provider provider, DateTime fromUtc, DateTime toUtc)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentNullException.ThrowIfNull(provider.WeeklyRules);
+        ArgumentNullException.ThrowIfNull(provider.Exceptions);
+        ArgumentNullException.ThrowIfNull(provider.BookedJobs);
+        var request = CreateUtcInterval(fromUtc, toUtc, nameof(fromUtc), nameof(toUtc));
+        var positive = BuildPositiveAvailability(provider, request);
+        var blocked = BuildBlockedIntervals(provider, request);
+        return SubtractIntervals(positive, blocked).AsReadOnly();
+    }
+
     private static List<TimeInterval> BuildPositiveAvailability(Provider provider, TimeInterval request)
     {
         var intervals = new List<TimeInterval>();
