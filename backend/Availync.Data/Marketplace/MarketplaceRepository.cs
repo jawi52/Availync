@@ -168,6 +168,192 @@ public class MarketplaceRepository : IMarketplaceRepository
         return new PagedResult<RequestSummaryDto>(items, totalCount, page, pageSize);
     }
 
+    public async Task<PagedResult<JobListItemDto>> GetMyJobsAsync(
+        int userId,
+        JobStatus? status = null,
+        int page = 1,
+        int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        page = Math.Clamp(page, 1, 1_000_000);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+        int offset = (page - 1) * pageSize;
+
+        const string sql = """
+            SELECT COUNT(*)
+            FROM dbo.Jobs j
+            INNER JOIN dbo.ServiceRequests r
+                ON r.request_id = j.request_id
+            INNER JOIN dbo.ProviderServices ps
+                ON ps.provider_service_id = r.provider_service_id
+            WHERE (r.customer_user_id = @UserId OR ps.provider_user_id = @UserId)
+              AND (@Status IS NULL OR j.status = @Status);
+
+            SELECT
+                j.job_id AS JobId,
+                j.request_id AS RequestId,
+                r.description AS Description,
+                sc.name AS CategoryName,
+                ps.title AS ServiceTitle,
+                r.customer_user_id AS CustomerUserId,
+                customer.DisplayName AS CustomerName,
+                ps.provider_user_id AS ProviderUserId,
+                provider.DisplayName AS ProviderName,
+                j.status AS Status,
+                accepted.price_amount AS AgreedPrice,
+                accepted.proposed_start_utc AS AgreedStartUtc,
+                accepted.proposed_end_utc AS AgreedEndUtc,
+                j.created_at AS CreatedAtUtc,
+                j.started_at_utc AS StartedAtUtc,
+                j.completed_at_utc AS CompletedAtUtc,
+                j.cancelled_at_utc AS CancelledAtUtc,
+                j.cancellation_reason AS CancellationReason
+            FROM dbo.Jobs j
+            INNER JOIN dbo.ServiceRequests r
+                ON r.request_id = j.request_id
+            INNER JOIN dbo.ProviderServices ps
+                ON ps.provider_service_id = r.provider_service_id
+            INNER JOIN dbo.ServiceCategories sc
+                ON sc.category_id = ps.category_id
+            INNER JOIN dbo.AspNetUsers customer
+                ON customer.Id = r.customer_user_id
+            INNER JOIN dbo.AspNetUsers provider
+                ON provider.Id = ps.provider_user_id
+            INNER JOIN dbo.RequestOffers accepted
+                ON accepted.offer_id = j.accepted_offer_id
+               AND accepted.request_id = j.request_id
+            WHERE (r.customer_user_id = @UserId OR ps.provider_user_id = @UserId)
+              AND (@Status IS NULL OR j.status = @Status)
+            ORDER BY j.updated_at DESC, j.job_id DESC
+            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+            """;
+
+        await using var connection = _connectionFactory.Create();
+        await connection.OpenAsync(ct);
+
+        using var multi = await connection.QueryMultipleAsync(
+            new CommandDefinition(
+                sql,
+                new
+                {
+                    UserId = userId,
+                    Status = status?.ToString(),
+                    Offset = offset,
+                    PageSize = pageSize
+                },
+                cancellationToken: ct));
+
+        int totalCount = await multi.ReadSingleAsync<int>();
+        var items = (await multi.ReadAsync<RawJobListRow>())
+            .Select(row => new JobListItemDto(
+                row.JobId,
+                row.RequestId,
+                row.Description,
+                row.CategoryName,
+                row.ServiceTitle,
+                row.CustomerUserId,
+                row.CustomerName,
+                row.ProviderUserId,
+                row.ProviderName,
+                Enum.Parse<JobStatus>(row.Status, true),
+                row.AgreedPrice,
+                row.AgreedStartUtc,
+                row.AgreedEndUtc,
+                row.CreatedAtUtc,
+                row.StartedAtUtc,
+                row.CompletedAtUtc,
+                row.CancelledAtUtc,
+                row.CancellationReason))
+            .ToList();
+
+        return new PagedResult<JobListItemDto>(items, totalCount, page, pageSize);
+    }
+
+    public async Task<ProviderDashboardStatsDto> GetProviderDashboardAsync(
+        int providerUserId,
+        CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT
+                (SELECT COUNT(*)
+                 FROM dbo.ServiceRequests r
+                 INNER JOIN dbo.ProviderServices ps ON ps.provider_service_id = r.provider_service_id
+                 WHERE ps.provider_user_id = @ProviderUserId) AS TotalIncomingRequests,
+                (SELECT COUNT(*)
+                 FROM dbo.ServiceRequests r
+                 INNER JOIN dbo.ProviderServices ps ON ps.provider_service_id = r.provider_service_id
+                 WHERE ps.provider_user_id = @ProviderUserId AND r.status = 'Open') AS OpenRequests,
+                (SELECT COUNT(*)
+                 FROM dbo.ServiceRequests r
+                 INNER JOIN dbo.ProviderServices ps ON ps.provider_service_id = r.provider_service_id
+                 WHERE ps.provider_user_id = @ProviderUserId AND r.status = 'Negotiating') AS NegotiatingRequests,
+                COUNT(*) AS TotalJobs,
+                COALESCE(SUM(CASE WHEN j.status = 'Accepted' THEN 1 ELSE 0 END), 0) AS AcceptedJobs,
+                COALESCE(SUM(CASE WHEN j.status = 'InProgress' THEN 1 ELSE 0 END), 0) AS InProgressJobs,
+                COALESCE(SUM(CASE WHEN j.status = 'Completed' THEN 1 ELSE 0 END), 0) AS CompletedJobs,
+                COALESCE(SUM(CASE WHEN j.status = 'Cancelled' THEN 1 ELSE 0 END), 0) AS CancelledJobs,
+                CAST(COALESCE(SUM(CASE WHEN j.status = 'Completed' THEN accepted.price_amount ELSE 0 END), 0) AS DECIMAL(18,2)) AS CompletedJobValuePkr,
+                CAST(COALESCE(SUM(CASE WHEN j.status = 'Completed' AND j.completed_at_utc >= DATEADD(day, -30, SYSUTCDATETIME()) THEN accepted.price_amount ELSE 0 END), 0) AS DECIMAL(18,2)) AS CompletedJobValueLast30DaysPkr,
+                CAST(COALESCE(SUM(CASE WHEN j.status IN ('Accepted','InProgress') THEN accepted.price_amount ELSE 0 END), 0) AS DECIMAL(18,2)) AS ActiveJobValuePkr
+            FROM dbo.Jobs j
+            INNER JOIN dbo.ServiceRequests r ON r.request_id = j.request_id
+            INNER JOIN dbo.ProviderServices ps ON ps.provider_service_id = r.provider_service_id
+            INNER JOIN dbo.RequestOffers accepted ON accepted.offer_id = j.accepted_offer_id
+                                               AND accepted.request_id = j.request_id
+            WHERE ps.provider_user_id = @ProviderUserId;
+            """;
+
+        await using var connection = _connectionFactory.Create();
+        return await connection.QuerySingleAsync<ProviderDashboardStatsDto>(
+            new CommandDefinition(sql, new { ProviderUserId = providerUserId }, cancellationToken: ct));
+    }
+
+    public async Task<CustomerDashboardStatsDto> GetCustomerDashboardAsync(
+        int customerUserId,
+        CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT
+                (SELECT COUNT(*) FROM dbo.ServiceRequests WHERE customer_user_id = @CustomerUserId) AS TotalRequests,
+                (SELECT COUNT(*) FROM dbo.ServiceRequests WHERE customer_user_id = @CustomerUserId AND status = 'Open') AS OpenRequests,
+                (SELECT COUNT(*) FROM dbo.ServiceRequests WHERE customer_user_id = @CustomerUserId AND status = 'Negotiating') AS NegotiatingRequests,
+                (SELECT COUNT(*) FROM dbo.ServiceRequests WHERE customer_user_id = @CustomerUserId AND status = 'Accepted') AS AcceptedRequests,
+                (SELECT COUNT(*) FROM dbo.ServiceRequests WHERE customer_user_id = @CustomerUserId AND status = 'Cancelled') AS CancelledRequests,
+                COUNT(j.job_id) AS TotalJobs,
+                COALESCE(SUM(CASE WHEN j.status = 'InProgress' THEN 1 ELSE 0 END), 0) AS InProgressJobs,
+                COALESCE(SUM(CASE WHEN j.status = 'Completed' THEN 1 ELSE 0 END), 0) AS CompletedJobs,
+                COALESCE(SUM(CASE WHEN j.status = 'Cancelled' THEN 1 ELSE 0 END), 0) AS CancelledJobs
+            FROM dbo.ServiceRequests r
+            LEFT JOIN dbo.Jobs j ON j.request_id = r.request_id
+            WHERE r.customer_user_id = @CustomerUserId;
+            """;
+
+        await using var connection = _connectionFactory.Create();
+        return await connection.QuerySingleAsync<CustomerDashboardStatsDto>(
+            new CommandDefinition(sql, new { CustomerUserId = customerUserId }, cancellationToken: ct));
+    }
+
+    public async Task<AdminDashboardStatsDto> GetAdminDashboardAsync(
+        CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT
+                (SELECT COUNT(*) FROM dbo.AspNetUsers) AS TotalUsers,
+                (SELECT COUNT(*) FROM dbo.AspNetUsers WHERE IsActive = 1) AS ActiveUsers,
+                (SELECT COUNT(*) FROM dbo.ProviderProfiles WHERE profile_status = 'Active') AS ActiveProviders,
+                (SELECT COUNT(*) FROM dbo.ServiceRequests) AS TotalRequests,
+                (SELECT COUNT(*) FROM dbo.ServiceRequests WHERE status = 'Open') AS OpenRequests,
+                (SELECT COUNT(*) FROM dbo.ServiceRequests WHERE status = 'Negotiating') AS NegotiatingRequests,
+                (SELECT COUNT(*) FROM dbo.Jobs) AS TotalJobs,
+                (SELECT COUNT(*) FROM dbo.Jobs WHERE status = 'Completed') AS CompletedJobs,
+                (SELECT COUNT(*) FROM dbo.Reviews WHERE visibility = 'Hidden') AS HiddenReviews;
+            """;
+
+        await using var connection = _connectionFactory.Create();
+        return await connection.QuerySingleAsync<AdminDashboardStatsDto>(
+            new CommandDefinition(sql, cancellationToken: ct));
+    }
+
     public async Task<RequestDetailDto?> GetRequestDetailsAsync(int requestId, int requestingUserId, CancellationToken ct = default)
     {
         const string sql = @"
@@ -967,6 +1153,28 @@ public class MarketplaceRepository : IMarketplaceRepository
             o.ResolvedAtUtc,
             o.CreatedAtUtc
         );
+    }
+
+    private sealed class RawJobListRow
+    {
+        public int JobId { get; set; }
+        public int RequestId { get; set; }
+        public string Description { get; set; } = "";
+        public string CategoryName { get; set; } = "";
+        public string ServiceTitle { get; set; } = "";
+        public int CustomerUserId { get; set; }
+        public string CustomerName { get; set; } = "";
+        public int ProviderUserId { get; set; }
+        public string ProviderName { get; set; } = "";
+        public string Status { get; set; } = "";
+        public decimal AgreedPrice { get; set; }
+        public DateTime AgreedStartUtc { get; set; }
+        public DateTime AgreedEndUtc { get; set; }
+        public DateTime CreatedAtUtc { get; set; }
+        public DateTime? StartedAtUtc { get; set; }
+        public DateTime? CompletedAtUtc { get; set; }
+        public DateTime? CancelledAtUtc { get; set; }
+        public string? CancellationReason { get; set; }
     }
 
     private sealed class RawRequestSummaryRow

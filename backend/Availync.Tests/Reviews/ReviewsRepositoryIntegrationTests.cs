@@ -152,8 +152,8 @@ public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task GetAdminReviews_ReturnsVisibleAndHiddenReviewsWithFilters()
     {
-        int firstJobId = await CreateCompletedJobAsync(daysOffset: 5);
-        int secondJobId = await CreateCompletedJobAsync(daysOffset: 6);
+        int firstJobId = await CreateCompletedJobAsync();
+        int secondJobId = await CreateCompletedJobAsync();
 
         var visible = await _reviewsRepository.CreateAsync(
             new CreateReviewCommand(
@@ -224,7 +224,7 @@ public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
             review => review.ReviewId == created.ReviewId);
     }
 
-    private async Task<int> CreateAcceptedJobAsync(int daysOffset = 5)
+    private async Task<int> CreateAcceptedJobAsync()
     {
         int requestId =
             await _marketplaceRepository.CreateRequestAsync(
@@ -243,7 +243,7 @@ public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
                     BudgetMax: 3000m));
 
         var startUtc =
-            DateTime.UtcNow.Date.AddDays(daysOffset).AddHours(10);
+            DateTime.UtcNow.Date.AddDays(5).AddHours(10);
 
         int offerId =
             await _marketplaceRepository.CreateOfferAsync(
@@ -260,9 +260,9 @@ public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
             CustomerId);
     }
 
-    private async Task<int> CreateCompletedJobAsync(int daysOffset = 5)
+    private async Task<int> CreateCompletedJobAsync()
     {
-        int jobId = await CreateAcceptedJobAsync(daysOffset);
+        int jobId = await CreateAcceptedJobAsync();
 
         await _marketplaceRepository.StartJobAsync(
             jobId,

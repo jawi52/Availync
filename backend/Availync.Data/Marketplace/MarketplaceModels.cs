@@ -132,3 +132,65 @@ public record PagedResult<T>(
     int Page,
     int PageSize
 );
+
+
+public sealed record JobListItemDto(
+    int JobId,
+    int RequestId,
+    string Description,
+    string CategoryName,
+    string ServiceTitle,
+    int CustomerUserId,
+    string CustomerName,
+    int ProviderUserId,
+    string ProviderName,
+    JobStatus Status,
+    decimal AgreedPrice,
+    DateTime AgreedStartUtc,
+    DateTime AgreedEndUtc,
+    DateTime CreatedAtUtc,
+    DateTime? StartedAtUtc,
+    DateTime? CompletedAtUtc,
+    DateTime? CancelledAtUtc,
+    string? CancellationReason);
+
+public sealed class ProviderDashboardStatsDto
+{
+    public int TotalIncomingRequests { get; set; }
+    public int OpenRequests { get; set; }
+    public int NegotiatingRequests { get; set; }
+    public int TotalJobs { get; set; }
+    public int AcceptedJobs { get; set; }
+    public int InProgressJobs { get; set; }
+    public int CompletedJobs { get; set; }
+    public int CancelledJobs { get; set; }
+    public decimal CompletedJobValuePkr { get; set; }
+    public decimal CompletedJobValueLast30DaysPkr { get; set; }
+    public decimal ActiveJobValuePkr { get; set; }
+}
+
+public sealed class CustomerDashboardStatsDto
+{
+    public int TotalRequests { get; set; }
+    public int OpenRequests { get; set; }
+    public int NegotiatingRequests { get; set; }
+    public int AcceptedRequests { get; set; }
+    public int CancelledRequests { get; set; }
+    public int TotalJobs { get; set; }
+    public int InProgressJobs { get; set; }
+    public int CompletedJobs { get; set; }
+    public int CancelledJobs { get; set; }
+}
+
+public sealed class AdminDashboardStatsDto
+{
+    public int TotalUsers { get; set; }
+    public int ActiveUsers { get; set; }
+    public int ActiveProviders { get; set; }
+    public int TotalRequests { get; set; }
+    public int OpenRequests { get; set; }
+    public int NegotiatingRequests { get; set; }
+    public int TotalJobs { get; set; }
+    public int CompletedJobs { get; set; }
+    public int HiddenReviews { get; set; }
+}
