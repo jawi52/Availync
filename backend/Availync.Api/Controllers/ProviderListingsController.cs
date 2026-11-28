@@ -164,6 +164,9 @@ public sealed class ProviderListingsController(
         if (string.IsNullOrWhiteSpace(request.PriceModel))
             return "Price model is required.";
 
+        if (request.SkillIds is null)
+            return "Skill IDs cannot be null.";
+
         if (request.PriceAmount < 0)
             return "Price cannot be negative.";
 
@@ -177,7 +180,7 @@ public sealed class ProviderListingsController(
             request.CategoryId,
             request.Title.Trim(),
             request.Description,
-            request.PriceModel.Trim(),
+            (request.PriceModel.Trim().ToUpperInvariant() switch { "FIXED" => "Fixed", "STARTING" => "Starting", "HOURLY" => "Hourly", "QUOTE" => "Quote", _ => request.PriceModel.Trim() }),
             request.PriceAmount,
             request.IsActive,
             request.SkillIds);

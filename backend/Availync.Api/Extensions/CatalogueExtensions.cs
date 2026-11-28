@@ -14,9 +14,7 @@ public static class CatalogueExtensions
             serviceProvider =>
                 serviceProvider.GetRequiredService<SqlConnectionFactory>());
 
-        services.AddScoped<
-            ICatalogueNameRepository,
-            CatalogueNameRepository>();
+        services.TryAddSingleton<ICatalogueNameRepository, CatalogueNameRepository>();
 
         services.TryAddScoped<
             IProviderIndexRefresher,

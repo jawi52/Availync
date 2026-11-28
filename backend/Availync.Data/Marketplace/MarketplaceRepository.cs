@@ -821,21 +821,21 @@ public class MarketplaceRepository : IMarketplaceRepository
 
             // Step 3: Lock request row, re-read offer row under the lock
             const string lockRequestAndOfferSql = @"
-                SELECT customer_user_id, status FROM ServiceRequests WITH (UPDLOCK, HOLDLOCK) WHERE request_id = @RequestId;
-                SELECT offered_by_user_id, proposed_start_utc, proposed_end_utc, status FROM RequestOffers WITH (UPDLOCK, HOLDLOCK) WHERE offer_id = @OfferId;
+                SELECT customer_user_id AS CustomerUserId, status AS Status FROM ServiceRequests WITH (UPDLOCK, HOLDLOCK) WHERE request_id = @RequestId;
+                SELECT offered_by_user_id AS OfferedByUserId, proposed_start_utc AS ProposedStartUtc, proposed_end_utc AS ProposedEndUtc, status AS Status FROM RequestOffers WITH (UPDLOCK, HOLDLOCK) WHERE offer_id = @OfferId;
             ";
 
             using var multi = await conn.QueryMultipleAsync(lockRequestAndOfferSql, new { RequestId = requestId, OfferId = offerId }, trans);
-            var reqRow = await multi.ReadSingleOrDefaultAsync();
-            var offerRow = await multi.ReadSingleOrDefaultAsync();
+            var reqRow = await multi.ReadSingleOrDefaultAsync<RawAcceptRequestRow>();
+            var offerRow = await multi.ReadSingleOrDefaultAsync<RawAcceptOfferRow>();
 
             if (reqRow == null || offerRow == null)
             {
                 throw new MarketplaceException("Request or offer disappeared under lock.");
             }
 
-            var offerStatus = Enum.Parse<OfferStatus>((string)offerRow.status, true);
-            var requestStatus = Enum.Parse<RequestStatus>((string)reqRow.status, true);
+            var offerStatus = Enum.Parse<OfferStatus>(offerRow.Status, true);
+            var requestStatus = Enum.Parse<RequestStatus>(reqRow.Status, true);
 
             // Step 4: Validate state and ownership under lock
             if (offerStatus != OfferStatus.Pending)
@@ -848,10 +848,10 @@ public class MarketplaceRepository : IMarketplaceRepository
                 throw new ConcurrencyConflictException($"Request is already '{requestStatus}'.");
             }
 
-            int customerUserId = (int)reqRow.customer_user_id;
-            int offeredByUserId = (int)offerRow.offered_by_user_id;
-            DateTime proposedStartUtc = (DateTime)offerRow.proposed_start_utc;
-            DateTime proposedEndUtc = (DateTime)offerRow.proposed_end_utc;
+            int customerUserId = reqRow.CustomerUserId;
+            int offeredByUserId = offerRow.OfferedByUserId;
+            DateTime proposedStartUtc = offerRow.ProposedStartUtc;
+            DateTime proposedEndUtc = offerRow.ProposedEndUtc;
 
             // Only the other participant may accept
             if (actingUserId == offeredByUserId)
@@ -1248,4 +1248,7 @@ public class MarketplaceRepository : IMarketplaceRepository
     }
 
     #endregion
+
+    private sealed class RawAcceptRequestRow { public int CustomerUserId { get; set; } public string Status { get; set; } = string.Empty; }
+    private sealed class RawAcceptOfferRow { public int OfferedByUserId { get; set; } public DateTime ProposedStartUtc { get; set; } public DateTime ProposedEndUtc { get; set; } public string Status { get; set; } = string.Empty; }
 }
