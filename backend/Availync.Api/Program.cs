@@ -1,4 +1,5 @@
-﻿using Availync.Api.Dev;
+﻿
+using Availync.Api.Dev;
 using Availync.Api.Extensions;
 using Availync.Api.Marketplace;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +27,11 @@ builder.Services.AddDbContext<
 // Register marketplace services.
 builder.Services.AddMarketplaceServices();
 
+// Register password reset and email services.
+builder.Services.AddAvailyncPasswordReset(
+    builder.Configuration,
+    builder.Environment);
+
 // Register authentication and authorization.
 builder.Services.AddAvailyncAuth(
     builder.Configuration,
@@ -35,6 +41,15 @@ builder.Services.AddAvailyncAuth(
 builder.Services.AddAvailyncEngineHost();
 
 builder.Services.AddAvailyncAvailability();
+
+// Register the singleton search engine host and its provider refresher.
+builder.Services.AddAvailyncEngineHost();
+
+// Register availability services.
+builder.Services.AddAvailyncAvailability();
+
+// Register team builder.
+builder.Services.AddAvailyncTeamBuilder();
 
 var app = builder.Build();
 
@@ -60,7 +75,7 @@ app.UseAuthorization();
 
 app.MapControllers();
 
+// Required for integration testing with WebApplicationFactory.
 app.Run();
 
-// Required for integration testing with WebApplicationFactory.
 public partial class Program { }

@@ -1,0 +1,11 @@
+Availync A4-A5 overlay patch
+
+1. Extract this ZIP into the existing Availync repository root (the folder containing Availync.slnx).
+2. Run: git apply --check .\\A4-A5-shared-changes.patch
+3. If the check succeeds, run: git apply .\\A4-A5-shared-changes.patch
+4. Review git status and stage only the A4/A5 paths plus Program.cs and Availync.Api.csproj.
+
+The ZIP's source baseline is main at commit 9655f92. The shared-changes patch only adds
+the A4/A5 registration calls to Program.cs and the required MailKit package reference.
+All other project files are new overlay files. Do not use git add . if unrelated
+working-tree changes are present.
