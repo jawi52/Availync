@@ -59,6 +59,16 @@ public class RequestsController : ControllerBase
             return BadRequest(new { error = "ValidationError", message = "BudgetMin cannot exceed BudgetMax." });
         }
 
+        string locationSource = string.IsNullOrWhiteSpace(request.LocationSource)
+            ? "GPS"
+            : request.LocationSource.Trim();
+        if (locationSource.Equals("GPS", StringComparison.OrdinalIgnoreCase))
+            locationSource = "GPS";
+        else if (locationSource.Equals("Area", StringComparison.OrdinalIgnoreCase))
+            locationSource = "Area";
+        else
+            return BadRequest(new { error = "ValidationError", message = "LocationSource must be GPS or Area." });
+
         int customerUserId = _currentUser.RequireUserId();
 
         var command = new CreateRequestCommand(
@@ -69,7 +79,7 @@ public class RequestsController : ControllerBase
             AddressText: request.AddressText?.Trim(),
             Latitude: request.Latitude,
             Longitude: request.Longitude,
-            LocationSource: string.IsNullOrWhiteSpace(request.LocationSource) ? "GPS" : request.LocationSource.Trim(),
+            LocationSource: locationSource,
             ScheduledStartUtc: request.ScheduledStartUtc,
             ScheduledEndUtc: request.ScheduledEndUtc,
             BudgetMin: request.BudgetMin,
@@ -86,9 +96,18 @@ public class RequestsController : ControllerBase
                 message = "Service request created successfully."
             });
         }
-        catch (Exception ex)
+        catch (ArgumentException ex)
         {
-            return StatusCode(500, new { error = "ServerError", message = ex.Message });
+            return BadRequest(new { error = "ValidationError", message = ex.Message });
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Forbid();
+        }
+        catch (Exception)
+        {
+            return Problem(statusCode: StatusCodes.Status500InternalServerError,
+                title: "The service request could not be created.");
         }
     }
 
@@ -107,6 +126,7 @@ public class RequestsController : ControllerBase
     /// Retrieves paginated list of incoming requests received by the authenticated provider.
     /// </summary>
     [HttpGet("inbox")]
+    [Authorize(Policy = AuthPolicies.Provider)]
     public async Task<IActionResult> GetInbox([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
     {
         int providerUserId = _currentUser.RequireUserId();

@@ -186,6 +186,7 @@ public sealed class ProviderListingRepositoryTests : IAsyncLifetime
     [Fact]
     public async Task UpdateListing_CannotUpdateAnotherProvidersListing()
     {
+                await SeedProviderAsync(ProviderId + 1);
         var listingId = await _repository.CreateListingAsync(
             ProviderId,
             CreateModel(_categoryA));
@@ -212,7 +213,7 @@ public sealed class ProviderListingRepositoryTests : IAsyncLifetime
             skillIds ?? Array.Empty<int>());
     }
 
-    private async Task SeedProviderAsync()
+    private async Task SeedProviderAsync(int providerId = ProviderId)
     {
         await using var connection = _connectionFactory.Create();
 
@@ -292,12 +293,7 @@ public sealed class ProviderListingRepositoryTests : IAsyncLifetime
                 SYSUTCDATETIME()
             );
             """,
-            new
-            {
-                ProviderId,
-                UserName = $"a3-test-{ProviderId}",
-                Email = $"a3-test-{ProviderId}@example.com"
-            });
+            new { ProviderId = providerId, UserName = $"a3-test-{providerId}", Email = $"a3-test-{providerId}@example.com" });
     }
 
     private async Task SeedCatalogueAsync()
@@ -384,16 +380,16 @@ public sealed class ProviderListingRepositoryTests : IAsyncLifetime
             FROM dbo.ProviderServiceSkills pss
             INNER JOIN dbo.ProviderServices ps
                 ON ps.provider_service_id = pss.provider_service_id
-            WHERE ps.provider_user_id = @ProviderId;
+            WHERE ps.provider_user_id IN @ProviderIds;
 
             DELETE FROM dbo.ProviderServices
-            WHERE provider_user_id = @ProviderId;
+            WHERE provider_user_id IN @ProviderIds;
 
             DELETE FROM dbo.ProviderProfiles
-            WHERE user_id = @ProviderId;
+            WHERE user_id IN @ProviderIds;
 
             DELETE FROM dbo.AspNetUsers
-            WHERE Id = @ProviderId;
+            WHERE Id IN @ProviderIds;
 
             DELETE FROM dbo.CategorySkills
             WHERE category_id IN
@@ -409,6 +405,6 @@ public sealed class ProviderListingRepositoryTests : IAsyncLifetime
             DELETE FROM dbo.ServiceCategories
             WHERE slug LIKE 'a3-category-%';
             """,
-            new { ProviderId });
+            new { ProviderIds = new[] { ProviderId, ProviderId + 1 } });
     }
 }

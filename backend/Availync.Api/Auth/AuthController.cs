@@ -1,12 +1,12 @@
 using System.Security.Claims;
-using System.Text;
+using Availync.Data;
 using Availync.Identity;
-using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
-using Availync.Data;
 
 namespace Availync.Api.Auth;
 
@@ -16,262 +16,202 @@ namespace Availync.Api.Auth;
 public sealed class AuthController(
     UserManager<ApplicationUser> users,
     SignInManager<ApplicationUser> signInManager,
-    IAntiforgery antiforgery,
-    IEmailSender emailSender,
     IProviderProfileRepository profiles,
-    ConfirmationCooldown confirmationCooldown,
-    IConfiguration configuration) : ControllerBase
+    IConfiguration configuration,
+    IHostEnvironment environment) : ControllerBase
 {
-    private const string GenericRegistrationMessage =
-        "If registration can be completed, instructions will be sent to the supplied email address.";
-
-    private const string GenericLoginError =
-        "The supplied email or password is incorrect, or the account is unavailable.";
-
-    [HttpGet("csrf")]
-    [AllowAnonymous]
-    public IActionResult GetCsrfToken()
+    [HttpPost("google")]
+    public IActionResult GoogleLogin([FromBody] GoogleAuthRequest request)
     {
-        var tokens = antiforgery.GetAndStoreTokens(HttpContext);
-
-        return Ok(new
+        if (request is null || !request.AcceptTerms)
+            return BadRequest(new { error = "terms_required" });
+        if (!GoogleIsConfigured())
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "google_auth_not_configured" });
+        var properties = new AuthenticationProperties
         {
-            requestToken = tokens.RequestToken,
-            headerName = tokens.HeaderName
-        });
+            RedirectUri = Url.ActionLink(nameof(GoogleCallback))
+        };
+        properties.Items["availync:terms-accepted"] = "true";
+        return Challenge(properties, "Google");
     }
 
-    [HttpPost("register")]
+    [HttpGet("google-callback")]
     [AllowAnonymous]
-    public async Task<IActionResult> Register(
-        RegisterRequest request,
-        CancellationToken cancellationToken)
+    public async Task<IActionResult> GoogleCallback()
     {
-        if (!request.AcceptTerms)
+        string? configuredFrontend = configuration["Frontend:BaseUrl"];
+        if (string.IsNullOrWhiteSpace(configuredFrontend) && environment.IsDevelopment())
+            configuredFrontend = "http://localhost:5173";
+        if (!Uri.TryCreate(configuredFrontend, UriKind.Absolute, out var frontendUri) ||
+            (frontendUri.Scheme != Uri.UriSchemeHttps && frontendUri.Scheme != Uri.UriSchemeHttp) ||
+            (frontendUri.Scheme != Uri.UriSchemeHttps && !environment.IsDevelopment()) ||
+            !string.IsNullOrEmpty(frontendUri.UserInfo))
         {
-            return BadRequest(new
+            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Frontend redirect configuration is invalid.");
+        }
+        string frontend = frontendUri.ToString().TrimEnd('/');
+        var info = await signInManager.GetExternalLoginInfoAsync();
+        var externalTicket = await HttpContext.AuthenticateAsync(IdentityConstants.ExternalScheme);
+        bool oauthTermsAccepted = externalTicket.Properties?.Items.TryGetValue("availync:terms-accepted", out var consentValue) == true && string.Equals(consentValue, "true", StringComparison.Ordinal);
+        if (info is null)
+            return Redirect($"{frontend}/auth/callback?status=google_auth_failed");
+
+        var linkedUser = await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey);
+        if (linkedUser is not null)
+        {
+            if (!linkedUser.IsActive || !linkedUser.EmailConfirmed)
             {
-                message = "You must accept the terms before registering."
-            });
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=account_unavailable");
+            }
+
+            if (linkedUser.TermsAcceptedAtUtc is null)
+            {
+                if (!oauthTermsAccepted)
+                {
+                    await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                    return Redirect($"{frontend}/auth/callback?status=terms_required");
+                }
+                linkedUser.TermsAcceptedAtUtc = DateTime.UtcNow;
+                var termsUpdate = await users.UpdateAsync(linkedUser);
+                if (!termsUpdate.Succeeded)
+                {
+                    await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                    return Redirect($"{frontend}/auth/callback?status=account_update_failed");
+                }
+            }
+            await signInManager.SignInAsync(linkedUser, isPersistent: true);
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            return Redirect($"{frontend}/auth/callback?status=success");
         }
 
-        if (request.Password != request.ConfirmPassword)
+        string? email = info.Principal.FindFirstValue(ClaimTypes.Email);
+        string? verifiedClaim = info.Principal.FindFirstValue("google_email_verified")
+            ?? info.Principal.FindFirstValue("google_verified_email_v2");
+        bool emailVerified = string.Equals(verifiedClaim, "true", StringComparison.OrdinalIgnoreCase);
+        string? hostedDomain = info.Principal.FindFirstValue("google_hosted_domain");
+        string emailDomain = email?.Split('@').LastOrDefault() ?? string.Empty;
+        bool GoogleIsAuthoritativeForEmail =
+            emailDomain.Equals("gmail.com", StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(hostedDomain) &&
+             emailDomain.Equals(hostedDomain, StringComparison.OrdinalIgnoreCase));
+
+        if (string.IsNullOrWhiteSpace(email) || email.Length > 256 ||
+            !emailVerified || !GoogleIsAuthoritativeForEmail)
         {
-            return BadRequest(new
-            {
-                message = "The passwords do not match."
-            });
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            return Redirect($"{frontend}/auth/callback?status=google_email_not_verified");
         }
 
-        string email = request.Email.Trim();
-
-        if (string.IsNullOrWhiteSpace(email))
-            return BadRequest();
-
-        var existing = await users.FindByEmailAsync(email);
-
-        // Avoid revealing whether an email is already registered.
-        if (existing is not null)
+        // Never silently link ordinary existing accounts. The configured admin
+        // allow-list is the only exception, allowing an explicitly provisioned admin to move to Google.
+        var existingEmailUser = await users.FindByEmailAsync(email);
+        bool isAllowlistedAdmin = string.Equals(
+            email, configuration["AdminSeed:Email"]?.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (existingEmailUser is not null)
         {
-            return Accepted(new
+            if (!isAllowlistedAdmin)
             {
-                message = GenericRegistrationMessage
-            });
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=account_exists_link_required");
+            }
+            if (!existingEmailUser.IsActive || !existingEmailUser.EmailConfirmed)
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=account_unavailable");
+            }
+            if (!oauthTermsAccepted && existingEmailUser.TermsAcceptedAtUtc is null)
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=terms_required");
+            }
+            if (!await users.IsInRoleAsync(existingEmailUser, "Admin"))
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=admin_account_not_provisioned");
+            }
+            var adminLoginResult = await users.AddLoginAsync(existingEmailUser,
+                new UserLoginInfo(info.LoginProvider, info.ProviderKey, info.ProviderDisplayName));
+            if (!adminLoginResult.Succeeded)
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=account_link_failed");
+            }
+            if (existingEmailUser.TermsAcceptedAtUtc is null)
+            {
+                existingEmailUser.TermsAcceptedAtUtc = DateTime.UtcNow;
+                var termsUpdate = await users.UpdateAsync(existingEmailUser);
+                if (!termsUpdate.Succeeded)
+                {
+                    await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                    return Redirect($"{frontend}/auth/callback?status=account_update_failed");
+                }
+            }
+            await signInManager.SignInAsync(existingEmailUser, isPersistent: true);
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            return Redirect($"{frontend}/auth/callback?status=success");
         }
 
+        if (!oauthTermsAccepted)
+        {
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            return Redirect($"{frontend}/auth/callback?status=terms_required");
+        }
+
+        string displayName = info.Principal.FindFirstValue(ClaimTypes.Name)?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(displayName))
+            displayName = email.Split('@')[0];
+        if (displayName.Length > 100) displayName = displayName[..100];
         var user = new ApplicationUser
         {
             UserName = email,
             Email = email,
-            DisplayName = request.DisplayName.Trim(),
+            EmailConfirmed = true,
+            DisplayName = displayName,
             IsActive = true,
-            EmailConfirmed = false,
             CreatedAtUtc = DateTime.UtcNow,
-            TermsAcceptedAtUtc = DateTime.UtcNow
+            TermsAcceptedAtUtc = DateTime.UtcNow,
+            AvatarUrl = GetSafeAvatarUrl(info.Principal.FindFirstValue("picture"))
         };
 
-        var result = await users.CreateAsync(user, request.Password);
-
-        if (!result.Succeeded)
+        var created = await users.CreateAsync(user);
+        if (!created.Succeeded)
         {
-            // Keep the public response generic.
-            return Accepted(new
-            {
-                message = GenericRegistrationMessage
-            });
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            return Redirect($"{frontend}/auth/callback?status=account_creation_failed");
         }
 
-        var token = await users.GenerateEmailConfirmationTokenAsync(user);
-        var encodedToken = EncodeToken(token);
-
-        string baseUrl =
-            configuration["Frontend:BaseUrl"]?.TrimEnd('/')
-            ?? throw new InvalidOperationException(
-                "Frontend:BaseUrl is not configured.");
-
-        string confirmationLink =
-            $"{baseUrl}/verify-email" +
-            $"?userId={Uri.EscapeDataString(user.Id.ToString())}" +
-            $"&token={Uri.EscapeDataString(encodedToken)}";
-
-        try
+        var linked = await users.AddLoginAsync(user,
+            new UserLoginInfo(info.LoginProvider, info.ProviderKey, info.ProviderDisplayName));
+        if (!linked.Succeeded)
         {
-            await emailSender.SendConfirmationEmailAsync(
-                email,
-                user.DisplayName ?? email,
-                confirmationLink,
-                cancellationToken);
-        }
-        catch
-        {
-            // The account exists, but the confirmation message could
-            // not be delivered. Do not expose internal email errors.
-            return Problem(
-                statusCode: StatusCodes.Status503ServiceUnavailable,
-                title: "Confirmation email could not be sent.");
+            await users.DeleteAsync(user);
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            return Redirect($"{frontend}/auth/callback?status=account_link_failed");
         }
 
-        return Accepted(new
+        string assignedRole = "Customer";
+        var assigned = await users.AddToRoleAsync(user, assignedRole);
+        if (!assigned.Succeeded)
         {
-            message = GenericRegistrationMessage
-        });
+            await users.RemoveLoginAsync(user, info.LoginProvider, info.ProviderKey);
+            await users.DeleteAsync(user);
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            return Redirect($"{frontend}/auth/callback?status=role_assignment_failed");
+        }
+
+        await signInManager.SignInAsync(user, isPersistent: true);
+        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+        return Redirect($"{frontend}/auth/callback?status=success");
     }
 
-    [HttpPost("confirm-email")]
+    [HttpGet("csrf")]
     [AllowAnonymous]
-    public async Task<IActionResult> ConfirmEmail(
-        ConfirmEmailRequest request)
+    public IActionResult GetCsrfToken([FromServices] Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery)
     {
-        if (!int.TryParse(request.UserId, out int userId))
-            return BadRequest(new { message = "Invalid confirmation request." });
-
-        var user = await users.FindByIdAsync(userId.ToString());
-
-        if (user is null)
-            return BadRequest(new { message = "Invalid confirmation request." });
-
-        string token;
-
-        try
-        {
-            token = DecodeToken(request.Token);
-        }
-        catch (FormatException)
-        {
-            return BadRequest(new { message = "Invalid confirmation request." });
-        }
-
-        var result = await users.ConfirmEmailAsync(user, token);
-
-        if (!result.Succeeded)
-        {
-            return BadRequest(new
-            {
-                message = "The confirmation link is invalid or has expired."
-            });
-        }
-
-        return Ok(new
-        {
-            message = "Email confirmed successfully."
-        });
-    }
-
-    [HttpPost("resend-confirmation")]
-    [AllowAnonymous]
-    public async Task<IActionResult> ResendConfirmation(
-        ResendConfirmationRequest request,
-        CancellationToken cancellationToken)
-    {
-        string email = request.Email.Trim();
-
-        var genericResponse = Accepted(new
-        {
-            message = "If the account requires confirmation, instructions will be sent."
-        });
-
-        var user = await users.FindByEmailAsync(email);
-
-        if (user is null || user.EmailConfirmed || !user.IsActive)
-            return genericResponse;
-
-        if (!confirmationCooldown.TryAcquire(
-            email.ToUpperInvariant(),
-            DateTimeOffset.UtcNow))
-        {
-            return genericResponse;
-        }
-
-        var token = await users.GenerateEmailConfirmationTokenAsync(user);
-        var encodedToken = EncodeToken(token);
-
-        string baseUrl =
-            configuration["Frontend:BaseUrl"]?.TrimEnd('/')
-            ?? throw new InvalidOperationException(
-                "Frontend:BaseUrl is not configured.");
-
-        string confirmationLink =
-            $"{baseUrl}/verify-email" +
-            $"?userId={Uri.EscapeDataString(user.Id.ToString())}" +
-            $"&token={Uri.EscapeDataString(encodedToken)}";
-
-        try
-        {
-            await emailSender.SendConfirmationEmailAsync(
-                email,
-                user.DisplayName ?? email,
-                confirmationLink,
-                cancellationToken);
-        }
-        catch
-        {
-            return Problem(
-                statusCode: StatusCodes.Status503ServiceUnavailable,
-                title: "Confirmation email could not be sent.");
-        }
-
-        return genericResponse;
-    }
-
-    [HttpPost("login")]
-    [AllowAnonymous]
-    public async Task<IActionResult> Login(LoginRequest request)
-    {
-        string email = request.Email.Trim();
-
-        var user = await users.FindByEmailAsync(email);
-
-        if (user is null || !user.IsActive || !user.EmailConfirmed)
-            return Unauthorized(new { message = GenericLoginError });
-
-        var result = await signInManager.CheckPasswordSignInAsync(
-            user,
-            request.Password,
-            lockoutOnFailure: true);
-
-        if (!result.Succeeded)
-            return Unauthorized(new { message = GenericLoginError });
-
-        await signInManager.SignInAsync(
-            user,
-            isPersistent: request.RememberMe);
-
-        return Ok(new
-        {
-            message = "Login successful."
-        });
-    }
-
-    [HttpPost("logout")]
-    [Authorize]
-    public async Task<IActionResult> Logout()
-    {
-        await signInManager.SignOutAsync();
-
-        return Ok(new
-        {
-            message = "Logged out successfully."
-        });
+        var tokens = antiforgery.GetAndStoreTokens(HttpContext);
+        return Ok(new { requestToken = tokens.RequestToken, headerName = tokens.HeaderName });
     }
 
     [HttpGet("me")]
@@ -279,68 +219,35 @@ public sealed class AuthController(
     public async Task<IActionResult> Me()
     {
         var id = User.FindFirstValue(ClaimTypes.NameIdentifier);
-
-        if (!int.TryParse(id, out int userId))
-            return Unauthorized();
-
+        if (!int.TryParse(id, out int userId)) return Unauthorized();
         var user = await users.FindByIdAsync(userId.ToString());
-
-        if (user is null)
-            return Unauthorized();
-
+        if (user is null || !user.IsActive || !user.EmailConfirmed) return Unauthorized();
         var roles = await users.GetRolesAsync(user);
-
-        bool hasProviderProfile =
-            await profiles.HasProviderProfileAsync(userId);
-
-        return Ok(new
-        {
-            id = user.Id,
-            displayName = user.DisplayName,
-            email = user.Email,
-            roles,
-            hasProviderProfile
-        });
+        bool hasProviderProfile = await profiles.HasProviderProfileAsync(userId);
+        return Ok(new { id = user.Id, displayName = user.DisplayName, email = user.Email, roles, hasProviderProfile });
     }
 
-    private static string EncodeToken(string token)
+    [HttpPost("logout")]
+    [Authorize]
+    public async Task<IActionResult> Logout()
     {
-        return Convert.ToBase64String(Encoding.UTF8.GetBytes(token))
-            .TrimEnd('=')
-            .Replace('+', '-')
-            .Replace('/', '_');
+        await signInManager.SignOutAsync();
+        return Ok(new { message = "Logged out successfully." });
     }
 
-    private static string DecodeToken(string token)
-    {
-        string normalized = token
-            .Replace('-', '+')
-            .Replace('_', '/');
+    // Email/password registration and recovery are intentionally disabled until email delivery is approved.
+    [HttpPost("register"), HttpPost("login"), HttpPost("confirm-email"), HttpPost("resend-confirmation")]
+    [AllowAnonymous]
+    public IActionResult EmailAuthenticationDisabled() => StatusCode(StatusCodes.Status410Gone,
+        new { message = "Email-based authentication is disabled. Use Google sign-in." });
 
-        normalized = normalized.PadRight(
-            normalized.Length + (4 - normalized.Length % 4) % 4,
-            '=');
+    private static string? GetSafeAvatarUrl(string? value) =>
+        value is { Length: <= 500 } && Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        uri.Scheme == Uri.UriSchemeHttps ? uri.ToString() : null;
 
-        return Encoding.UTF8.GetString(
-            Convert.FromBase64String(normalized));
-    }
+    private bool GoogleIsConfigured() =>
+        !string.IsNullOrWhiteSpace(configuration["Authentication:Google:ClientId"]) &&
+        !string.IsNullOrWhiteSpace(configuration["Authentication:Google:ClientSecret"]);
+
+    public sealed record GoogleAuthRequest(bool AcceptTerms);
 }
-
-public sealed record RegisterRequest(
-    string DisplayName,
-    string Email,
-    string Password,
-    string ConfirmPassword,
-    bool AcceptTerms);
-
-public sealed record LoginRequest(
-    string Email,
-    string Password,
-    bool RememberMe = false);
-
-public sealed record ConfirmEmailRequest(
-    string UserId,
-    string Token);
-
-public sealed record ResendConfirmationRequest(
-    string Email);

@@ -2,6 +2,8 @@ using Availync.Api.Auth;
 using Availync.Api.Contracts;
 using Availync.Api.Services;
 using Availync.Data.Catalogue;
+using Availync.Identity;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -13,7 +15,8 @@ namespace Availync.Api.Controllers;
 public sealed class ProviderProfileController(
     ICurrentUser currentUser,
     IProviderCatalogueRepository repository,
-    IProviderIndexRefresher indexRefresher)
+    IProviderIndexRefresher indexRefresher,
+    UserManager<ApplicationUser> users)
     : ControllerBase
 {
     [HttpGet]
@@ -84,6 +87,17 @@ public sealed class ProviderProfileController(
                 providerUserId,
                 model,
                 cancellationToken);
+
+            // The Provider role is informational; active-profile authorization is still
+            // independently enforced against the database by the Provider policy.
+            var account = await users.FindByIdAsync(providerUserId.ToString());
+            if (account is not null && !await users.IsInRoleAsync(account, "Provider"))
+            {
+                var roleResult = await users.AddToRoleAsync(account, "Provider");
+                if (!roleResult.Succeeded)
+                    return Problem(statusCode: StatusCodes.Status500InternalServerError,
+                        title: "The provider profile was saved, but role synchronization failed.");
+            }
 
             // Refresh only after the repository has committed its transaction.
             await indexRefresher.RefreshProviderAsync(providerUserId);

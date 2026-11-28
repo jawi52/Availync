@@ -30,6 +30,17 @@ public sealed class ProviderListingsController(
         return Ok(listings);
     }
 
+
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> GetListingById(int id, CancellationToken cancellationToken)
+    {
+        if (id <= 0) return BadRequest(new { error = "Listing ID must be greater than zero." });
+        var providerId = currentUser.RequireUserId();
+        var listing = (await repository.GetListingsAsync(providerId, cancellationToken))
+            .FirstOrDefault(item => item.Id == id);
+        return listing is null ? NotFound(new { error = "Listing not found." }) : Ok(listing);
+    }
+
     [HttpPost]
     public async Task<IActionResult> CreateListing(
         [FromBody] ProviderListingRequest request,
@@ -53,8 +64,9 @@ public sealed class ProviderListingsController(
 
             await indexRefresher.RefreshProviderAsync(providerId);
 
-            return Created(
-                $"/api/provider/listings/{listingId}",
+            return CreatedAtAction(
+                nameof(GetListingById),
+                new { id = listingId },
                 new
                 {
                     listingId,

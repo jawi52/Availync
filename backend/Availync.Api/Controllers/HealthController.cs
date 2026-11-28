@@ -20,9 +20,9 @@ public class HealthController : ControllerBase
             var result = await conn.ExecuteScalarAsync<int>("SELECT 1");
             return Ok(new { database = "connected", result });
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return StatusCode(500, new { database = "failed", error = ex.Message });
+            return StatusCode(503, new { database = "unavailable" });
         }
     }
 }

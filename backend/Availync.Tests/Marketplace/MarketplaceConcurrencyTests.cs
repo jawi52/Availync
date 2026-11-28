@@ -438,6 +438,11 @@ public class MarketplaceConcurrencyTests : IAsyncLifetime
                 (@P1, 'Provider 1 Bio', 1, 'Gulberg', 31.5204, 74.3587, 15.0, 5, 'Active'),
                 (@P2, 'Provider 2 Bio', 1, 'Gulberg', 31.5204, 74.3587, 15.0, 5, 'Active');
 
+            INSERT INTO ProviderAvailabilityRules (provider_user_id, day_of_week, start_minute, end_minute)
+            SELECT providers.ProviderId, days.DayOfWeek, 0, 1440
+            FROM (VALUES (@P1), (@P2)) AS providers(ProviderId)
+            CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6)) AS days(DayOfWeek);
+
             INSERT INTO ProviderServices (provider_user_id, category_id, title, description, price_model, price_amount, is_active)
             VALUES 
                 (@P1, 1, 'Electrician P1', 'Electrical repairs', 'Fixed', 2000.00, 1);

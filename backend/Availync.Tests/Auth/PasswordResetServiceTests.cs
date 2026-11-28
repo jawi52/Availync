@@ -16,38 +16,13 @@ namespace Availync.Tests.Auth;
 public sealed class PasswordResetServiceTests
 {
     [Fact]
-    public async Task Unknown_and_known_emails_receive_the_same_generic_response()
+    public void Forgot_password_endpoint_returns_gone()
     {
-        var manager = new FakeUserManager();
-        var sender = new FakeResetEmailSender();
-        var service = CreateService(manager, sender);
-        var controller = new PasswordResetController(service);
+        var controller = new PasswordResetController();
+        var result = Assert.IsAssignableFrom<IStatusCodeActionResult>(
+            controller.EmailPasswordRecoveryDisabled());
 
-        manager.User = null;
-        var unknown = await controller.ForgotPassword(
-            new ForgotPasswordRequest("unknown@example.com"),
-            CancellationToken.None);
-
-        var knownUser = EligibleUser();
-        knownUser.Email = "known@example.com";
-        knownUser.UserName = "known@example.com";
-        manager.User = knownUser;
-
-        var known = await controller.ForgotPassword(
-            new ForgotPasswordRequest("known@example.com"),
-            CancellationToken.None);
-
-        var unknownResult = Assert.IsAssignableFrom<IStatusCodeActionResult>(unknown);
-        var knownResult = Assert.IsAssignableFrom<IStatusCodeActionResult>(known);
-
-        Assert.Equal(202, unknownResult.StatusCode);
-        Assert.Equal(202, knownResult.StatusCode);
-        Assert.Equal(
-            System.Text.Json.JsonSerializer.Serialize(
-                Assert.IsAssignableFrom<ObjectResult>(unknown).Value),
-            System.Text.Json.JsonSerializer.Serialize(
-                Assert.IsAssignableFrom<ObjectResult>(known).Value));
-        Assert.Single(sender.ResetLinks);
+        Assert.Equal(410, result.StatusCode);
     }
 
     [Theory]
@@ -156,18 +131,6 @@ public sealed class PasswordResetServiceTests
         Assert.True(cooldown.TryAcquire("user@example.com", now.AddSeconds(61)));
     }
 
-    [Fact]
-    public void Controller_uses_the_dedicated_rate_limit_policy()
-    {
-        var attribute = typeof(PasswordResetController)
-            .GetCustomAttributes(typeof(Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute), true)
-            .Cast<Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute>()
-            .Single();
-
-        Assert.Equal(
-            PasswordResetExtensions.PasswordResetRateLimitPolicy,
-            attribute.PolicyName);
-    }
 
 
     [Fact]
