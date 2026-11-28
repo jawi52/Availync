@@ -100,7 +100,7 @@ public class ConcurrencyTests
     }
 
     [Fact]
-    public void Searches_always_see_one_complete_snapshot_while_snapshots_are_swapped()
+    public async Task Searches_always_see_one_complete_snapshot_while_snapshots_are_swapped()
     {
         var snapshotA = BuildSnapshot(P(1, latOffset: 0.03));
         var snapshotB = BuildSnapshot(P(1, latOffset: 0.03), P(2, latOffset: 0.07));
@@ -140,12 +140,12 @@ public class ConcurrencyTests
                 }
             })).ToArray();
 
-            Task.WaitAll(readers);
+            await Task.WhenAll(readers);
         }
         finally
         {
             stop.Cancel();
-            writer.Wait();
+            await writer;
         }
 
         Assert.Empty(failures);

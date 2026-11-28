@@ -1,4 +1,4 @@
-﻿
+
 using Availync.Api.Dev;
 using Availync.Api.Extensions;
 using Availync.Api.Marketplace;
@@ -42,6 +42,7 @@ builder.Services.AddAvailyncEngineHost();
 
 // Register availability services.
 builder.Services.AddAvailyncAvailability();
+builder.Services.AddAvailyncCatalogue();
 
 // Register team builder.
 builder.Services.AddAvailyncTeamBuilder();
