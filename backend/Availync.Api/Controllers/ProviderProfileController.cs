@@ -16,6 +16,21 @@ public sealed class ProviderProfileController(
     IProviderIndexRefresher indexRefresher)
     : ControllerBase
 {
+    [HttpGet]
+    public async Task<IActionResult> GetMyProfile(
+        CancellationToken cancellationToken)
+    {
+        int providerUserId = currentUser.RequireUserId();
+
+        var profile = await repository.GetProfileAsync(
+            providerUserId,
+            cancellationToken);
+
+        return profile is null
+            ? NotFound(new { error = "Provider profile has not been created." })
+            : Ok(profile);
+    }
+
     [HttpPut]
     public async Task<IActionResult> SaveProfile(
         [FromBody] ProviderProfileRequest request,

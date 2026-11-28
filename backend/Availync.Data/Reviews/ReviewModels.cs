@@ -41,3 +41,20 @@ public sealed record PagedReviewsResult(
     int TotalCount,
     int Page,
     int PageSize);
+public sealed record AdminReviewDto(
+    int ReviewId,
+    int JobId,
+    int ProviderUserId,
+    string ProviderName,
+    int CustomerUserId,
+    string CustomerName,
+    byte Rating,
+    string? Comment,
+    string Visibility,
+    DateTime CreatedAtUtc);
+
+public sealed record PagedAdminReviewsResult(
+    IReadOnlyList<AdminReviewDto> Items,
+    int TotalCount,
+    int Page,
+    int PageSize);

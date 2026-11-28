@@ -1,0 +1,27 @@
+Availync API Gap-Fix Overlay
+===========================
+
+Baseline:
+- Repository commit in the uploaded archive: c172af6 (tajamul)
+- This commit is already included in origin/main via merge commit d76088f.
+- Apply these files on an up-to-date main branch containing PR #12.
+
+Contents:
+1. GET /api/admin/users: paginated/searchable admin user listing.
+2. GET /api/admin/reviews: paginated moderation queue with visibility/search filters.
+3. GET /api/provider/profile: authenticated provider's own saved profile/status.
+4. Documentation clarifies that Jobs pages use the existing request lists/details.
+5. Removes duplicate AddAvailyncEngineHost and AddAvailyncAvailability registrations.
+6. Adds repository integration coverage for admin review listing and provider profile reads.
+
+Apply:
+- Extract the ZIP at the repository root, preserving the backend/ and docs/ paths.
+- Review the diff before committing.
+- No Core contracts or SQL scripts are changed.
+- No database migration is required.
+
+Verification on a Windows development machine:
+    dotnet build Availync.slnx
+    dotnet test Availync.slnx
+
+The current authoring environment does not have the .NET SDK or SQL Server LocalDB, so these commands have not been run here. The two added repository tests use the existing availync_test LocalDB integration-test convention.

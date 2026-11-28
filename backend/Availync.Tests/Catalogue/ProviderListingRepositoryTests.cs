@@ -46,6 +46,30 @@ public sealed class ProviderListingRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GetProfile_ReturnsNullWhenProviderHasNoSavedProfile()
+    {
+        var repository = new ProviderCatalogueRepository(_connectionFactory);
+
+        var profile = await repository.GetProfileAsync(ProviderId + 100);
+
+        Assert.Null(profile);
+    }
+
+    [Fact]
+    public async Task GetProfile_ReturnsTheProvidersSavedProfileAndStatus()
+    {
+        var repository = new ProviderCatalogueRepository(_connectionFactory);
+
+        var profile = await repository.GetProfileAsync(ProviderId);
+
+        Assert.NotNull(profile);
+        Assert.Equal(ProviderId, profile.ProviderUserId);
+        Assert.Equal("Draft", profile.ProfileStatus);
+        Assert.Equal("Integration test profile", profile.Bio);
+        Assert.Equal(10m, profile.ServiceRadiusKm);
+    }
+
+    [Fact]
     public async Task CreateListing_RejectsSecondListingForSameCategory()
     {
         var first = CreateModel(_categoryA);

@@ -65,7 +65,23 @@ Returns 200 OK.
   "pageSize": 20
 }
 totalCount counts visible reviews for the provider, not just the items on the current page. items may be empty when the page is beyond the available results or the provider has no visible reviews.
-3. Hide or restore a review (admin)
+3. List reviews for moderation (admin)
+GET /api/admin/reviews
+
+Requires the Admin authorization policy. Returns all reviews, including hidden reviews, with provider and customer identity fields for the moderation table.
+
+Query parameters:
+
+| Parameter | Default | Behavior |
+|---|---:|---|
+| `page` | 1 | Values below 1 are normalized to 1. |
+| `pageSize` | 20 | Normalized to 1–100. |
+| `visibility` | — | Optional `Visible` or `Hidden` filter. |
+| `search` | — | Optional substring search across customer name, provider name, and comment; maximum 100 characters. |
+
+The response uses the standard paged shape (`items`, `totalCount`, `page`, `pageSize`). Each item includes `reviewId`, `jobId`, provider/customer IDs and names, rating, comment, visibility, and creation time. Results are ordered newest first, then by review ID descending.
+
+4. Hide or restore a review (admin)
 PATCH /api/admin/reviews/{reviewId}/visibility
 
 Requires the Admin authorization policy.

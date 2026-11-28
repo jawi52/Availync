@@ -110,6 +110,46 @@ public sealed class ReviewsController : ControllerBase
         return Ok(result);
     }
 
+    [HttpGet("admin/reviews")]
+    [Authorize(Policy = AuthPolicies.Admin)]
+    public async Task<IActionResult> GetAdminReviews(
+        [FromQuery] string? visibility = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        if (visibility is not null &&
+            !visibility.Equals("Visible", StringComparison.OrdinalIgnoreCase) &&
+            !visibility.Equals("Hidden", StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest(new
+            {
+                message = "Visibility must be either 'Visible' or 'Hidden'."
+            });
+        }
+
+        if (search?.Length > 100)
+        {
+            return BadRequest(new
+            {
+                message = "Search cannot exceed 100 characters."
+            });
+        }
+
+        var result = await _reviews.GetAdminReviewsAsync(
+            visibility is null
+                ? null
+                : char.ToUpperInvariant(visibility[0]) +
+                  visibility[1..].ToLowerInvariant(),
+            search,
+            page,
+            pageSize,
+            ct);
+
+        return Ok(result);
+    }
+
     [HttpPatch("admin/reviews/{reviewId:int}/visibility")]
     [Authorize(Policy = AuthPolicies.Admin)]
     public async Task<IActionResult> SetVisibility(
