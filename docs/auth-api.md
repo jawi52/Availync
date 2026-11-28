@@ -68,3 +68,52 @@ Both password-reset routes use a per-IP fixed-window rate limit of 5 requests pe
 Password-reset and email-confirmation tokens use Identity's Data Protection token provider with a one-hour lifetime in this implementation. The reset token is invalidated after a successful reset through security-stamp rotation.
 
 Email provider configuration is documented in [email-setup.md](email-setup.md).
+
+
+## Admin user management
+
+All routes below require the `Admin` authorization policy.
+
+### List users
+
+`GET /api/admin/users`
+
+Query parameters:
+
+| Parameter | Default | Behavior |
+|---|---:|---|
+| `page` | 1 | Values below 1 are normalized to 1. |
+| `pageSize` | 20 | Normalized to 1–100. |
+| `search` | — | Optional substring search across display name and email; maximum 100 characters. |
+| `isActive` | — | Optional `true`/`false` filter. |
+| `emailConfirmed` | — | Optional `true`/`false` filter. |
+
+Results are ordered by creation time descending, then user ID descending. The response includes only fields needed for administration; it does not expose password hashes, security stamps, or other Identity internals.
+
+Example response:
+
+```json
+{
+  "items": [
+    {
+      "id": 123,
+      "displayName": "Example User",
+      "email": "person@example.com",
+      "roles": ["Customer"],
+      "isActive": true,
+      "emailConfirmed": true,
+      "createdAtUtc": "2026-01-01T12:00:00Z"
+    }
+  ],
+  "totalCount": 1,
+  "page": 1,
+  "pageSize": 20
+}
+```
+
+### Deactivate and reactivate
+
+- `POST /api/admin/users/{id}/deactivate`
+- `POST /api/admin/users/{id}/reactivate`
+
+Both return `204 No Content` on success and `404 Not Found` when the account cannot be found or updated.

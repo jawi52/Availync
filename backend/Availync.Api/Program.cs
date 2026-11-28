@@ -37,12 +37,7 @@ builder.Services.AddAvailyncAuth(
     builder.Configuration,
     builder.Environment);
 
-// Register the singleton search engine host and its provider refresher.
-builder.Services.AddAvailyncEngineHost();
-
-builder.Services.AddAvailyncAvailability();
-
-// Register the singleton search engine host and its provider refresher.
+// Register the singleton search engine host and provider refresher.
 builder.Services.AddAvailyncEngineHost();
 
 // Register availability services.

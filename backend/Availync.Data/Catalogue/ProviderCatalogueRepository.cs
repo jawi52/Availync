@@ -7,6 +7,39 @@ public sealed class ProviderCatalogueRepository(
     SqlConnectionFactory connectionFactory)
     : IProviderCatalogueRepository
 {
+    public async Task<ProviderProfileDetails?> GetProfileAsync(
+        int providerUserId,
+        CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT
+                pp.user_id AS ProviderUserId,
+                pp.profile_status AS ProfileStatus,
+                pp.bio AS Bio,
+                pp.claimed_experience_years AS ClaimedExperienceYears,
+                pp.area_id AS AreaId,
+                a.name AS AreaName,
+                pp.address_text AS AddressText,
+                pp.latitude AS Latitude,
+                pp.longitude AS Longitude,
+                pp.service_radius_km AS ServiceRadiusKm,
+                pp.created_at AS CreatedAtUtc,
+                pp.updated_at AS UpdatedAtUtc
+            FROM dbo.ProviderProfiles pp
+            LEFT JOIN dbo.Areas a
+                ON a.area_id = pp.area_id
+            WHERE pp.user_id = @ProviderUserId;
+            """;
+
+        await using var connection = connectionFactory.Create();
+
+        return await connection.QuerySingleOrDefaultAsync<ProviderProfileDetails>(
+            new CommandDefinition(
+                sql,
+                new { ProviderUserId = providerUserId },
+                cancellationToken: cancellationToken));
+    }
+
     public async Task<string> SaveProfileAsync(
         int providerUserId,
         ProviderProfileWriteModel model,

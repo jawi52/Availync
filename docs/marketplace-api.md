@@ -367,6 +367,10 @@ Withdraws a pending offer by its original creator. If withdrawn, request reverts
 
 ---
 
+### Job list screens
+
+There is intentionally no standalone `GET /api/jobs` collection endpoint in the current API. The customer and provider request-list responses already include `jobId` and `jobStatus`. A Jobs screen should use the corresponding paginated request endpoint (`GET /api/requests/my-requests` or `GET /api/requests/inbox`) and display entries where `jobId` is not null. Use `GET /api/requests/{id}` for full job details, including the job status history. Do not invent a `/api/jobs` list route.
+
 ### 3.3 Job Execution Lifecycle (`/api/jobs`)
 
 #### `POST /api/jobs/{id}/start`

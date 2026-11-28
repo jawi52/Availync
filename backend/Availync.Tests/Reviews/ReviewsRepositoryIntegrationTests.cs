@@ -150,6 +150,50 @@ public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GetAdminReviews_ReturnsVisibleAndHiddenReviewsWithFilters()
+    {
+        int firstJobId = await CreateCompletedJobAsync(daysOffset: 5);
+        int secondJobId = await CreateCompletedJobAsync(daysOffset: 6);
+
+        var visible = await _reviewsRepository.CreateAsync(
+            new CreateReviewCommand(
+                firstJobId,
+                CustomerId,
+                5,
+                "Visible admin list review."));
+
+        var hidden = await _reviewsRepository.CreateAsync(
+            new CreateReviewCommand(
+                secondJobId,
+                CustomerId,
+                2,
+                "Hidden admin list review."));
+
+        await _reviewsRepository.SetVisibilityAsync(
+            hidden.ReviewId,
+            visible: false);
+
+        var all = await _reviewsRepository.GetAdminReviewsAsync(
+            page: 1,
+            pageSize: 20);
+
+        Assert.Contains(all.Items, item => item.ReviewId == visible.ReviewId);
+        Assert.Contains(all.Items, item => item.ReviewId == hidden.ReviewId);
+
+        var hiddenOnly = await _reviewsRepository.GetAdminReviewsAsync(
+            visibility: "Hidden",
+            search: "Hidden admin list",
+            page: 1,
+            pageSize: 20);
+
+        var hiddenItem = Assert.Single(hiddenOnly.Items);
+        Assert.Equal(hidden.ReviewId, hiddenItem.ReviewId);
+        Assert.Equal("Hidden", hiddenItem.Visibility);
+        Assert.Equal("Review Test Customer", hiddenItem.CustomerName);
+        Assert.Equal("Review Test Provider", hiddenItem.ProviderName);
+    }
+
+    [Fact]
     public async Task SetVisibility_ReviewCanBeShownAgain()
     {
         int jobId = await CreateCompletedJobAsync();
@@ -180,7 +224,7 @@ public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
             review => review.ReviewId == created.ReviewId);
     }
 
-    private async Task<int> CreateAcceptedJobAsync()
+    private async Task<int> CreateAcceptedJobAsync(int daysOffset = 5)
     {
         int requestId =
             await _marketplaceRepository.CreateRequestAsync(
@@ -199,7 +243,7 @@ public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
                     BudgetMax: 3000m));
 
         var startUtc =
-            DateTime.UtcNow.Date.AddDays(5).AddHours(10);
+            DateTime.UtcNow.Date.AddDays(daysOffset).AddHours(10);
 
         int offerId =
             await _marketplaceRepository.CreateOfferAsync(
@@ -216,9 +260,9 @@ public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
             CustomerId);
     }
 
-    private async Task<int> CreateCompletedJobAsync()
+    private async Task<int> CreateCompletedJobAsync(int daysOffset = 5)
     {
-        int jobId = await CreateAcceptedJobAsync();
+        int jobId = await CreateAcceptedJobAsync(daysOffset);
 
         await _marketplaceRepository.StartJobAsync(
             jobId,

@@ -191,6 +191,105 @@ FETCH NEXT @PageSize ROWS ONLY;";
             pageSize);
     }
 
+    public async Task<PagedAdminReviewsResult> GetAdminReviewsAsync(
+        string? visibility = null,
+        string? search = null,
+        int page = 1,
+        int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        page = Math.Clamp(page, 1, 1_000_000);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+
+        string? normalizedSearch =
+            string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+
+        long offset = ((long)page - 1) * pageSize;
+
+        const string sql = """
+            SELECT COUNT(*)
+            FROM dbo.Reviews rv
+            INNER JOIN dbo.Jobs j
+                ON j.job_id = rv.job_id
+            INNER JOIN dbo.ServiceRequests r
+                ON r.request_id = j.request_id
+            INNER JOIN dbo.ProviderServices ps
+                ON ps.provider_service_id = r.provider_service_id
+            INNER JOIN dbo.AspNetUsers customer
+                ON customer.Id = r.customer_user_id
+            INNER JOIN dbo.AspNetUsers provider
+                ON provider.Id = ps.provider_user_id
+            WHERE (@Visibility IS NULL OR rv.visibility = @Visibility)
+              AND
+              (
+                  @SearchPattern IS NULL
+                  OR customer.DisplayName LIKE @SearchPattern
+                  OR provider.DisplayName LIKE @SearchPattern
+                  OR rv.comment LIKE @SearchPattern
+              );
+
+            SELECT
+                rv.review_id AS ReviewId,
+                rv.job_id AS JobId,
+                ps.provider_user_id AS ProviderUserId,
+                provider.DisplayName AS ProviderName,
+                r.customer_user_id AS CustomerUserId,
+                customer.DisplayName AS CustomerName,
+                rv.rating AS Rating,
+                rv.comment AS Comment,
+                rv.visibility AS Visibility,
+                rv.created_at AS CreatedAtUtc
+            FROM dbo.Reviews rv
+            INNER JOIN dbo.Jobs j
+                ON j.job_id = rv.job_id
+            INNER JOIN dbo.ServiceRequests r
+                ON r.request_id = j.request_id
+            INNER JOIN dbo.ProviderServices ps
+                ON ps.provider_service_id = r.provider_service_id
+            INNER JOIN dbo.AspNetUsers customer
+                ON customer.Id = r.customer_user_id
+            INNER JOIN dbo.AspNetUsers provider
+                ON provider.Id = ps.provider_user_id
+            WHERE (@Visibility IS NULL OR rv.visibility = @Visibility)
+              AND
+              (
+                  @SearchPattern IS NULL
+                  OR customer.DisplayName LIKE @SearchPattern
+                  OR provider.DisplayName LIKE @SearchPattern
+                  OR rv.comment LIKE @SearchPattern
+              )
+            ORDER BY rv.created_at DESC, rv.review_id DESC
+            OFFSET @Offset ROWS
+            FETCH NEXT @PageSize ROWS ONLY;
+            """;
+
+        await using var connection = connectionFactory.Create();
+        await connection.OpenAsync(ct);
+
+        using var multi = await connection.QueryMultipleAsync(
+            new CommandDefinition(
+                sql,
+                new
+                {
+                    Visibility = visibility,
+                    SearchPattern = normalizedSearch is null
+                        ? null
+                        : $"%{normalizedSearch}%",
+                    Offset = offset,
+                    PageSize = pageSize
+                },
+                cancellationToken: ct));
+
+        int totalCount = await multi.ReadSingleAsync<int>();
+        var items = (await multi.ReadAsync<AdminReviewDto>()).ToList();
+
+        return new PagedAdminReviewsResult(
+            items,
+            totalCount,
+            page,
+            pageSize);
+    }
+
     public async Task<ReviewVisibilityResult?> SetVisibilityAsync(
         int reviewId,
         bool visible,
