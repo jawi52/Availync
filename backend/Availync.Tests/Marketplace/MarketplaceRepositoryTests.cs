@@ -165,7 +165,7 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
             Description: "Repair door lock",
             LocationLabel: "DHA Phase 5",
             AddressText: null,
-            Latitude: 31.4700,
+            Latitude: 31.5204,
             Longitude: 74.4000,
             LocationSource: "Area",
             ScheduledStartUtc: null,
@@ -202,8 +202,8 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
             Description: "Fix kitchen tap",
             LocationLabel: "Johar Town",
             AddressText: null,
-            Latitude: 31.4700,
-            Longitude: 74.2700,
+            Latitude: 31.5204,
+            Longitude: 74.3587,
             LocationSource: "Area",
             ScheduledStartUtc: null,
             ScheduledEndUtc: null,
@@ -447,6 +447,13 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
             VALUES (@PId, 'Professional electrician in Lahore', 1, 'Gulberg III', 31.5204, 74.3587, 10.0, 5, 'Active');
         ";
         await conn.ExecuteAsync(insertProfileSql, new { PId = ProviderId });
+
+        // Acceptance revalidates the live weekly schedule; test providers are available all week.
+        await conn.ExecuteAsync(@"
+            INSERT INTO ProviderAvailabilityRules (provider_user_id, day_of_week, start_minute, end_minute)
+            SELECT @PId, days.DayOfWeek, 0, 1440
+            FROM (VALUES (0),(1),(2),(3),(4),(5),(6)) AS days(DayOfWeek);",
+            new { PId = ProviderId });
 
         // 3. ProviderService
         const string insertServiceSql = @"

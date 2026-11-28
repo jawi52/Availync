@@ -1,5 +1,6 @@
 using Availync.Api.Auth;
 using Availync.Api.Contracts;
+using Availync.Api.Services;
 using Availync.Data.Catalogue;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -11,7 +12,8 @@ namespace Availync.Api.Controllers;
 [Authorize(Policy = AuthPolicies.VerifiedActiveUser)]
 public sealed class ProviderPortfolioController(
     ICurrentUser currentUser,
-    IProviderPortfolioRepository repository)
+    IProviderPortfolioRepository repository,
+    IProviderIndexRefresher indexRefresher)
     : ControllerBase
 {
     [HttpGet]
@@ -25,6 +27,17 @@ public sealed class ProviderPortfolioController(
             cancellationToken);
 
         return Ok(items);
+    }
+
+
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> GetItemById(int id, CancellationToken cancellationToken)
+    {
+        if (id <= 0) return BadRequest(new { error = "Portfolio item ID must be greater than zero." });
+        var providerId = currentUser.RequireUserId();
+        var item = (await repository.GetItemsAsync(providerId, cancellationToken))
+            .FirstOrDefault(entry => entry.Id == id);
+        return item is null ? NotFound(new { error = "Portfolio item not found." }) : Ok(item);
     }
 
     [HttpPost]
@@ -43,9 +56,11 @@ public sealed class ProviderPortfolioController(
             providerId,
             ToWriteModel(request),
             cancellationToken);
+        await indexRefresher.RefreshProviderAsync(providerId);
 
-        return Created(
-            $"/api/provider/portfolio/{itemId}",
+        return CreatedAtAction(
+            nameof(GetItemById),
+            new { id = itemId },
             new
             {
                 itemId,
@@ -79,6 +94,7 @@ public sealed class ProviderPortfolioController(
         if (!updated)
             return NotFound(new { error = "Portfolio item not found." });
 
+        await indexRefresher.RefreshProviderAsync(providerId);
         return Ok(new
         {
             message = "Portfolio item updated successfully.",
@@ -104,6 +120,7 @@ public sealed class ProviderPortfolioController(
         if (!deleted)
             return NotFound(new { error = "Portfolio item not found." });
 
+        await indexRefresher.RefreshProviderAsync(providerId);
         return Ok(new
         {
             message = "Portfolio item deleted successfully."

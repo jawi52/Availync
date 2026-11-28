@@ -1,76 +1,41 @@
-# Authentication API
+# Authentication API (Google OAuth phase)
 
-All routes are under `/api/auth`. Authentication uses ASP.NET Core Identity cookies. POST requests pass the antiforgery token returned by `GET /api/auth/csrf` in the `X-XSRF-TOKEN` header.
+All routes are under `/api/auth`. Browser authentication uses ASP.NET Core Identity cookies. Email/password registration, email confirmation, resend confirmation, and email password recovery are intentionally disabled; they return `410 Gone`. No email sender is registered.
 
-## Existing routes
+## Active routes
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/auth/csrf` | Issue an antiforgery request token |
-| POST | `/api/auth/register` | Register an account and send email confirmation |
-| POST | `/api/auth/confirm-email` | Confirm an email using `userId` and token |
-| POST | `/api/auth/resend-confirmation` | Resend confirmation instructions subject to cooldown |
-| POST | `/api/auth/login` | Sign in with confirmed, active account |
-| POST | `/api/auth/logout` | Sign out |
-| GET | `/api/auth/me` | Return the authenticated user's profile summary |
+| GET | `/api/auth/google` | Starts Google OAuth; returns `503` until both Google credentials are configured |
+| GET | `/api/auth/google-callback` | Completes account creation/sign-in and redirects to the configured frontend |
+| GET | `/api/auth/csrf` | Issues an antiforgery request token |
+| GET | `/api/auth/me` | Returns authenticated user, roles, and provider-profile flag |
+| POST | `/api/auth/logout` | Signs out; requires the antiforgery token in `X-XSRF-TOKEN` |
 
-## Forgot password
+## Google account behavior
 
-`POST /api/auth/forgot-password`
+New Google accounts require a verified Google email and are created as active, email-confirmed `Customer` users. A Google external-login key is stored in the existing ASP.NET Identity login table. Existing accounts with the same email are not silently linked; callback status `account_exists_link_required` is returned. A secure authenticated account-linking workflow is not included in this phase.
 
-Request:
+Set `Authentication__Google__ClientId` and `Authentication__Google__ClientSecret` through environment variables or a secret manager. Set `Frontend__BaseUrl` to the frontend origin and configure the exact authorized redirect URI ending in `/signin-google` in Google Cloud Console. See [frontend-integration-guide.md](frontend-integration-guide.md).
 
-```json
-{
-  "email": "person@example.com"
-}
-```
+## Disabled email routes
 
-Response: `202 Accepted`
+These routes return `410 Gone` with a message to use Google sign-in:
 
-```json
-{
-  "message": "If an eligible account exists, password-reset instructions will be sent."
-}
-```
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `POST /api/auth/confirm-email`
+- `POST /api/auth/resend-confirmation`
+- `POST /api/auth/forgot-password`
+- `POST /api/auth/reset-password`
 
-The status and response body are identical for unknown, inactive, unconfirmed and eligible accounts. An eligible account is active and email-confirmed. A reset link is sent by the configured email provider.
+## Cookies and antiforgery
 
-## Reset password
-
-`POST /api/auth/reset-password`
-
-Request:
-
-```json
-{
-  "userId": 123,
-  "token": "URL_SAFE_IDENTITY_TOKEN",
-  "newPassword": "a-new-password",
-  "confirmPassword": "a-new-password"
-}
-```
-
-Successful response: `200 OK`
-
-```json
-{
-  "message": "Password reset successfully."
-}
-```
-
-Invalid, expired, reused or password-policy-rejected token: `400 Bad Request` with a generic error message. The Identity password validators enforce the configured password rules. On success, the security stamp is refreshed so existing sessions on other devices are invalidated when their cookie is next checked.
-
-## Limits and token lifetime
-
-Both password-reset routes use a per-IP fixed-window rate limit of 5 requests per 15 minutes. The existing authentication policy also applies at controller level. The resend-confirmation route retains its per-email 60-second cooldown and existing authentication rate limit.
-
-Password-reset and email-confirmation tokens use Identity's Data Protection token provider with a one-hour lifetime in this implementation. The reset token is invalidated after a successful reset through security-stamp rotation.
-
-Email provider configuration is documented in [email-setup.md](email-setup.md).
-
+Call `GET /api/auth/csrf` with credentials before unsafe requests, then submit the returned `requestToken` in the header named by `headerName` (currently `X-XSRF-TOKEN`). Include browser credentials for API calls that use the authentication cookie. Production requires HTTPS; application and antiforgery cookies are Secure, HttpOnly, and SameSite=None. Local development uses SameSite=Lax and request-sensitive Secure settings for localhost.
 
 ## Admin user management
+
+The `Admin` role is created at startup. To bootstrap an administrator under Google-only authentication, set `AdminSeed__Email` to the exact Gmail or Google Workspace email intended to receive admin access. A verified Google sign-in from that exact address receives the `Admin` role; an existing active account at that address can be linked during this explicit bootstrap. Do not expose or let users modify this setting. There is no local password-based admin login in this phase.
 
 All routes below require the `Admin` authorization policy.
 
