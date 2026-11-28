@@ -1,6 +1,7 @@
 using Availync.Api.Auth;
 using Availync.Data.Marketplace;
 using Availync.Data.Marketplace.StateMachines;
+using Availync.Core.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -18,6 +19,28 @@ public class JobsController : ControllerBase
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _currentUser = currentUser ?? throw new ArgumentNullException(nameof(currentUser));
+    }
+
+    /// <summary>
+    /// Lists jobs in which the authenticated user is either the customer or assigned provider.
+    /// The caller's identity is taken from the authenticated session, never from query parameters.
+    /// </summary>
+    [HttpGet("my-jobs")]
+    public async Task<IActionResult> GetMyJobs(
+        [FromQuery] JobStatus? status = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        int userId = _currentUser.RequireUserId();
+        var result = await _repository.GetMyJobsAsync(
+            userId,
+            status,
+            page,
+            pageSize,
+            ct);
+
+        return Ok(result);
     }
 
     /// <summary>

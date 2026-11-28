@@ -309,6 +309,68 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task JobListsAndDashboards_AreScopedAndSummarizeCompletedOfferValue()
+    {
+        var emptyProviderDashboard = await _repo.GetProviderDashboardAsync(ProviderId);
+        var emptyCustomerDashboard = await _repo.GetCustomerDashboardAsync(CustomerId);
+        Assert.Equal(0, emptyProviderDashboard.TotalJobs);
+        Assert.Equal(0m, emptyProviderDashboard.CompletedJobValuePkr);
+        Assert.Equal(0, emptyCustomerDashboard.TotalRequests);
+        Assert.Equal(0, emptyCustomerDashboard.TotalJobs);
+
+        int requestId = await _repo.CreateRequestAsync(new CreateRequestCommand(
+            CustomerUserId: CustomerId,
+            ProviderServiceId: _providerServiceId,
+            Description: "Repair a leaking kitchen pipe",
+            LocationLabel: "Gulberg",
+            AddressText: null,
+            Latitude: 31.5204,
+            Longitude: 74.3587,
+            LocationSource: "GPS",
+            ScheduledStartUtc: null,
+            ScheduledEndUtc: null,
+            BudgetMin: 1500m,
+            BudgetMax: 2500m));
+
+        int offerId = await _repo.CreateOfferAsync(new CreateOfferCommand(
+            RequestId: requestId,
+            OfferedByUserId: ProviderId,
+            PriceAmount: 2000m,
+            ProposedStartUtc: DateTime.UtcNow.AddDays(2),
+            ProposedEndUtc: DateTime.UtcNow.AddDays(2).AddHours(1),
+            ScopeDescription: "Replace damaged pipe section"));
+
+        int jobId = await _repo.AcceptOfferAsync(offerId, CustomerId);
+        await _repo.StartJobAsync(jobId, ProviderId);
+        await _repo.CompleteJobAsync(jobId, ProviderId);
+
+        var customerJobs = await _repo.GetMyJobsAsync(CustomerId);
+        var providerJobs = await _repo.GetMyJobsAsync(ProviderId, JobStatus.Completed);
+        var unrelatedJobs = await _repo.GetMyJobsAsync(ThirdPartyId);
+
+        Assert.Equal(1, customerJobs.TotalCount);
+        Assert.Equal(jobId, Assert.Single(customerJobs.Items).JobId);
+        Assert.Equal(1, providerJobs.TotalCount);
+        Assert.Equal(2000m, Assert.Single(providerJobs.Items).AgreedPrice);
+        Assert.Empty(unrelatedJobs.Items);
+
+        var customerDashboard = await _repo.GetCustomerDashboardAsync(CustomerId);
+        Assert.Equal(1, customerDashboard.TotalRequests);
+        Assert.Equal(1, customerDashboard.AcceptedRequests);
+        Assert.Equal(1, customerDashboard.CompletedJobs);
+
+        var providerDashboard = await _repo.GetProviderDashboardAsync(ProviderId);
+        Assert.Equal(1, providerDashboard.CompletedJobs);
+        Assert.Equal(2000m, providerDashboard.CompletedJobValuePkr);
+        Assert.Equal(0m, providerDashboard.ActiveJobValuePkr);
+
+        var adminDashboard = await _repo.GetAdminDashboardAsync();
+        Assert.True(adminDashboard.TotalUsers >= 3);
+        Assert.True(adminDashboard.TotalJobs >= 1);
+        Assert.True(adminDashboard.CompletedJobs >= 1);
+    }
+
+    [Fact]
     public async Task SecurityAndOwnershipChecks_PreventUnauthorizedOperations()
     {
         var createReqCmd = new CreateRequestCommand(
