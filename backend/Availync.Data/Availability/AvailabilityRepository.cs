@@ -60,6 +60,21 @@ VALUES (@ProviderUserId, @DayOfWeek, @StartMinute, @EndMinute);";
                     transaction, cancellationToken: cancellationToken));
             }
 
+            // Keep provider activation aligned with the product rule: at least one active
+            // listing AND at least one weekly availability rule are required. Suspensions
+            // are never lifted by an availability edit.
+            const string syncStatusSql = @"
+UPDATE dbo.ProviderProfiles
+SET profile_status = CASE
+    WHEN profile_status = 'Suspended' THEN 'Suspended'
+    WHEN EXISTS (SELECT 1 FROM dbo.ProviderServices WHERE provider_user_id = @ProviderUserId AND is_active = 1)
+     AND EXISTS (SELECT 1 FROM dbo.ProviderAvailabilityRules WHERE provider_user_id = @ProviderUserId) THEN 'Active'
+    ELSE 'Draft' END,
+    updated_at = SYSUTCDATETIME()
+WHERE user_id = @ProviderUserId;";
+            await connection.ExecuteAsync(new CommandDefinition(syncStatusSql,
+                new { ProviderUserId = providerUserId }, transaction, cancellationToken: cancellationToken));
+
             await transaction.CommitAsync(cancellationToken);
         }
         catch (SqlException ex) when (IsUniqueConstraintViolation(ex))

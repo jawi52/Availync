@@ -50,6 +50,13 @@ public static class AuthExtensions
         {
             options.Cookie.Name = "availync.auth";
             options.Cookie.HttpOnly = true;
+            var cookieDomain = configuration["Authentication:CookieDomain"];
+            if (!string.IsNullOrWhiteSpace(cookieDomain))
+            {
+                if (environment.IsProduction() && !cookieDomain.StartsWith(".", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Authentication:CookieDomain must be a parent-domain cookie such as .availync.com.");
+                options.Cookie.Domain = cookieDomain;
+            }
             options.Cookie.SecurePolicy = environment.IsDevelopment()
                 ? CookieSecurePolicy.SameAsRequest
                 : CookieSecurePolicy.Always;

@@ -6,8 +6,9 @@ All routes are under `/api/auth`. Browser authentication uses ASP.NET Core Ident
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/auth/google` | Starts Google OAuth; returns `503` until both Google credentials are configured |
-| GET | `/api/auth/google-callback` | Completes account creation/sign-in and redirects to the configured frontend |
+| GET | `/api/auth/google/start?returnOrigin=<exact-allowed-origin>` | Starts Google OAuth after validating the requested frontend origin against `Frontend:AllowedOrigins` |
+| POST | `/api/auth/google` | JSON-based legacy start endpoint; requires `{ "acceptTerms": true, "returnOrigin": "<exact-allowed-origin>" }` |
+| GET | `/api/auth/google-callback` | Completes account creation/sign-in and redirects to the exact allowlisted frontend origin captured before OAuth |
 | GET | `/api/auth/csrf` | Issues an antiforgery request token |
 | GET | `/api/auth/me` | Returns authenticated user, roles, and provider-profile flag |
 | POST | `/api/auth/logout` | Signs out; requires the antiforgery token in `X-XSRF-TOKEN` |
@@ -16,7 +17,7 @@ All routes are under `/api/auth`. Browser authentication uses ASP.NET Core Ident
 
 New Google accounts require a verified Google email and are created as active, email-confirmed `Customer` users. A Google external-login key is stored in the existing ASP.NET Identity login table. Existing accounts with the same email are not silently linked; callback status `account_exists_link_required` is returned. A secure authenticated account-linking workflow is not included in this phase.
 
-Set `Authentication__Google__ClientId` and `Authentication__Google__ClientSecret` through environment variables or a secret manager. Set `Frontend__BaseUrl` to the frontend origin and configure the exact authorized redirect URI ending in `/signin-google` in Google Cloud Console. See [frontend-integration-guide.md](frontend-integration-guide.md).
+Set `Authentication__Google__ClientId` and `Authentication__Google__ClientSecret` through environment variables or a secret manager. For a split user/admin deployment, configure exact entries in `Frontend__AllowedOrigins__0`, `Frontend__AllowedOrigins__1`, and so on. The browser supplies its own origin to `/api/auth/google/start`; the API accepts it only when it exactly matches this allowlist. Register the API callback URI `https://<API hostname>/api/auth/google-callback` in Google Cloud Console. For apps on separate subdomains of the same domain, set `Authentication__CookieDomain` to the shared parent domain (for example `.availync.com`) so the HttpOnly authentication cookie is sent to the API from both frontends.
 
 ## Disabled email routes
 
@@ -31,7 +32,7 @@ These routes return `410 Gone` with a message to use Google sign-in:
 
 ## Cookies and antiforgery
 
-Call `GET /api/auth/csrf` with credentials before unsafe requests, then submit the returned `requestToken` in the header named by `headerName` (currently `X-XSRF-TOKEN`). Include browser credentials for API calls that use the authentication cookie. Production requires HTTPS; application and antiforgery cookies are Secure, HttpOnly, and SameSite=None. Local development uses SameSite=Lax and request-sensitive Secure settings for localhost.
+Call `GET /api/auth/csrf` with credentials before unsafe requests, then submit the returned `requestToken` in the header named by `headerName` (currently `X-XSRF-TOKEN`). Include browser credentials for API calls that use the authentication cookie. Production requires HTTPS; application and antiforgery cookies are Secure, HttpOnly, and SameSite=None. The application cookie can use the optional `Authentication:CookieDomain` setting for a deliberate shared-subdomain deployment. Local development uses SameSite=Lax and request-sensitive Secure settings for localhost.
 
 ## Admin user management
 

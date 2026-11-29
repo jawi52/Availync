@@ -503,6 +503,12 @@ public sealed class ProviderListingRepository(
                             WHERE provider_user_id = @ProviderUserId
                               AND is_active = 1
                         )
+                        AND EXISTS
+                        (
+                            SELECT 1
+                            FROM dbo.ProviderAvailabilityRules
+                            WHERE provider_user_id = @ProviderUserId
+                        )
                             THEN 'Active'
                         ELSE 'Draft'
                     END,

@@ -197,6 +197,26 @@ public sealed class ProviderCatalogueRepository(
                         "The new provider profile status could not be retrieved.");
             }
 
+            // Re-evaluate activation after every profile save as well. This keeps the
+            // documented rule consistent regardless of whether the profile, listing,
+            // or weekly schedule was the final onboarding step.
+            const string synchronizeStatusSql = """
+                UPDATE dbo.ProviderProfiles
+                SET profile_status = CASE
+                    WHEN profile_status = 'Suspended' THEN 'Suspended'
+                    WHEN EXISTS (SELECT 1 FROM dbo.ProviderServices WHERE provider_user_id = @ProviderUserId AND is_active = 1)
+                     AND EXISTS (SELECT 1 FROM dbo.ProviderAvailabilityRules WHERE provider_user_id = @ProviderUserId)
+                        THEN 'Active'
+                    ELSE 'Draft'
+                END,
+                updated_at = SYSUTCDATETIME()
+                WHERE user_id = @ProviderUserId;
+                SELECT profile_status FROM dbo.ProviderProfiles WHERE user_id = @ProviderUserId;
+                """;
+            status = await connection.ExecuteScalarAsync<string>(
+                new CommandDefinition(synchronizeStatusSql, new { ProviderUserId = providerUserId }, transaction,
+                    cancellationToken: cancellationToken)) ?? status;
+
             await transaction.CommitAsync(cancellationToken);
 
             return status;
