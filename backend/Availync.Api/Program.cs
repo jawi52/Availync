@@ -6,8 +6,8 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Register MVC controllers and OpenAPI.
-builder.Services.AddControllers();
+// Register MVC controllers (with ViewFeatures for AutoValidateAntiforgeryTokenAuthorizationFilter) and OpenAPI.
+builder.Services.AddControllersWithViews();
 builder.Services.AddOpenApi();
 
 // Register the concrete SQL connection factory.
