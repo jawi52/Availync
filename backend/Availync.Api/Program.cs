@@ -9,8 +9,8 @@ using Dapper;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Register MVC controllers and OpenAPI.
-builder.Services.AddControllers();
+// Register MVC controllers (with antiforgery filter services) and OpenAPI.
+builder.Services.AddControllersWithViews();
 builder.Services.AddOpenApi();
 
 // Trust forwarded host/protocol only from explicitly configured reverse proxies.
