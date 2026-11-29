@@ -52,7 +52,7 @@ export default function LandingPage() {
     } else if (target) {
       navigate(`/search?q=${encodeURIComponent(target)}`);
     } else {
-      navigate('/search');
+      navigate('/request/new');
     }
   };
 

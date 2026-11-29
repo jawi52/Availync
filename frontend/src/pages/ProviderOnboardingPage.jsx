@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ErrorBanner } from '../components/StateBanner.jsx';
+import LocationSelector from '../components/LocationSelector.jsx';
+import {
+  findAreaCoordinates,
+  inferCityAndAreaFromProfile,
+  resolveBackendAreaId,
+} from '../data/pakistanLocations.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { availabilityApi } from '../services/availabilityApi.js';
 import { catalogueApi } from '../services/catalogueApi.js';
@@ -24,7 +30,8 @@ export default function ProviderOnboardingPage() {
 
   // Step 1: Location & Profile
   const [locationMode, setLocationMode] = useState('area'); // 'area' | 'coords'
-  const [areaId, setAreaId] = useState('');
+  const [selectedCity, setSelectedCity] = useState('');
+  const [selectedArea, setSelectedArea] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [addressText, setAddressText] = useState('');
@@ -54,8 +61,6 @@ export default function ProviderOnboardingPage() {
         const cArr = Array.isArray(catList) ? catList : [];
         setAreas(aArr);
         setCategories(cArr);
-        if (aArr.length > 0) setAreaId((prev) => prev || String(aArr[0].id));
-        if (cArr.length > 0) setCategoryId((prev) => prev || String(cArr[0].id));
       })
       .catch(() => {});
   }, []);
@@ -66,9 +71,11 @@ export default function ProviderOnboardingPage() {
       .getMyProfile()
       .then((prof) => {
         if (!prof) return;
-        if (prof.areaId) {
+        const inferred = inferCityAndAreaFromProfile(prof, areas);
+        if (inferred.city && inferred.area) {
           setLocationMode('area');
-          setAreaId(String(prof.areaId));
+          setSelectedCity(inferred.city);
+          setSelectedArea(inferred.area);
         } else if (prof.latitude != null && prof.longitude != null) {
           setLocationMode('coords');
           setLatitude(String(prof.latitude));
@@ -80,7 +87,7 @@ export default function ProviderOnboardingPage() {
         if (prof.bio) setBio(prof.bio);
       })
       .catch(() => {});
-  }, [isAuthenticated]);
+  }, [isAuthenticated, areas]);
 
   useEffect(() => {
     if (!categoryId) {
@@ -111,8 +118,8 @@ export default function ProviderOnboardingPage() {
   const validateStep = (targetStep) => {
     setValidationError(null);
     if (targetStep === 1) {
-      if (locationMode === 'area' && !areaId) {
-        setValidationError('Please select a service area.');
+      if (locationMode === 'area' && (!selectedCity || !selectedArea)) {
+        setValidationError('Please select your city and service area.');
         return false;
       }
       if (locationMode === 'coords' && (!latitude || !longitude)) {
@@ -162,13 +169,28 @@ export default function ProviderOnboardingPage() {
     setValidationError(null);
 
     try {
+      const backendAreaId =
+        locationMode === 'area' ? resolveBackendAreaId(selectedCity, selectedArea, areas) : null;
+      const areaCoords =
+        locationMode === 'area' ? findAreaCoordinates(selectedCity, selectedArea) : null;
+
       const profilePayload = {
         bio: bio.trim() || null,
         claimedExperienceYears: Number(claimedExperienceYears) || 0,
-        areaId: locationMode === 'area' ? Number(areaId) : null,
-        addressText: addressText.trim() || null,
-        latitude: locationMode === 'coords' ? Number(latitude) : null,
-        longitude: locationMode === 'coords' ? Number(longitude) : null,
+        areaId: backendAreaId,
+        addressText: addressText.trim() || (areaCoords ? areaCoords.label : null),
+        latitude:
+          locationMode === 'coords'
+            ? Number(latitude)
+            : backendAreaId
+              ? null
+              : areaCoords?.latitude ?? null,
+        longitude:
+          locationMode === 'coords'
+            ? Number(longitude)
+            : backendAreaId
+              ? null
+              : areaCoords?.longitude ?? null,
         serviceRadiusKm: Number(serviceRadiusKm) || 10,
       };
 
@@ -219,10 +241,12 @@ export default function ProviderOnboardingPage() {
       ? latitude && longitude
         ? `GPS (${latitude}, ${longitude})`
         : 'Custom location'
-      : areas.find((a) => String(a.id) === String(areaId))?.name || 'Not selected';
+      : selectedArea && selectedCity
+        ? `${selectedArea}, ${selectedCity}`
+        : selectedCity || 'Not selected';
 
   const selectedCategoryName =
-    categories.find((c) => String(c.id) === String(categoryId))?.name || 'Service';
+    categories.find((c) => String(c.id) === String(categoryId))?.name || 'Provider onboarding';
 
   const selectedSkillNames = skills
     .filter((s) => selectedSkillIds.includes(s.id))
@@ -300,29 +324,16 @@ export default function ProviderOnboardingPage() {
                   <div className="d-flex flex-column gap-3">
                     <h2 className="h5 fw-bold mb-1">1. Your location*</h2>
 
-                    <div>
-                      <label htmlFor="onb-area" className="form-label small fw-semibold">
-                        Area across Pakistan
-                      </label>
-                      <select
-                        id="onb-area"
-                        className="av-select av-input-pill"
-                        value={locationMode === 'area' ? areaId : ''}
-                        onChange={(e) => {
-                          setLocationMode('area');
-                          setAreaId(e.target.value);
-                        }}
-                      >
-                        <option value="" disabled>
-                          Select your service area
-                        </option>
-                        {areas.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <LocationSelector
+                      city={selectedCity}
+                      area={selectedArea}
+                      required
+                      onChange={(loc) => {
+                        setLocationMode('area');
+                        setSelectedCity(loc.city);
+                        setSelectedArea(loc.area);
+                      }}
+                    />
 
                     <div>
                       <label htmlFor="onb-address" className="form-label small fw-semibold">
@@ -417,6 +428,7 @@ export default function ProviderOnboardingPage() {
                           setSelectedSkillIds([]);
                         }}
                       >
+                        <option value="">Select your service category</option>
                         {categories.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}

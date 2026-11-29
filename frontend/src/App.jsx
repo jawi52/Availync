@@ -1,4 +1,5 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import DashboardLayout from './layouts/DashboardLayout.jsx';
 import PublicLayout from './layouts/PublicLayout.jsx';
@@ -6,6 +7,7 @@ import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
 import AdminUsersPage from './pages/AdminUsersPage.jsx';
 import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthActionsPage.jsx';
 import CustomerDashboardPage from './pages/CustomerDashboardPage.jsx';
+import CustomerOnboardingPage from './pages/CustomerOnboardingPage.jsx';
 import ExplorePage from './pages/ExplorePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
@@ -51,6 +53,40 @@ function RequireAdmin({ children }) {
   return children;
 }
 
+function AuthCallbackPage() {
+  const { refreshUser } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const status = searchParams.get('status');
+
+  useEffect(() => {
+    if (status !== 'success') {
+      navigate(`/login${status ? `?status=${encodeURIComponent(status)}` : ''}`, { replace: true });
+      return;
+    }
+    refreshUser().then((me) => {
+      if (!me) {
+        navigate('/login?status=google_auth_failed', { replace: true });
+        return;
+      }
+      const roles = me.roles || [];
+      if (roles.some((r) => r.toLowerCase() === 'admin')) {
+        navigate('/admin', { replace: true });
+      } else if (me.hasProviderProfile) {
+        navigate('/provider/dashboard', { replace: true });
+      } else {
+        navigate('/customer/dashboard', { replace: true });
+      }
+    });
+  }, [status, refreshUser, navigate]);
+
+  return (
+    <div className="container py-5">
+      <LoadingState message="Completing Google sign-in..." />
+    </div>
+  );
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -81,6 +117,7 @@ export default function App() {
               </PublicLayout>
             }
           />
+          <Route path="/request/new" element={<CustomerOnboardingPage />} />
           <Route
             path="/providers/:id"
             element={
@@ -104,6 +141,14 @@ export default function App() {
             element={
               <PublicLayout>
                 <RegisterPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/auth/callback"
+            element={
+              <PublicLayout>
+                <AuthCallbackPage />
               </PublicLayout>
             }
           />

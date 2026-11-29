@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import StarRating from '../components/StarRating.jsx';
+import LocationSelector from '../components/LocationSelector.jsx';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
+import { findAreaCoordinates } from '../data/pakistanLocations.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { catalogueApi } from '../services/catalogueApi.js';
 import { marketplaceApi } from '../services/marketplaceApi.js';
 import { providersApi } from '../services/providersApi.js';
 import { formatDateTimePkt, formatPkr, getInitials, toUtcIsoWholeSeconds } from '../utils/formatters.js';
@@ -17,14 +18,14 @@ export default function ProviderProfilePage() {
 
   const [provider, setProvider] = useState(null);
   const [reviewsData, setReviewsData] = useState({ items: [], totalCount: 0 });
-  const [areas, setAreas] = useState([]);
   const [activeTab, setActiveTab] = useState('About');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   // Request estimate form
   const [selectedServiceId, setSelectedServiceId] = useState('');
-  const [selectedAreaId, setSelectedAreaId] = useState('');
+  const [selectedCity, setSelectedCity] = useState('');
+  const [selectedArea, setSelectedArea] = useState('');
   const [addressText, setAddressText] = useState('');
   const [dateStr, setDateStr] = useState('');
   const [startTimeStr, setStartTimeStr] = useState('10:00');
@@ -46,23 +47,17 @@ export default function ProviderProfilePage() {
       Promise.all([
         providersApi.getPublicProvider(id),
         providersApi.getProviderReviews(id).catch(() => ({ items: [], totalCount: 0 })),
-        catalogueApi.getAreas().catch(() => []),
       ])
-        .then(([prov, revs, areaList]) => {
+        .then(([prov, revs]) => {
           if (cancelled) return;
           setProvider(prov);
           setReviewsData(revs || { items: [], totalCount: 0 });
-          const arr = Array.isArray(areaList) ? areaList : [];
-          setAreas(arr);
           if (prov?.services?.length > 0) {
             const first = prov.services[0];
             setSelectedServiceId(String(first.providerServiceId || first.id || ''));
           } else if (prov?.listings?.length > 0) {
             const first = prov.listings[0];
             setSelectedServiceId(String(first.providerServiceId || first.id || ''));
-          }
-          if (arr.length > 0) {
-            setSelectedAreaId(String(arr[0].id));
           }
         })
         .catch((err) => {
@@ -104,7 +99,16 @@ export default function ProviderProfilePage() {
       return;
     }
 
-    const areaObj = areas.find((a) => String(a.id) === String(selectedAreaId));
+    if (!selectedCity || !selectedArea) {
+      setSubmitError('Please select your city and area.');
+      return;
+    }
+
+    const areaCoords = findAreaCoordinates(selectedCity, selectedArea);
+    if (!areaCoords) {
+      setSubmitError('Please select a valid city and area.');
+      return;
+    }
     const scheduledStartUtc = dateStr ? toUtcIsoWholeSeconds(dateStr, startTimeStr) : null;
     const scheduledEndUtc = dateStr ? toUtcIsoWholeSeconds(dateStr, endTimeStr) : null;
 
@@ -113,10 +117,10 @@ export default function ProviderProfilePage() {
       const res = await marketplaceApi.createRequest({
         providerServiceId: Number(selectedServiceId),
         description: description.trim(),
-        locationLabel: areaObj?.name || provider?.areaName || 'Pakistan',
-        addressText: addressText.trim() || areaObj?.name || 'Pakistan',
-        latitude: areaObj?.latitude ?? provider?.latitude ?? 31.5204,
-        longitude: areaObj?.longitude ?? provider?.longitude ?? 74.3587,
+        locationLabel: areaCoords.label,
+        addressText: addressText.trim() || areaCoords.label,
+        latitude: areaCoords.latitude,
+        longitude: areaCoords.longitude,
         locationSource: 'Area',
         scheduledStartUtc,
         scheduledEndUtc,
@@ -334,23 +338,16 @@ export default function ProviderProfilePage() {
                 </select>
               </div>
 
-              <div>
-                <label htmlFor="req-area" className="form-label small fw-semibold mb-1">
-                  Area
-                </label>
-                <select
-                  id="req-area"
-                  className="av-select av-input-rounded"
-                  value={selectedAreaId}
-                  onChange={(e) => setSelectedAreaId(e.target.value)}
-                >
-                  {areas.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <LocationSelector
+                city={selectedCity}
+                area={selectedArea}
+                required
+                compact
+                onChange={(loc) => {
+                  setSelectedCity(loc.city);
+                  setSelectedArea(loc.area);
+                }}
+              />
 
               <div>
                 <label htmlFor="req-address" className="form-label small fw-semibold mb-1">

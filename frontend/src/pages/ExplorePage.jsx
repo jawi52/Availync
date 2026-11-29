@@ -102,11 +102,11 @@ export default function ExplorePage() {
       {!loading && !error && (
         <div className="row g-3 mb-5">
           {displayedCategories.map((cat) => (
-            <div key={cat.id} className="col-md-4">
+            <div key={cat.id} className="col-12 col-sm-6 col-lg-3">
               <button
                 type="button"
                 onClick={() => navigate(`/search?categoryId=${cat.id}`)}
-                className="av-card-gradient av-hover-card av-btn-press w-100 text-start p-4 d-flex align-items-end"
+                className="av-card-gradient av-hover-card av-btn-press w-100 h-100 text-start p-4 d-flex align-items-end"
                 style={{ minHeight: 150, cursor: 'pointer' }}
               >
                 <div>

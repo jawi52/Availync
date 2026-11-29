@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { catalogueApi } from '../services/catalogueApi.js';
 
 export default function SearchRefinementModal({
@@ -11,6 +12,27 @@ export default function SearchRefinementModal({
   const [skills, setSkills] = useState([]);
   const [selectedSkillIds, setSelectedSkillIds] = useState([]);
   const [loading, setLoading] = useState(false);
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    const rafId = window.requestAnimationFrame(() => {
+      dialogRef.current?.focus({ preventScroll: true });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (!isOpen || !category?.id) return;
@@ -44,17 +66,34 @@ export default function SearchRefinementModal({
     );
   };
 
-  return (
+  return createPortal(
     <div
       className="av-modal-backdrop position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
-      style={{ backgroundColor: 'rgba(30, 39, 51, 0.65)', zIndex: 1050 }}
+      style={{
+        backgroundColor: 'rgba(30, 39, 51, 0.65)',
+        zIndex: 1200,
+        overflowY: 'auto',
+        overscrollBehavior: 'contain',
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="refine-modal-title"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
     >
       <div
-        className="av-modal-dialog bg-white shadow-lg overflow-hidden w-100"
-        style={{ maxWidth: 520, borderRadius: 'var(--av-radius-md)' }}
+        ref={dialogRef}
+        tabIndex={-1}
+        className="av-modal-dialog bg-white shadow-lg w-100 d-flex flex-column"
+        style={{
+          maxWidth: 520,
+          maxHeight: 'min(90dvh, 680px)',
+          borderRadius: 'var(--av-radius-md)',
+          overflow: 'hidden',
+          margin: 'auto',
+          outline: 'none',
+        }}
       >
         <div style={{ height: 4, backgroundColor: '#F3ECE2' }}>
           <div style={{ width: '48%', height: '100%', backgroundColor: 'var(--av-coral)' }} />
@@ -142,6 +181,7 @@ export default function SearchRefinementModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

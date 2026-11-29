@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import StarRating from '../components/StarRating.jsx';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
+import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { searchApi } from '../services/searchApi.js';
 import { getInitials, formatPkr } from '../utils/formatters.js';
@@ -9,7 +10,6 @@ import { getInitials, formatPkr } from '../utils/formatters.js';
 export default function SearchResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [categories, setCategories] = useState([]);
-  const [areas, setAreas] = useState([]);
   const [skills, setSkills] = useState([]);
 
   const [categoryId, setCategoryId] = useState(() => Number(searchParams.get('categoryId')) || '');
@@ -17,26 +17,34 @@ export default function SearchResultsPage() {
     const raw = searchParams.get('skills');
     return raw ? raw.split(',').map(Number).filter(Boolean) : [];
   });
-  const [selectedAreaId, setSelectedAreaId] = useState('');
-  const [customCoords, setCustomCoords] = useState(null); // { lat, lng, label }
-  const [budget, setBudget] = useState('');
-  const [minRating, setMinRating] = useState('');
-  const [radiusKm, setRadiusKm] = useState('10');
-  const [whenDate, setWhenDate] = useState('');
-  const [whenTime, setWhenTime] = useState('');
+  const [selectedCity, setSelectedCity] = useState(() => searchParams.get('city') || '');
+  const [selectedArea, setSelectedArea] = useState(() => searchParams.get('area') || '');
+  const [customCoords, setCustomCoords] = useState(() => {
+    const lat = Number(searchParams.get('lat'));
+    const lng = Number(searchParams.get('lng'));
+    if (lat && lng) return { lat, lng, label: searchParams.get('locLabel') || 'Selected location' };
+    return null;
+  });
+  const [budget, setBudget] = useState(() => searchParams.get('budget') || '');
+  const [minRating, setMinRating] = useState(() => searchParams.get('minRating') || '');
+  const [radiusKm, setRadiusKm] = useState(() => searchParams.get('radiusKm') || '10');
+  const [whenDate, setWhenDate] = useState(() => searchParams.get('date') || '');
+  const [whenTime, setWhenTime] = useState(() => searchParams.get('time') || '');
 
   const [searchOutcome, setSearchOutcome] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
+  const cities = useMemo(() => getCities(), []);
+  const cityAreas = useMemo(() => getAreasForCity(selectedCity), [selectedCity]);
+
   useEffect(() => {
     const q = searchParams.get('q');
-    Promise.all([catalogueApi.getCategories(), catalogueApi.getAreas()])
-      .then(([cats, areaList]) => {
+    catalogueApi
+      .getCategories()
+      .then((cats) => {
         const catArr = Array.isArray(cats) ? cats : [];
-        const areaArr = Array.isArray(areaList) ? areaList : [];
         setCategories(catArr);
-        setAreas(areaArr);
 
         setCategoryId((prev) => {
           if (prev) return prev;
@@ -44,18 +52,14 @@ export default function SearchResultsPage() {
             const match = catArr.find((c) => c.name.toLowerCase().includes(q.toLowerCase()));
             if (match) return match.id;
           }
-          return catArr.length > 0 ? catArr[0].id : '';
+          return '';
         });
-
-        setSelectedAreaId((prev) => prev || (areaArr.length > 0 ? String(areaArr[0].id) : ''));
       })
       .catch((err) => setError(err));
   }, [searchParams]);
 
   useEffect(() => {
-    if (!categoryId) {
-      return;
-    }
+    if (!categoryId) return;
     catalogueApi
       .getCategorySkills(categoryId)
       .then((data) => setSkills(Array.isArray(data) ? data : []))
@@ -64,12 +68,12 @@ export default function SearchResultsPage() {
 
   const activeLocation = useMemo(() => {
     if (customCoords) return customCoords;
-    const found = areas.find((a) => String(a.id) === String(selectedAreaId));
-    if (found) {
-      return { lat: found.latitude, lng: found.longitude, label: found.name };
+    const coords = findAreaCoordinates(selectedCity, selectedArea);
+    if (coords) {
+      return { lat: coords.latitude, lng: coords.longitude, label: coords.label };
     }
     return null;
-  }, [customCoords, areas, selectedAreaId]);
+  }, [customCoords, selectedCity, selectedArea]);
 
   const buildQueryPayload = useCallback(() => {
     if (!categoryId || !activeLocation) return null;
@@ -163,19 +167,23 @@ export default function SearchResultsPage() {
   };
 
   const handleReset = () => {
+    setCategoryId('');
     setSelectedSkillIds([]);
+    setSkills([]);
     setBudget('');
     setMinRating('');
     setRadiusKm('10');
     setWhenDate('');
     setWhenTime('');
     setCustomCoords(null);
-    if (areas.length > 0) setSelectedAreaId(String(areas[0].id));
-    setSearchParams(categoryId ? { categoryId: String(categoryId) } : {});
+    setSelectedCity('');
+    setSelectedArea('');
+    setSearchOutcome(null);
+    setSearchParams({});
   };
 
   const activeCategoryName =
-    categories.find((c) => Number(c.id) === Number(categoryId))?.name || 'Service';
+    categories.find((c) => Number(c.id) === Number(categoryId))?.name || '';
   const results = searchOutcome?.results || [];
   const funnel = Array.isArray(searchOutcome?.stageFunnel) ? searchOutcome.stageFunnel : [];
   const maxFunnel =
@@ -184,7 +192,9 @@ export default function SearchResultsPage() {
   return (
     <div className="container py-4 av-page-enter" style={{ maxWidth: 960 }}>
       <h1 className="h2 fw-bold mb-3">
-        Best {activeCategoryName} pros near {activeLocation?.label || 'Pakistan'}
+        {activeCategoryName
+          ? `Best ${activeCategoryName} pros${activeLocation ? ` near ${activeLocation.label}` : ''}`
+          : 'Find a trusted professional'}
       </h1>
 
       {/* Filter Pills Row matching PDF Page 3 */}
@@ -194,10 +204,16 @@ export default function SearchResultsPage() {
           aria-label="Service category"
           value={categoryId}
           onChange={(e) => {
-            setCategoryId(Number(e.target.value));
+            const nextVal = e.target.value ? Number(e.target.value) : '';
+            setCategoryId(nextVal);
             setSelectedSkillIds([]);
+            if (!nextVal) {
+              setSkills([]);
+              setSearchOutcome(null);
+            }
           }}
         >
+          <option value="">Select service category</option>
           {categories.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
@@ -207,17 +223,37 @@ export default function SearchResultsPage() {
 
         <select
           className="av-filter-pill"
+          aria-label="City"
+          value={selectedCity}
+          onChange={(e) => {
+            setCustomCoords(null);
+            setSelectedCity(e.target.value);
+            setSelectedArea('');
+          }}
+        >
+          <option value="">Select city</option>
+          {cities.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="av-filter-pill"
           aria-label="Area"
-          value={customCoords ? 'gps' : selectedAreaId}
+          value={customCoords ? 'gps' : selectedArea}
+          disabled={!selectedCity && !customCoords}
           onChange={(e) => {
             if (e.target.value === 'gps') return;
             setCustomCoords(null);
-            setSelectedAreaId(e.target.value);
+            setSelectedArea(e.target.value);
           }}
         >
           {customCoords && <option value="gps">{customCoords.label}</option>}
-          {areas.map((a) => (
-            <option key={a.id} value={a.id}>
+          <option value="">{selectedCity ? `Select area in ${selectedCity}` : 'Select city first'}</option>
+          {cityAreas.map((a) => (
+            <option key={`${selectedCity}-${a.name}`} value={a.name}>
               {a.name}
             </option>
           ))}
@@ -327,6 +363,18 @@ export default function SearchResultsPage() {
 
       {loading && <LoadingState message="Searching ranked providers..." />}
       <ErrorBanner error={error} onRetry={runSearch} />
+
+      {!loading && !error && (!categoryId || !activeLocation) && (
+        <div className="av-card p-4 p-md-5 text-center mb-4">
+          <h2 className="h5 fw-bold mb-2">Select your service and location</h2>
+          <p className="text-muted small mb-3">
+            Choose a service category, city, and area above — or use our step-by-step guided request flow.
+          </p>
+          <Link to="/request/new" className="av-btn av-btn-aubergine av-btn-press">
+            Start guided request &rarr;
+          </Link>
+        </div>
+      )}
 
       {/* Results List */}
       {!loading && !error && results.length > 0 && (

@@ -58,7 +58,8 @@ public static class DemoSeeder
 
         if (existingCount > 0)
         {
-            Console.WriteLine($"[DemoSeeder] Found {existingCount} existing demo users. Skipping seeding.");
+            Console.WriteLine($"[DemoSeeder] Found {existingCount} existing demo users. Checking nationwide demo providers...");
+            await SeedNationwideDemoProvidersAsync(connection, demoPassword);
             return;
         }
 
@@ -230,5 +231,120 @@ public static class DemoSeeder
         }
 
         Console.WriteLine($"[DemoSeeder] Created 10 demo customers and {providerDefs.Length} demo providers.");
+        await SeedNationwideDemoProvidersAsync(connection, demoPassword);
+    }
+
+    private static async Task SeedNationwideDemoProvidersAsync(IDbConnection connection, string demoPassword)
+    {
+        var pkCount = await connection.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM AspNetUsers WHERE UserName LIKE 'demo_pk_%'");
+        if (pkCount > 0)
+        {
+            Console.WriteLine($"[DemoSeeder] Found {pkCount} existing nationwide demo providers. Skipping.");
+            return;
+        }
+
+        var hasher = new PasswordHasher<object>();
+        var hashedPassword = hasher.HashPassword(new object(), demoPassword);
+
+        var cities = new (string City, string Area, double Lat, double Lng)[]
+        {
+            ("Karachi", "Clifton", 24.8138, 67.0299),
+            ("Karachi", "Gulshan-e-Iqbal", 24.9204, 67.0922),
+            ("Karachi", "DHA", 24.8065, 67.0580),
+            ("Islamabad", "F-7", 33.7215, 73.0561),
+            ("Islamabad", "F-10", 33.6956, 73.0123),
+            ("Rawalpindi", "Saddar", 33.5973, 73.0525),
+            ("Faisalabad", "D Ground", 31.4114, 73.1072),
+            ("Multan", "Cantt", 30.1930, 71.4480),
+            ("Peshawar", "Hayatabad", 33.9721, 71.4488),
+            ("Quetta", "Jinnah Town", 30.1943, 66.9822),
+            ("Gujranwala", "Model Town", 32.1670, 74.1950),
+            ("Sialkot", "Sialkot Cantt", 32.5112, 74.5446),
+            ("Hyderabad", "Latifabad", 25.3665, 68.3536),
+            ("Lahore", "Anarkali", 31.5650, 74.3120),
+            ("Lahore", "Gulberg", 31.5180, 74.3510),
+        };
+
+        var categoryTemplates = new (int CatId, string RoleLabel, string Title, string PriceModel, decimal Price, int[] Skills)[]
+        {
+            (1, "Electrician", "Home Wiring & Inverter Setup", "Fixed", 2500m, new[] { 1, 2, 3 }),
+            (2, "Plumber", "Pipe Repair & Leak Detection", "Fixed", 2000m, new[] { 6, 7, 8 }),
+            (3, "AC & Appliance Tech", "AC Servicing & Gas Refill", "Fixed", 3200m, new[] { 11, 12, 13 }),
+            (4, "Carpenter", "Custom Furniture & Door Repair", "Starting", 2800m, new[] { 17, 18, 19 }),
+            (5, "Mechanic", "Engine Tune-Up & Brake Service", "Fixed", 3500m, new[] { 21, 22, 23 }),
+            (6, "Computer Repair", "Laptop Repair & OS Setup", "Fixed", 1800m, new[] { 25, 27, 29 }),
+            (7, "Tutor", "Math, Physics & Coding Coaching", "Hourly", 1500m, new[] { 30, 31, 32 }),
+            (8, "Designer", "Brand Logo & UI/UX Design", "Starting", 6000m, new[] { 34, 35, 36 }),
+            (9, "Tiler", "Floor & Wall Tile Installation", "Starting", 3000m, new[] { 37, 38, 39 }),
+            (10, "Painter", "Interior & Exterior Wall Painting", "Starting", 4500m, new[] { 40, 41, 42 }),
+        };
+
+        var firstNames = new[] { "Ali", "Bilal", "Usman", "Hamza", "Saad", "Faisal", "Kamran", "Imran", "Zain", "Tariq", "Noman", "Hassan", "Danish", "Salman", "Yasir" };
+
+        int idx = 0;
+        foreach (var loc in cities)
+        {
+            foreach (var cat in categoryTemplates)
+            {
+                idx++;
+                var username = $"demo_pk_{idx}";
+                var email = $"{username}@availync.local";
+                var name = $"{firstNames[(idx - 1) % firstNames.Length]} {cat.RoleLabel} ({loc.City})";
+                var exp = 3 + (idx % 12);
+
+                var userId = await connection.ExecuteScalarAsync<int>(@"
+                    INSERT INTO AspNetUsers (UserName, NormalizedUserName, Email, NormalizedEmail, EmailConfirmed,
+                                             PasswordHash, SecurityStamp, ConcurrencyStamp, PhoneNumberConfirmed,
+                                             TwoFactorEnabled, LockoutEnabled, AccessFailedCount, DisplayName, IsActive, CreatedAtUtc)
+                    VALUES (@UserName, UPPER(@UserName), @Email, UPPER(@Email), 1,
+                            @PasswordHash, NEWID(), NEWID(), 0, 0, 0, 0, @DisplayName, 1, SYSUTCDATETIME());
+                    SELECT SCOPE_IDENTITY();",
+                    new { UserName = username, Email = email, PasswordHash = hashedPassword, DisplayName = name });
+
+                await connection.ExecuteAsync(@"
+                    INSERT INTO ProviderProfiles (user_id, bio, claimed_experience_years, area_id, address_text, latitude, longitude, service_radius_km, profile_status)
+                    VALUES (@UserId, @Bio, @Exp, NULL, @Address, @Lat, @Lon, 25.0, 'Active');",
+                    new
+                    {
+                        UserId = userId,
+                        Bio = $"Experienced {cat.RoleLabel} serving {loc.Area}, {loc.City} and nearby areas.",
+                        Exp = exp,
+                        Address = $"{loc.Area}, {loc.City}",
+                        Lat = loc.Lat,
+                        Lon = loc.Lng,
+                    });
+
+                var serviceId = await connection.ExecuteScalarAsync<int>(@"
+                    INSERT INTO ProviderServices (provider_user_id, category_id, title, price_model, price_amount, is_active)
+                    VALUES (@UserId, @CategoryId, @Title, @PriceModel, @PriceAmount, 1);
+                    SELECT SCOPE_IDENTITY();",
+                    new
+                    {
+                        UserId = userId,
+                        CategoryId = cat.CatId,
+                        Title = $"{cat.Title} — {loc.Area}",
+                        PriceModel = cat.PriceModel,
+                        PriceAmount = cat.Price + ((idx % 4) * 250m),
+                    });
+
+                foreach (var skillId in cat.Skills)
+                {
+                    await connection.ExecuteAsync(
+                        "INSERT INTO ProviderServiceSkills (provider_service_id, skill_id) VALUES (@ServiceId, @SkillId)",
+                        new { ServiceId = serviceId, SkillId = skillId });
+                }
+
+                for (int day = 1; day <= 6; day++)
+                {
+                    await connection.ExecuteAsync(@"
+                        INSERT INTO ProviderAvailabilityRules (provider_user_id, day_of_week, start_minute, end_minute)
+                        VALUES (@UserId, @Day, 540, 1200)",
+                        new { UserId = userId, Day = day });
+                }
+            }
+        }
+
+        Console.WriteLine($"[DemoSeeder] Created {idx} nationwide demo providers across {cities.Length} city areas.");
     }
 }
