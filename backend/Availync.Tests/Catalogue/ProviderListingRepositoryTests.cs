@@ -150,6 +150,12 @@ public sealed class ProviderListingRepositoryTests : IAsyncLifetime
     [Fact]
     public async Task CreateAndDeleteListing_SynchronizeProviderProfileStatus()
     {
+
+        await using (var setupConnection = _connectionFactory.Create())
+        {
+            await setupConnection.ExecuteAsync("INSERT INTO dbo.ProviderAvailabilityRules (provider_user_id, day_of_week, start_minute, end_minute) VALUES (@ProviderId, 1, 540, 1020);", new { ProviderId });
+        }
+
         var listingId = await _repository.CreateListingAsync(
             ProviderId,
             CreateModel(_categoryA));

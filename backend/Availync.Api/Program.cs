@@ -5,6 +5,7 @@ using Availync.Api.Marketplace;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.HttpOverrides;
 using System.Net;
+using Dapper;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -92,6 +93,28 @@ var app = builder.Build();
 if (await app.UseDemoSeederAsync(args))
 {
     return;
+}
+
+// Reconcile legacy provider states on startup so profiles activated under the old
+// listing-only rule cannot remain publicly discoverable without weekly availability.
+// Suspended profiles are deliberately excluded from automatic reactivation.
+var activationConnectionFactory = app.Services.GetRequiredService<Availync.Data.SqlConnectionFactory>();
+await using (var activationConnection = activationConnectionFactory.Create())
+{
+    await activationConnection.OpenAsync();
+    const string reconcileProviderActivationSql = """
+        UPDATE dbo.ProviderProfiles
+        SET profile_status = CASE
+            WHEN profile_status = 'Suspended' THEN 'Suspended'
+            WHEN EXISTS (SELECT 1 FROM dbo.ProviderServices WHERE provider_user_id = ProviderProfiles.user_id AND is_active = 1)
+             AND EXISTS (SELECT 1 FROM dbo.ProviderAvailabilityRules WHERE provider_user_id = ProviderProfiles.user_id)
+                THEN 'Active'
+            ELSE 'Draft'
+        END,
+        updated_at = SYSUTCDATETIME()
+        WHERE profile_status <> 'Suspended';
+        """;
+    await activationConnection.ExecuteAsync(reconcileProviderActivationSql);
 }
 
 // Configure the request pipeline. Forwarded headers must run before HTTPS redirection,

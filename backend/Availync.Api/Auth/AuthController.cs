@@ -20,6 +20,22 @@ public sealed class AuthController(
     IConfiguration configuration,
     IHostEnvironment environment) : ControllerBase
 {
+    [HttpGet("google/start")]
+    [AllowAnonymous]
+    public IActionResult StartGoogleLogin([FromQuery] string returnOrigin)
+    {
+        if (!GoogleIsConfigured())
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "google_auth_not_configured" });
+        var allowedOrigins = configuration.GetSection("Frontend:AllowedOrigins").Get<string[]>()
+            ?? (environment.IsDevelopment() ? new[] { "http://localhost:5173" } : Array.Empty<string>());
+        if (string.IsNullOrWhiteSpace(returnOrigin) || !allowedOrigins.Contains(returnOrigin, StringComparer.OrdinalIgnoreCase))
+            return BadRequest(new { error = "invalid_return_origin", message = "This application address is not allowed to receive the sign-in response." });
+        var properties = new AuthenticationProperties { RedirectUri = Url.ActionLink(nameof(GoogleCallback)) };
+        properties.Items["availync:terms-accepted"] = "true";
+        properties.Items["availync:return-origin"] = returnOrigin;
+        return Challenge(properties, GoogleDefaults.AuthenticationScheme);
+    }
+
     [HttpPost("google")]
     public IActionResult GoogleLogin([FromBody] GoogleAuthRequest request)
     {
@@ -27,11 +43,18 @@ public sealed class AuthController(
             return BadRequest(new { error = "terms_required" });
         if (!GoogleIsConfigured())
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "google_auth_not_configured" });
+        var returnOrigin = request.ReturnOrigin;
+        var allowedOrigins = configuration.GetSection("Frontend:AllowedOrigins").Get<string[]>()
+            ?? (environment.IsDevelopment() ? new[] { "http://localhost:5173" } : Array.Empty<string>());
+        if (string.IsNullOrWhiteSpace(returnOrigin) || !allowedOrigins.Contains(returnOrigin, StringComparer.OrdinalIgnoreCase))
+            return BadRequest(new { error = "invalid_return_origin", message = "This application address is not allowed to receive the sign-in response." });
+
         var properties = new AuthenticationProperties
         {
             RedirectUri = Url.ActionLink(nameof(GoogleCallback))
         };
         properties.Items["availync:terms-accepted"] = "true";
+        properties.Items["availync:return-origin"] = returnOrigin;
         return Challenge(properties, "Google");
     }
 
@@ -39,9 +62,20 @@ public sealed class AuthController(
     [AllowAnonymous]
     public async Task<IActionResult> GoogleCallback()
     {
-        string? configuredFrontend = configuration["Frontend:BaseUrl"];
+        var externalTicketForOrigin = await HttpContext.AuthenticateAsync(IdentityConstants.ExternalScheme);
+        string? requestedOrigin = null;
+        if (externalTicketForOrigin.Properties is { } originProperties &&
+            originProperties.Items.TryGetValue("availync:return-origin", out var originFromState))
+        {
+            requestedOrigin = originFromState;
+        }
+        string? configuredFrontend = requestedOrigin ?? configuration["Frontend:BaseUrl"];
         if (string.IsNullOrWhiteSpace(configuredFrontend) && environment.IsDevelopment())
             configuredFrontend = "http://localhost:5173";
+        var allowedReturnOrigins = configuration.GetSection("Frontend:AllowedOrigins").Get<string[]>()
+            ?? (environment.IsDevelopment() ? new[] { "http://localhost:5173" } : Array.Empty<string>());
+        if (configuredFrontend is not null && !allowedReturnOrigins.Contains(configuredFrontend, StringComparer.OrdinalIgnoreCase))
+            configuredFrontend = null;
         if (!Uri.TryCreate(configuredFrontend, UriKind.Absolute, out var frontendUri) ||
             (frontendUri.Scheme != Uri.UriSchemeHttps && frontendUri.Scheme != Uri.UriSchemeHttp) ||
             (frontendUri.Scheme != Uri.UriSchemeHttps && !environment.IsDevelopment()) ||
@@ -249,5 +283,5 @@ public sealed class AuthController(
         !string.IsNullOrWhiteSpace(configuration["Authentication:Google:ClientId"]) &&
         !string.IsNullOrWhiteSpace(configuration["Authentication:Google:ClientSecret"]);
 
-    public sealed record GoogleAuthRequest(bool AcceptTerms);
+    public sealed record GoogleAuthRequest(bool AcceptTerms, string? ReturnOrigin = null);
 }
