@@ -1,181 +1,269 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { get, post, put, patch, del, unwrap, money, dateTime, logout, googleSignIn } from './lib/api'
-import { toUtcSecond } from './lib/format.js'
-import LocationSelector from './components/LocationSelector.jsx'
-import Modal from './components/Modal.jsx'
-import { CustomerRequestWizard, ProviderOnboardingWizard } from './components/OnboardingFlow.jsx'
-import { inferCityAndAreaFromProfile, resolveBackendAreaId } from './data/pakistanLocations.js'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext.jsx';
+import DashboardLayout from './layouts/DashboardLayout.jsx';
+import PublicLayout from './layouts/PublicLayout.jsx';
+import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
+import AdminUsersPage from './pages/AdminUsersPage.jsx';
+import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthActionsPage.jsx';
+import CustomerDashboardPage from './pages/CustomerDashboardPage.jsx';
+import ExplorePage from './pages/ExplorePage.jsx';
+import LandingPage from './pages/LandingPage.jsx';
+import LoginPage from './pages/LoginPage.jsx';
+import ProviderAvailabilityPage from './pages/ProviderAvailabilityPage.jsx';
+import ProviderDashboardPage from './pages/ProviderDashboardPage.jsx';
+import { ProviderListingsPage, ProviderPortfolioPage } from './pages/ProviderManagePages.jsx';
+import ProviderOnboardingPage from './pages/ProviderOnboardingPage.jsx';
+import ProviderProfilePage from './pages/ProviderProfilePage.jsx';
+import RegisterPage from './pages/RegisterPage.jsx';
+import SearchResultsPage from './pages/SearchResultsPage.jsx';
+import { LoadingState } from './components/StateBanner.jsx';
 
-const customerNav = [['Overview','grid-2x2'],['Find a pro','search'],['My requests','inbox'],['Jobs','briefcase-business'],['Reviews','star'],['Profile','user-round']]
-const providerNav = [['Overview','grid-2x2'],['Requests','inbox'],['Jobs','briefcase-business'],['Availability','calendar-days'],['Listings','list-checks'],['Portfolio','images'],['Reviews','star'],['Profile','user-round']]
-const adminNav = [['Overview','grid-2x2'],['Users','users'],['Reviews','star'],['Engine','activity']]
-const iconPaths = { 'grid-2x2':'▦',search:'⌕',inbox:'▤','briefcase-business':'▣','user-round':'◉','calendar-days':'▦','list-checks':'☷',images:'▧',star:'☆',users:'♙',activity:'⌁',log:'↗',arrow:'→',plus:'+',chevron:'⌄',close:'×',menu:'☰',clock:'◷',pin:'⌖',shield:'⬡',spark:'✳' }
-const Icon = ({ name }) => <span className="icon" aria-hidden="true">{iconPaths[name] || '•'}</span>
-const Button = ({ children, variant='primary', size, block=false, ...props }) => <button className={`btn btn-${variant} ${size?`btn-${size}`:''} ${block?'btn-block':''}`} {...props}>{children}</button>
-const Field = ({ label, ...props }) => <label className="field"><span>{label}</span><input {...props}/></label>
-const Select = ({ label, children, ...props }) => <label className="field"><span>{label}</span><select {...props}>{children}</select></label>
-const Empty = ({ title, body, action }) => <div className="empty"><span className="empty-mark">✳</span><h3>{title}</h3><p>{body}</p>{action}</div>
-const Stat = ({ label, value, note, accent=false }) => <div className={`stat ${accent?'stat-accent':''}`}><span>{label}</span><strong>{value ?? '—'}</strong>{note && <small>{note}</small>}</div>
-const Badge = ({ children }) => <span className="badge">{children || '—'}</span>
-const Card = ({ title, action, children, className='' }) => <section className={`panel ${className}`}><div className="panel-head"><h3>{title}</h3>{action}</div>{children}</section>
+function RequireAuth({ children }) {
+  const { isAuthenticated, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="container py-5">
+        <LoadingState message="Checking session..." />
+      </div>
+    );
+  }
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+  return children;
+}
+
+function RequireAdmin({ children }) {
+  const { isAuthenticated, isAdmin, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="container py-5">
+        <LoadingState message="Checking admin session..." />
+      </div>
+    );
+  }
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+  if (!isAdmin) {
+    return <Navigate to="/customer/dashboard" replace />;
+  }
+  return children;
+}
 
 export default function App() {
-  const [user, setUser] = useState(undefined)
-  const [role, setRole] = useState('Customer')
-  const [pathname, setPathname] = useState(() => new URLSearchParams(location.search).get('status') ? '/login' : location.pathname)
-  const [page, setPage] = useState(routeToPage(location.pathname))
-  const [notice, setNotice] = useState(()=>{const status=new URLSearchParams(location.search).get('status');if(!status)return null;const messages={success:'You are signed in.',google_auth_failed:'Google sign-in did not complete. Please try again.',account_unavailable:'This account is currently unavailable.',google_email_not_verified:'Google could not verify this email address.',terms_required:'Please accept the terms before continuing.',account_exists_link_required:'This email already belongs to an account. Contact support for help.'};return {message:messages[status]||'Sign-in could not be completed. Please try again.',kind:status==='success'?'success':'error'}})
-  const [busy, setBusy] = useState(false)
-  const [mobileOpen, setMobileOpen] = useState(false)
-  const [refreshKey, setRefreshKey] = useState(0)
-  const [searchTerm, setSearchTerm] = useState('')
-  const [adminOrigin] = useState(import.meta.env.VITE_APP_MODE === 'admin' || location.pathname.startsWith('/admin'))
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          {/* Public Pages */}
+          <Route
+            path="/"
+            element={
+              <PublicLayout>
+                <LandingPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/explore"
+            element={
+              <PublicLayout>
+                <ExplorePage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/search"
+            element={
+              <PublicLayout>
+                <SearchResultsPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/providers/:id"
+            element={
+              <PublicLayout>
+                <ProviderProfilePage />
+              </PublicLayout>
+            }
+          />
 
-  const noticeTimer = useRef(null)
-  const notify = useCallback((message, kind='success') => { setNotice({ message, kind }); window.clearTimeout(noticeTimer.current); noticeTimer.current = window.setTimeout(() => setNotice(null), 4600) }, [])
-  const refresh = useCallback(() => setRefreshKey(v => v + 1), [])
-  const run = useCallback(async (work, success) => { setBusy(true); try { const result = await work(); if (success) notify(success); refresh(); return result } catch (error) { notify(error.message || 'Something went wrong. Please try again.', 'error'); throw error } finally { setBusy(false) } }, [notify, refresh])
+          {/* Auth Pages */}
+          <Route
+            path="/login"
+            element={
+              <PublicLayout>
+                <LoginPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <PublicLayout>
+                <RegisterPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/forgot-password"
+            element={
+              <PublicLayout>
+                <ForgotPasswordPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/reset-password"
+            element={
+              <PublicLayout>
+                <ResetPasswordPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/verify-email"
+            element={
+              <PublicLayout>
+                <VerifyEmailPage />
+              </PublicLayout>
+            }
+          />
 
-  useEffect(() => {
-    const params = new URLSearchParams(location.search)
-    const status = params.get('status')
-    if (status) {
-      history.replaceState({}, '', '/login')
-    }
-    get('/api/auth/me').then(me => { setUser(me); setRole(import.meta.env.VITE_APP_MODE === 'admin' || location.pathname.startsWith('/admin') ? 'Admin' : location.pathname.startsWith('/app/provider') || location.pathname === '/provider/onboarding' ? 'Provider' : 'Customer') }).catch(() => setUser(null))
-  }, [])
+          {/* Provider Onboarding Stepper */}
+          <Route path="/provider/onboarding" element={<ProviderOnboardingPage />} />
 
-  useEffect(() => {
-    const onPop = () => { setPathname(location.pathname); setPage(routeToPage(location.pathname)); if(location.pathname.startsWith('/app/provider') || location.pathname === '/provider/onboarding')setRole('Provider');else if(location.pathname.startsWith('/app/customer'))setRole('Customer');setMobileOpen(false) }
-    window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
-  }, [])
+          {/* Customer Dashboard */}
+          <Route
+            path="/customer/dashboard"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <CustomerDashboardPage initialTab="overview" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/customer/requests"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <CustomerDashboardPage initialTab="requests" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/customer/jobs"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <CustomerDashboardPage initialTab="jobs" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
 
-  const pushRoute = useCallback((target) => { history.pushState({}, '', target); setPathname(location.pathname); setMobileOpen(false) }, [])
-  const navigate = (next, path) => { setPage(next); setMobileOpen(false); const target = path || (role === 'Admin' || adminOrigin ? `/admin/${slug(next)}` : `/app/${role.toLowerCase()}/${slug(next)}`); history.pushState({}, '', target); setPathname(location.pathname) }
-  const switchRole = (next) => { setRole(next); navigate('Overview', `/app/${next.toLowerCase()}`) }
-  const signIn = async () => { try { setBusy(true); await googleSignIn(location.origin) } catch (e) { notify(e.message, 'error'); setBusy(false) } }
-  const signOut = async () => { try { await logout(); setUser(null); setRole('Customer'); navigate('Overview','/') } catch (e) { notify(e.message,'error') } }
+          {/* Provider Dashboard */}
+          <Route
+            path="/provider/dashboard"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderDashboardPage initialTab="overview" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/requests"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderDashboardPage initialTab="requests" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/jobs"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderDashboardPage initialTab="jobs" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/availability"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderAvailabilityPage />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/listings"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderListingsPage />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/portfolio"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderPortfolioPage />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
 
-  if (user === undefined) return <div className="boot"><div className="brand-mark">A</div><span>Preparing your Availync space…</span></div>
-  if (!user) { if (adminOrigin) return <AuthScreen onSignIn={signIn} busy={busy} notice={notice}/>; if (pathname==='/login'||pathname==='/auth/callback') return <AuthScreen onSignIn={signIn} busy={busy} notice={notice}/>; if (pathname==='/explore') return <PublicExplore onHome={()=>pushRoute('/')} onSignIn={()=>{pushRoute('/login');setPage('Overview');setNotice(null)}}/>; if(pathname==='/') return <LandingPage onSignIn={()=>{pushRoute('/login');setPage('Overview')}} onExplore={(query='')=>{pushRoute(query?`/explore?q=${encodeURIComponent(query)}`:'/explore');setPage('Overview')}}/>; return <NotFound onHome={()=>pushRoute('/')}/> }
-  if (adminOrigin && !(user.roles || []).includes('Admin')) return <NotFound onHome={() => navigate('Overview','/')} message="This administration space is restricted to authorised administrators." />
-  const effectiveRole = adminOrigin ? 'Admin' : role
-  const nav = effectiveRole === 'Admin' ? adminNav : effectiveRole === 'Provider' ? providerNav : customerNav
-  const pageTitle = page === 'Overview' ? 'Dashboard' : page
+          {/* Admin Dashboard */}
+          <Route
+            path="/admin"
+            element={
+              <RequireAdmin>
+                <DashboardLayout mode="admin">
+                  <AdminDashboardPage initialTab="overview" />
+                </DashboardLayout>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/users"
+            element={
+              <RequireAdmin>
+                <DashboardLayout mode="admin">
+                  <AdminUsersPage />
+                </DashboardLayout>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/reviews"
+            element={
+              <RequireAdmin>
+                <DashboardLayout mode="admin">
+                  <AdminDashboardPage initialTab="reviews" />
+                </DashboardLayout>
+              </RequireAdmin>
+            }
+          />
 
-  return <div className={`app-shell ${effectiveRole === 'Admin' ? 'admin-shell' : ''}`}>
-    <aside className={`sidebar ${mobileOpen?'sidebar-open':''}`}>
-      <button className="brand" onClick={() => navigate('Overview', effectiveRole==='Admin'?'/admin':'/')}><span className="brand-mark">A</span><span>Availync{effectiveRole==='Admin'?' Admin':''}</span></button>
-      <div className="side-label">{effectiveRole==='Admin'?'MANAGE':'MENU'}</div>
-      <nav>{nav.map(([name,ico]) => <button key={name} className={`nav-link ${page===name?'active':''}`} onClick={() => navigate(name)} title={`Open ${name}`}><Icon name={ico}/><span>{name}</span></button>)}</nav>
-      {effectiveRole !== 'Admin' && <><div className="side-label side-label-spaced">ACCOUNT</div><button className="nav-link" onClick={() => navigate('Profile')}><Icon name="user-round"/><span>My account</span></button></>}
-      <div className="sidebar-bottom"><div className="help-card"><span>Need a hand?</span><small>Find trusted local help, without the guesswork.</small></div><button className="nav-link" onClick={signOut}><Icon name="log"/><span>Sign out</span></button></div>
-    </aside>
-    {mobileOpen && <button className="scrim" aria-label="Close menu" onClick={() => setMobileOpen(false)}/>}
-    <main className="main-area">
-      <header className="topbar"><button className="mobile-menu" onClick={() => setMobileOpen(v=>!v)} aria-label="Toggle menu"><Icon name="menu"/></button><div className="top-search"><Icon name="search"/><input aria-label="Search" placeholder="Search Availync" value={searchTerm} onChange={e=>setSearchTerm(e.target.value)} onKeyDown={e=>e.key==='Enter' && navigate(effectiveRole==='Admin'?'Users':'Find a pro')}/></div>
-        {effectiveRole !== 'Admin' && <div className="role-switch" role="group" aria-label="Switch workspace"><button className={effectiveRole==='Customer'?'selected':''} onClick={()=>switchRole('Customer')} title="Use Availync as a customer">Customer</button><button className={effectiveRole==='Provider'?'selected':''} onClick={()=>switchRole('Provider')} title="Manage your provider work">Provider</button></div>}
-        <div className="user-menu"><div className="user-copy"><strong>{user.displayName || 'Welcome'}</strong><small>{effectiveRole}</small></div><span className="avatar">{(user.displayName||'A').slice(0,1).toUpperCase()}</span></div>
-      </header>
-      <div className="page-wrap"><div className="page-heading"><div><div className="eyebrow">{effectiveRole==='Admin'?'AVAILYNC CONTROL CENTRE':'YOUR LOCAL SERVICES, SIMPLIFIED'}</div><h1>{pageTitle}</h1><p>{pageSubtitle(page,effectiveRole)}</p></div>{page==='Overview' && effectiveRole==='Provider' && <Button onClick={()=>navigate('Listings')}>Add a listing <Icon name="plus"/></Button>}{page==='Overview' && effectiveRole==='Customer' && <Button onClick={()=>navigate('Find a pro')}>Find a provider <Icon name="arrow"/></Button>}</div>
-        {notice && <div className={`toast toast-${notice.kind}`} role="status"><span>{notice.kind==='error'?'!':'✓'}</span>{notice.message}<button onClick={()=>setNotice(null)} aria-label="Dismiss">×</button></div>}
-        <PageContent key={`${effectiveRole}-${page}-${refreshKey}`} page={page} role={effectiveRole} user={user} busy={busy} run={run} notify={notify} navigate={navigate} />
-      </div>
-      <footer className="footer"><span>Availync · Lahore</span><span>Find the right help. Feel good about the choice.</span></footer>
-    </main>
-  </div>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  );
 }
-
-function slug(value) { return value.toLowerCase().replaceAll(' ','-') }
-function routeToPage(path) { if (path === '/provider/onboarding') return 'Overview'; const last = path.split('/').filter(Boolean).pop() || 'overview'; if(['callback','login','explore','admin','customer','provider'].includes(last))return 'Overview'; return last==='overview'?'Overview':last.split('-').map(x=>x[0]?.toUpperCase()+x.slice(1)).join(' ') }
-function pageSubtitle(page, role) { const copy = { Overview: role==='Provider'?'A clear view of your services, requests and work.':role==='Admin'?'Monitor the marketplace and keep Availync healthy.':'Your requests, providers and upcoming work in one place.','Find a pro':'Discover local professionals matched to your needs.','My requests':'Follow your requests and price conversations.','Requests':'Review incoming work and respond with confidence.','Jobs':'Keep every confirmed job moving smoothly.','Availability':'Set the hours customers can book you.','Listings':'Manage the services customers can request.','Portfolio':'Showcase work you have completed.','Reviews':'See feedback and maintain trust.','Profile':'Keep your public provider details up to date.','Users':'Manage Availync accounts and access.','Engine':'Monitor search readiness and refresh the provider index.' }; return copy[page] || 'Manage your Availync account.' }
-
-function LandingPage({onSignIn,onExplore}){const [categories,setCategories]=useState([]),[query,setQuery]=useState('');useEffect(()=>{get('/api/catalogue/categories').then(x=>setCategories(unwrap(x))).catch(()=>setCategories([]))},[]);const guideCards=[{title:'Cost guides',subtitle:'Estimate costs for your projects.',tone:'tile-0'},{title:'Maintenance tips',subtitle:'Keep your home in shape.',tone:'tile-1'},{title:'Project guides',subtitle:'DIY and hiring help.',tone:'tile-2'}];return <div className="landing"><header className="landing-nav"><button className="brand" onClick={()=>window.scrollTo({top:0,behavior:'smooth'})}><span className="brand-mark">A</span><span>Availync</span></button><nav><button onClick={()=>onExplore('')}>Explore</button><button onClick={onSignIn}>Join as a pro</button><button onClick={onSignIn}>Log in</button><Button onClick={onSignIn}>Sign up</Button></nav></header><section className="landing-hero"><div className="landing-hero-copy"><span className="auth-kicker">LOCAL HELP, WITH MORE HEART</span><h1>For every job<br/>Pakistan needs <em>done.</em></h1><p>Find local pros for repairs, lessons and projects, big or small, all in one place.</p><div className="landing-search"><label>Find a service or skill<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="e.g. electrical, plumbing, tutoring" onKeyDown={e=>e.key==='Enter'&&onExplore(query)}/></label><Button onClick={()=>onExplore(query)}>Search <Icon name="arrow"/></Button><div className="landing-search-bottom"><span>OR</span><p>Describe your project and explore the right services.</p></div><Button variant="coral" block onClick={()=>onExplore(query)}>Find a pro <Icon name="arrow"/></Button></div><small className="landing-note">No calls or text until you message a pro.</small><div className="landing-proof"><div><b>Explained</b><span>Every rank has reasons</span></div><div><b>Checked</b><span>Availability and radius</span></div><div><b>Honest</b><span>No match? We say why</span></div></div></div><div className="landing-hero-art"><div className="hero-glow"/><div className="hero-arch"><div className="hero-person person-one"/><div className="hero-person person-two"/><div className="hero-plant">✳</div><div className="hero-card-float"><span>✦</span><b>Good help,<br/>right nearby.</b><small>Availync · Pakistan</small></div></div><span className="art-note">A better way to get things done.</span></div></section><section className="landing-intro"><div><span className="eyebrow">MADE FOR REAL LIFE</span><h2>Pros for every project across <em>Pakistan.</em></h2><p>From the small fixes to the big plans, find a professional who understands what needs doing.</p></div><div className="landing-benefits"><article><span>01</span><div><b>Get to a hire faster.</b><p>Describe the job in your own words and explore services that fit.</p></div></article><article><span>02</span><div><b>Only local, trusted pros.</b><p>Results are filtered by city, area, radius and availability.</p></div></article><article><span>03</span><div><b>See why a pro is ranked.</b><p>Ratings, completed jobs, distance and price are shown as reasons.</p></div></article></div></section><section className="landing-categories"><div className="section-row"><div><span className="eyebrow">EXPLORE MORE PROJECTS</span><h2>What can we help with?</h2></div><button className="text-action" onClick={()=>onExplore('')}>Explore all services →</button></div><div className="category-tiles">{categories.slice(0,4).map((c,i)=><button key={c.id||c.categoryId} className={`category-tile tile-${i%3}`} onClick={()=>onExplore('')}><span>{['⌂','✳','⌁','◈'][i%4]}</span><b>{c.name||c.categoryName}</b><small>Find local specialists</small></button>)}</div><div className="guide-tiles">{guideCards.map((g)=><div key={g.title} className={`guide-tile ${g.tone}`}><b>{g.title}</b><small>{g.subtitle}</small></div>)}</div></section><section className="landing-cta"><div><span className="eyebrow">YOUR NEXT PROJECT STARTS HERE</span><h2>Make room for the things that matter.</h2><p>Find a professional for the work you need done.</p></div><Button onClick={()=>onExplore('')}>Explore Availync <Icon name="arrow"/></Button></section><footer className="landing-footer"><b>Availync</b><span>Pakistan · Local services, thoughtfully connected.</span><button onClick={onSignIn}>Sign in</button></footer></div>}
-function PublicExplore({onSignIn,onHome}){const [categories,setCategories]=useState([]),[notice,setNotice]=useState('');const notify=useCallback(message=>setNotice(message),[]);const initialQuery=new URLSearchParams(location.search).get('q')||'';useEffect(()=>{get('/api/catalogue/categories').then(x=>setCategories(unwrap(x))).catch(()=>setNotice('Service categories are temporarily unavailable. Please try again shortly.'))},[]);return <div className="public-explore"><header className="landing-nav"><button className="brand" onClick={onHome}><span className="brand-mark">A</span><span>Availync</span></button><nav><button onClick={onHome}>Home</button><button onClick={onSignIn}>Log in</button><Button onClick={onSignIn}>Sign up</Button></nav></header><div className="public-explore-head"><span className="eyebrow">EXPLORE AVAILYNC</span><h1>Find the right pro<br/>for the job.</h1><p>Choose a service category and your city &amp; area to see ranked local professionals.</p></div>{notice&&<div className="info-note">{notice}</div>}<Discovery categories={categories} notify={notify} onRequireAuth={onSignIn} initialQuery={initialQuery}/><footer className="landing-footer"><b>Availync</b><span>When you're ready to request an estimate, sign in securely with Google.</span></footer></div>}
-function AuthScreen({ onSignIn, busy, notice }) { const [accepted,setAccepted]=useState(false); return <div className="auth-screen"><div className="auth-visual"><div className="auth-orbit orbit-one"/><div className="auth-orbit orbit-two"/><div className="auth-visual-content"><span className="auth-kicker">LOCAL EXPERTISE. BETTER DAYS.</span><h1>Good work<br/><em>starts here.</em></h1><p>Find trusted local professionals for the jobs that make life easier. Clear choices, honest pricing and people who care about getting it right.</p><div className="trust-row"><span>✳ Thoughtful matches</span><span>◉ Local professionals</span><span>♡ Built on trust</span></div></div><div className="auth-art-card"><div className="art-sun"/><div className="art-house"><div className="roof"/><div className="house-body"><span/><span/></div></div><div className="art-caption">A little help goes a long way.</div></div></div><div className="auth-panel"><div className="auth-brand"><span className="brand-mark">A</span> Availync</div><div className="auth-form"><span className="eyebrow">WELCOME TO A BETTER WAY</span><h2>Find your people.</h2><p>Sign in to discover trusted professionals or manage the work you do.</p>{notice && <div className={`inline-alert ${notice.kind}`}>{notice.message}</div>}<label className="terms-check"><input type="checkbox" checked={accepted} onChange={e=>setAccepted(e.target.checked)}/><span>I agree to Availync's <a href="/terms" target="_blank" rel="noreferrer">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>.</span></label><button className="google-button" disabled={!accepted||busy} onClick={onSignIn}><GoogleMark/>{busy?'Connecting to Google…':'Continue with Google'}</button><div className="auth-divider"><span>SECURE SIGN IN</span></div><div className="secure-note"><span>⬡</span><p>Your account is protected by Google authentication. Availync never sees your Google password.</p></div><small className="auth-foot">By continuing, you confirm that you are at least 18 years old.</small></div><div className="auth-bottom">Made for Lahore, built around people.</div></div></div> }
-function GoogleMark(){return <svg width="19" height="19" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.6c3.9-3.6 6.1-8.9 6.1-15Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4.1 2-6.9 2-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20 20 0 0 0 24 44Z"/><path fill="#EA4335" d="M12.6 27.6a12 12 0 0 1 0-7.2v-5.3H5.8a20 20 0 0 0 0 17.8l6.8-5.3Z"/><path fill="#4285F4" d="M24 12.1c3 0 5.7 1 7.8 3.1l5.9-5.9C34.1 6 29.5 4 24 4A20 20 0 0 0 5.8 15.1l6.8 5.3C14.2 15.7 18.7 12.1 24 12.1Z"/></svg>}
-function NotFound({onHome,message}){return <div className="not-found"><span>404</span><h1>Well, this is a detour.</h1><p>{message||'The page you are looking for may have moved or no longer exists.'}</p><Button onClick={onHome}>Back to Availync</Button></div>}
-
-function PageContent({page,role,user,run,notify,navigate}) {
-  const [data,setData]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[catalogue,setCatalogue]=useState({categories:[]})
-  const load = useCallback(async()=>{try{let result=null; if(page==='Overview'){if(role==='Provider'&&location.pathname==='/provider/onboarding'){let profile=null;try{profile=await get('/api/provider/profile')}catch(profileError){if(profileError.status!==404)throw profileError}const [listings,rules]=await Promise.all([get('/api/provider/listings').catch(()=>[]),get('/api/provider/availability/rules').catch(()=>[])]);result={onboarding:true,profileStatus:profile?.profileStatus||'Draft',hasProfile:!!profile,profile,listings:unwrap(listings),rules:unwrap(rules),listingCount:unwrap(listings).filter(x=>x.isActive).length,hasAvailability:unwrap(rules).length>0}}else{try{result=await get(`/api/dashboard/${role.toLowerCase()}`)}catch(e){if(role!=='Provider'||e.status!==403)throw e;let profile=null;try{profile=await get('/api/provider/profile')}catch(profileError){if(profileError.status!==404)throw profileError}const [listings,rules]=await Promise.all([get('/api/provider/listings').catch(()=>[]),get('/api/provider/availability/rules').catch(()=>[])]);result={onboarding:true,profileStatus:profile?.profileStatus||'Draft',hasProfile:!!profile,profile,listings:unwrap(listings),rules:unwrap(rules),listingCount:unwrap(listings).filter(x=>x.isActive).length,hasAvailability:unwrap(rules).length>0}}}} else if(page==='Find a pro'){const categories=await get('/api/catalogue/categories');setCatalogue({categories:unwrap(categories)}); result=null} else if(page==='My requests') result=await get('/api/requests/my-requests'); else if(page==='Requests') result=await get('/api/requests/inbox'); else if(page==='Jobs') result=await get('/api/jobs/my-jobs'); else if(page==='Availability'){const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Karachi'}).format(new Date());const from=new Date(`${today}T00:00:00+05:00`).toISOString().replace(/\.\d{3}Z$/,'Z');const to=new Date(new Date(from).getTime()+7*86400000).toISOString().replace(/\.\d{3}Z$/,'Z');const [rules,exceptions,preview]=await Promise.all([get('/api/provider/availability/rules'),get('/api/provider/availability/exceptions'),get(`/api/provider/availability/preview?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)]);result={rules,exceptions,preview}} else if(page==='Listings') result=await get('/api/provider/listings'); else if(page==='Portfolio') result=await get('/api/provider/portfolio'); else if(page==='Profile'){if(role==='Provider'){try{result=await get('/api/provider/profile')}catch(e){if(e.status!==404)throw e;result=null}}else result=user} else if(page==='Reviews') result=role==='Admin'?await get('/api/admin/reviews'):role==='Provider'?await get(`/api/providers/${user.id}/reviews`):null; else if(page==='Users') result=await get('/api/admin/users'); else if(page==='Engine') result=await get('/api/search/engine/health'); setData(result)}catch(e){setError(e.message)}finally{setLoading(false)}},[page,role,user])
-  useEffect(()=>{Promise.resolve().then(load)},[load])
-  const act=async(work,message)=>{try{await run(work,message);await load()}catch{/* toast is handled by parent */}}
-  if(loading) return <div className="loading-grid"><div/><div/><div/></div>
-  if(error) return <div className="error-panel"><span>!</span><h3>We couldn't load this page</h3><p>{error}</p><Button variant="outline" onClick={load}>Try again</Button></div>
-  if(page==='Overview') return <Overview role={role} data={data} navigate={navigate} notify={notify} onOnboardingComplete={()=>{navigate('Overview','/app/provider/overview');load()}}/>
-  if(page==='Find a pro') return <Discovery categories={catalogue.categories} notify={notify} />
-  if(page==='My requests'||page==='Requests') return <Requests items={unwrap(data)} incoming={page==='Requests'} act={act} user={user}/>
-  if(page==='Jobs') return <Jobs items={unwrap(data)} act={act} navigate={navigate} role={role}/>
-  if(page==='Availability') return <Availability data={data} act={act}/>
-  if(page==='Listings') return <Listings items={unwrap(data)} act={act}/>
-  if(page==='Portfolio') return <Portfolio items={unwrap(data)} act={act}/>
-  if(page==='Profile') return role==='Provider'?<Profile data={data} act={act}/>:<CustomerProfile user={user}/>
-  if(page==='Reviews') return role==='Admin'?<AdminReviews items={unwrap(data)} act={act}/>:role==='Provider'?<ProviderReviews items={unwrap(data)}/>:<Empty title="Reviews are linked to completed jobs" body="Once a job is complete, you can leave a review from its details." />
-  if(page==='Users') return <Users items={unwrap(data)} act={act}/>
-  if(page==='Engine') return <Engine data={data} act={act}/>
-  return <NotFound onHome={()=>navigate('Overview')}/>
-}
-
-function Overview({role,data,navigate,notify,onOnboardingComplete}) { if(data?.onboarding)return <ProviderOnboarding data={data} navigate={navigate} notify={notify} onComplete={onOnboardingComplete}/>; if(!data)return <Empty title="Your dashboard is ready" body="As your Availync activity grows, your latest updates will appear here."/>; const stats=Object.entries(data).filter(([k,v])=>typeof v==='number' && !k.toLowerCase().includes('pkr')).slice(0,4); const labels={totalRequests:'Total requests',openRequests:'Open requests',negotiatingRequests:'Negotiating',completedJobs:'Completed jobs',totalIncomingRequests:'Incoming requests',totalJobs:'Total jobs',inProgressJobs:'In progress',cancelledJobs:'Cancelled',totalUsers:'Users',totalProviders:'Providers',hiddenReviews:'Hidden reviews'};return <><div className="stats-grid">{stats.map(([key,value],i)=><Stat key={key} label={labels[key]||humanize(key)} value={value} accent={i===0}/>)}</div><div className="dashboard-grid"><Card title={role==='Provider'?'Your marketplace activity':role==='Admin'?'Marketplace snapshot':'Your activity'}><div className="metric-list">{Object.entries(data).filter(([k,v])=>typeof v==='number'&&k.toLowerCase().includes('job')).slice(0,5).map(([k,v])=><div key={k}><span>{humanize(k)}</span><strong>{v}</strong></div>)}</div></Card><Card title="Quick actions"><div className="quick-actions">{(role==='Customer'?[['Find a provider','search','Find a pro'],['Track requests','inbox','My requests'],['View jobs','briefcase-business','Jobs']]:role==='Provider'?[['Edit availability','calendar-days','Availability'],['Manage listings','list-checks','Listings'],['View requests','inbox','Requests']]:[['Manage users','users','Users'],['Moderate reviews','star','Reviews'],['Search engine','activity','Engine']]).map(([title,icon,target])=><button key={title} onClick={()=>navigate(target)}><span className="quick-icon"><Icon name={icon}/></span><span>{title}</span><b>→</b></button>)}</div></Card></div>{data.earningsNote&&<div className="info-note">ⓘ {data.earningsNote}</div>}</>}
-function Discovery({categories,notify,onRequireAuth,initialQuery=''}) {
-  const [chosen,setChosen]=useState(null),[chosenContext,setChosenContext]=useState(null),[teamCity,setTeamCity]=useState(''),[teamArea,setTeamArea]=useState(''),[teamLat,setTeamLat]=useState(''),[teamLng,setTeamLng]=useState(''),[teamIds,setTeamIds]=useState([]),[teamBusy,setTeamBusy]=useState(false),[teamResult,setTeamResult]=useState(null)
-  const buildTeam=async()=>{if(!teamLat||!teamLng||teamIds.length<2){notify('Choose at least two service categories and select your city & area.','error');return}setTeamBusy(true);try{const result=await post('/api/team-builder',{requiredCategoryIds:teamIds.map(Number),customerLatitude:Number(teamLat),customerLongitude:Number(teamLng),searchRadiusKm:15,budget:null,requestedStartUtc:null,requestedEndUtc:null});setTeamResult(result)}catch(e){notify(e.message,'error')}finally{setTeamBusy(false)}}
-  return <div className="discovery-stack">
-    <CustomerRequestWizard categories={categories} initialQuery={initialQuery} notify={notify} onRequireAuth={onRequireAuth} onSelectProvider={(provider,context)=>{setChosen(provider);setChosenContext(context)}}/>
-    <Card title="Planning a bigger project?">
-      <p className="muted">Combine multiple services and let Availync suggest a provider team using the same matching engine.</p>
-      <LocationSelector city={teamCity} area={teamArea} cityLabel="Project city" areaLabel="Project area" onChange={(loc)=>{setTeamCity(loc.city);setTeamArea(loc.area);setTeamLat(loc.latitude!=null?String(loc.latitude):'');setTeamLng(loc.longitude!=null?String(loc.longitude):'')}}/>
-      <div className="chip-list" style={{marginTop:14}}>{categories.map(c=>{const id=c.id||c.categoryId;return <label className="check-chip" key={id}><input type="checkbox" checked={teamIds.includes(String(id))} onChange={e=>setTeamIds(v=>e.target.checked?[...v,String(id)]:v.filter(x=>x!==String(id)))}/>{c.name||c.categoryName}</label>})}</div>
-      <div style={{marginTop:14}}><Button variant="outline" onClick={buildTeam} disabled={teamBusy}>{teamBusy?'Building team…':'Build my project team'}</Button></div>
-      {teamResult&&<div className="team-result"><div className="team-result-head"><b>Suggested team</b><strong>{money(teamResult.totalEstimatedCost??teamResult.estimatedPackageCost)}</strong></div><p>{teamResult.explanation}</p>{(teamResult.team||[]).map((member,i)=><div className="team-member" key={member.providerId||i}><span className="provider-avatar">{(member.providerName||'P').slice(0,1)}</span><div><b>{member.providerName||`Provider #${member.providerId}`}</b><small>{(member.categories||member.coveredCategories||[]).map(x=>x.categoryName||x.name||x).join(' · ')}</small></div></div>)}{teamResult.uncovered?.length>0&&<div className="info-note">Not currently covered: {teamResult.uncovered.map(x=>x.categoryName||x.name||x).join(', ')}</div>}</div>}
-    </Card>
-    {chosen&&<RequestModal provider={chosen} categoryId={chosenContext?.categoryId} initialContext={chosenContext} onClose={()=>{setChosen(null);setChosenContext(null)}} notify={notify}/>}
-  </div>
-}
-function RequestModal({provider,categoryId,initialContext,onClose,notify}){
-  const [profile,setProfile]=useState(null),[reviews,setReviews]=useState([]),[selectedListing,setSelectedListing]=useState('')
-  useEffect(()=>{const id=provider.provider?.id;if(id){get(`/api/providers/${id}`).then(setProfile).catch(e=>notify(e.message,'error'));get(`/api/providers/${id}/reviews?page=1&pageSize=3`).then(x=>setReviews(unwrap(x))).catch(()=>setReviews([]))}},[provider,notify])
-  const [description,setDescription]=useState(initialContext?.description||''),[city,setCity]=useState(initialContext?.city||''),[area,setArea]=useState(initialContext?.area||''),[address,setAddress]=useState(initialContext?.addressText||''),[budgetMin,setBudgetMin]=useState(''),[budgetMax,setBudgetMax]=useState(initialContext?.budget||''),[lat,setLat]=useState(initialContext?.lat||''),[lng,setLng]=useState(initialContext?.lng||''),[date,setDate]=useState(initialContext?.date||''),[start,setStart]=useState(initialContext?.start||''),[end,setEnd]=useState(initialContext?.end||''),[busy,setBusy]=useState(false)
-  const matchingListings=(profile?.listings||[]).filter(x=>x.categoryId===categoryId)
-  const listing=matchingListings.find(x=>String(x.id)===selectedListing)||matchingListings[0]
-  const submit=async()=>{if(!listing){notify('This professional does not currently have an active listing for the selected service.','error');return}if(!description.trim()||!city||!area||!lat||!lng){notify('Add a description and select your city and area to continue.','error');return}if((date||start||end)&&(!date||!start||!end||end<=start)){notify('Choose a date, start time and later end time together.','error');return}setBusy(true);try{await post('/api/requests',{providerServiceId:listing.id,description,locationLabel:`${area}, ${city}`,addressText:address||null,latitude:Number(lat),longitude:Number(lng),locationSource:'Area',scheduledStartUtc:date&&start?toUtcSecond(`${date}T${start}:00`):null,scheduledEndUtc:date&&end?toUtcSecond(`${date}T${end}:00`):null,budgetMin:budgetMin?Number(budgetMin):null,budgetMax:budgetMax?Number(budgetMax):null});notify('Your request has been sent to the professional.');onClose()}catch(e){notify(e.message,'error')}finally{setBusy(false)}}
-  return <Modal open={true} onClose={onClose} ariaLabel="Request an estimate">
-    <span className="eyebrow">REQUEST AN ESTIMATE</span>
-    <h2>Tell them what you need.</h2>
-    <p>Send a clear request to {profile?.displayName||provider.provider?.name||'this professional'}.</p>
-    {profile&&<div className="public-profile-summary"><div><b>{profile.displayName}</b><span>★ {profile.ratingAverage??'New'} · {profile.reviewCount??0} reviews · {profile.completedJobs??0} completed jobs</span></div><p>{profile.bio||'This professional has not added a biography yet.'}</p>{(profile.portfolio||[]).length>0&&<div className="public-portfolio"><b>Recent work</b><div>{profile.portfolio.slice(0,3).map(item=><img key={item.id} src={item.mediaUrl} alt={item.title} loading="lazy"/>)}</div></div>}{reviews.length>0&&<div className="public-review-preview"><b>Recent reviews</b>{reviews.map(review=><p key={review.reviewId}>★ {review.rating} · {review.comment||'Customer review'} <small>— {review.customerName}</small></p>)}</div>}{matchingListings.length>1&&<Select label="Choose a service" value={selectedListing} onChange={e=>setSelectedListing(e.target.value)}>{matchingListings.map(x=><option key={x.id} value={x.id}>{x.title} · {money(x.priceAmount)}</option>)}</Select>}</div>}
-    <LocationSelector city={city} area={area} required onChange={(loc)=>{setCity(loc.city);setArea(loc.area);setLat(loc.latitude!=null?String(loc.latitude):'');setLng(loc.longitude!=null?String(loc.longitude):'')}}/>
-    <div className="form-grid" style={{marginTop:14}}><Field label="Street / address (optional)" value={address} onChange={e=>setAddress(e.target.value)}/><Field label="Preferred date" value={date} onChange={e=>setDate(e.target.value)} type="date"/><Field label="Start time" value={start} onChange={e=>setStart(e.target.value)} type="time"/><Field label="End time" value={end} onChange={e=>setEnd(e.target.value)} type="time"/><Field label="Minimum budget (PKR)" value={budgetMin} onChange={e=>setBudgetMin(e.target.value)} type="number"/><Field label="Maximum budget (PKR)" value={budgetMax} onChange={e=>setBudgetMax(e.target.value)} type="number"/></div>
-    <label className="field"><span>Describe the work *</span><textarea value={description} onChange={e=>setDescription(e.target.value)} rows="3" maxLength="2000"/></label>
-    <Button block onClick={submit} disabled={busy}>{busy?'Sending request…':profile?'Send request':'Loading provider services…'}</Button>
-  </Modal>
-}
-
-function Requests({items,incoming,act,user}){const [active,setActive]=useState(null);return <><div className="section-row"><div><span className="eyebrow">{incoming?'PROVIDER INBOX':'CUSTOMER ACTIVITY'}</span><h2>{items.length} {incoming?'incoming requests':'requests'}</h2></div></div>{items.length===0?<Empty title={incoming?'No requests just yet':'No requests yet'} body={incoming?'New customer requests for your listings will appear here.':'When you request an estimate from a professional, it will appear here.'}/>:<div className="list-stack">{items.map(item=><article className="request-row" key={item.requestId}><div className="request-symbol">⌁</div><div className="request-content"><div className="request-title"><h3>{item.description||item.categoryName||`Request #${item.requestId}`}</h3><Badge>{item.status}</Badge></div><p>{incoming?item.customerName:item.providerName||'Professional'} · {item.locationLabel||'Location not supplied'}</p><small>Created {dateTime(item.createdAtUtc)}</small><div className="request-meta">{item.activeOfferPrice!=null&&<span>Current offer <b>{money(item.activeOfferPrice)}</b></span>}{item.jobStatus&&<span>Job <b>{item.jobStatus}</b></span>}</div></div><div className="row-actions"><Button variant="outline" onClick={()=>setActive(item)}>View details</Button></div></article>)}</div>}{active&&<RequestDetails item={active} incoming={incoming} currentUserId={user.id} onClose={()=>setActive(null)} act={act}/>}</>}
-function RequestDetails({item,incoming,currentUserId,onClose,act}){const [details,setDetails]=useState(null),[price,setPrice]=useState(''),[note,setNote]=useState(''),[offerDate,setOfferDate]=useState(''),[offerStart,setOfferStart]=useState(''),[offerEnd,setOfferEnd]=useState('');useEffect(()=>{get(`/api/requests/${item.requestId}`).then(setDetails).catch(()=>setDetails(null))},[item.requestId]);const request=details?.request||details||item;const offers=details?.offers||request.offers||[];return <Modal open={true} onClose={onClose} wide ariaLabel="Request details"><span className="eyebrow">REQUEST #{item.requestId}</span><h2>{request.description||'Service request'}</h2><div className="detail-grid"><div><small>Customer / Provider</small><strong>{incoming?request.customerName:request.providerName}</strong></div><div><small>Status</small><Badge>{request.status}</Badge></div><div><small>Area</small><strong>{request.locationLabel||'Not supplied'}</strong></div><div><small>Budget</small><strong>{money(request.budgetMin)} – {money(request.budgetMax)}</strong></div></div><h3 className="subhead">Negotiation history</h3>{offers.length?offers.map(o=><div className="offer-row" key={o.offerId}><div><b>{money(o.priceAmount??o.amount)}</b><small>{o.offeredByName||'Marketplace participant'} · {dateTime(o.createdAtUtc)}</small></div><Badge>{o.status}</Badge><div className="offer-actions">{['Pending','Countered'].includes(o.status)&&o.offeredByUserId!==currentUserId&&<><Button size="sm" onClick={()=>act(()=>post(`/api/offers/${o.offerId}/accept`),'Offer accepted. The job is now confirmed.')}>Accept</Button><Button size="sm" variant="outline" onClick={()=>act(()=>post(`/api/offers/${o.offerId}/reject`),'Offer rejected.')}>Reject</Button><Button size="sm" variant="ghost" disabled={!price||Number(price)<=0||!offerDate||!offerStart||!offerEnd||offerEnd<=offerStart} onClick={()=>act(()=>post(`/api/offers/${o.offerId}/counter`,{priceAmount:Number(price),proposedStartUtc:toUtcSecond(`${offerDate}T${offerStart}:00`),proposedEndUtc:toUtcSecond(`${offerDate}T${offerEnd}:00`),scopeDescription:note||'As discussed'}),'Counteroffer sent.')}>Counter</Button></>}{o.offeredByUserId===currentUserId&&o.status==='Pending'&&<Button size="sm" variant="ghost" onClick={()=>act(()=>post(`/api/offers/${o.offerId}/withdraw`),'Offer withdrawn.')}>Withdraw</Button>}</div></div>):<p className="muted">No offers have been made yet.</p>}{incoming&&['Open','Negotiating'].includes(request.status)&&<div className="offer-compose"><h3>Make an offer</h3><div className="form-grid"><Field label="Your price (PKR)" value={price} onChange={e=>setPrice(e.target.value)} type="number" min="1"/><Field label="Work date" value={offerDate} onChange={e=>setOfferDate(e.target.value)} type="date"/><Field label="Start time (PKT)" value={offerStart} onChange={e=>setOfferStart(e.target.value)} type="time"/><Field label="End time (PKT)" value={offerEnd} onChange={e=>setOfferEnd(e.target.value)} type="time"/><Field label="Scope / note" value={note} onChange={e=>setNote(e.target.value)}/></div><Button disabled={!price||Number(price)<=0||!offerDate||!offerStart||!offerEnd||offerEnd<=offerStart} onClick={()=>act(()=>post(`/api/requests/${item.requestId}/offers`,{priceAmount:Number(price),proposedStartUtc:toUtcSecond(`${offerDate}T${offerStart}:00`),proposedEndUtc:toUtcSecond(`${offerDate}T${offerEnd}:00`),scopeDescription:note||'As discussed'}),'Your offer has been sent.')}>Send offer</Button></div>}{!incoming&&['Open','Negotiating'].includes(request.status)&&<Button variant="outline" onClick={()=>act(()=>post(`/api/requests/${item.requestId}/cancel`),'Request cancelled.')}>Cancel request</Button>}</Modal>}
-function Jobs({items,act,role}){const [expanded,setExpanded]=useState(null);return <>{items.length===0?<Empty title="No confirmed jobs yet" body="When an offer is accepted, the job and its schedule will appear here."/>:<div className="job-grid">{items.map(j=><article className="job-card" key={j.jobId}><div className="job-top"><span className="job-icon">▣</span><Badge>{j.status}</Badge></div><h3>{j.description||j.categoryName||`Job #${j.jobId}`}</h3><p>{j.customerName||j.providerName||'Marketplace job'} · {j.locationLabel||'Location not available'}</p><div className="job-details"><span><small>Agreed amount</small><b>{money(j.agreedPrice??j.acceptedOfferPrice??j.priceAmount??j.offerPrice)}</b></span><span><small>Scheduled</small><b>{dateTime(j.agreedStartUtc??j.scheduledStartUtc)}</b></span></div><div className="job-actions">{role==='Provider'&&j.status==='Accepted'&&<Button onClick={()=>act(()=>post(`/api/jobs/${j.jobId}/start`),'Job marked as in progress.')}>Start job</Button>}{role==='Provider'&&j.status==='InProgress'&&<Button onClick={()=>act(()=>post(`/api/jobs/${j.jobId}/complete`),'Job marked complete.')}>Complete job</Button>}{['Accepted','InProgress'].includes(j.status)&&<Button variant="outline" onClick={()=>setExpanded(expanded===j.jobId?null:j.jobId)}>Cancel job</Button>}{role==='Customer'&&j.status==='Completed'&&<Button variant="outline" onClick={()=>setExpanded(expanded===j.jobId?null:j.jobId)}>Leave a review</Button>}</div>{expanded===j.jobId&&<JobActionPanel job={j} act={act} close={()=>setExpanded(null)} role={role}/>}</article>)}</div>}</>}
-function JobActionPanel({job,act,close,role}){const [reason,setReason]=useState(''),[rating,setRating]=useState(5),[comment,setComment]=useState('');return <div className="job-inline-panel">{job.status==='Completed'&&role==='Customer'?<><strong>Share your experience</strong><Select label="Rating" value={rating} onChange={e=>setRating(Number(e.target.value))}>{[5,4,3,2,1].map(x=><option key={x} value={x}>{x} stars</option>)}</Select><label className="field"><span>Review (optional)</span><textarea value={comment} onChange={e=>setComment(e.target.value)} maxLength={2000}/></label><Button onClick={()=>act(()=>post(`/api/jobs/${job.jobId}/review`,{rating,comment}),'Thank you. Your review has been submitted.')}>Submit review</Button></>:<><strong>Cancel this job</strong><label className="field"><span>Reason</span><textarea value={reason} onChange={e=>setReason(e.target.value)} maxLength={500}/></label><Button variant="danger" onClick={()=>act(()=>post(`/api/jobs/${job.jobId}/cancel`,{reason}),'Job cancelled.')}>Confirm cancellation</Button></>}<Button variant="ghost" onClick={close}>Close</Button></div>}
-function Availability({data,act}){const days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];const [rules,setRules]=useState(data?.rules||[]),[exceptions]=useState(data?.exceptions||[]),[exception,setException]=useState({startsAtUtc:'',endsAtUtc:'',isAvailable:false,reason:''});const updateDay=(day,enabled)=>setRules(old=>enabled?[...old,{dayOfWeek:day,startMinute:540,endMinute:1080}]:old.filter(r=>r.dayOfWeek!==day));const updateTime=(day,key,value)=>{const [h,m]=value.split(':').map(Number);const minute=h*60+m;setRules(old=>old.map(r=>r.dayOfWeek===day?{...r,[key]:minute}:r))};const time=(m)=>`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;return <div className="availability-layout"><Card title="Weekly hours" action={<Button onClick={()=>act(()=>put('/api/provider/availability/rules',{rules}),'Your weekly availability has been saved.')}>Save changes</Button>}><p className="muted">Set your regular hours in Pakistan time (PKT).</p><div className="weekly-list">{days.map((d,i)=>{const rule=rules.find(r=>r.dayOfWeek===i);return <div className="day-row" key={d}><strong>{d}</strong><label className="switch"><input type="checkbox" checked={!!rule} onChange={e=>updateDay(i,e.target.checked)}/><span/></label>{rule?<><input aria-label={`${d} start time`} type="text" inputMode="numeric" pattern="(?:[01]\d|2[0-3]):[0-5]\d" value={time(rule.startMinute)} onChange={e=>updateTime(i,'startMinute',e.target.value)}/><span>to</span><input aria-label={`${d} end time`} type="text" inputMode="numeric" pattern="(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)" value={time(rule.endMinute)} onChange={e=>updateTime(i,'endMinute',e.target.value)}/></>:<span className="muted day-off">Day off</span>}</div>})}</div></Card><Card title="Effective availability preview"><p className="muted">The next seven days, including one-off exceptions. All times are shown in Pakistan time.</p>{(data?.preview||[]).length===0?<p className="muted">No available time windows in the next seven days.</p>:<div className="preview-list">{data.preview.map((slot,i)=><div key={i}><span className="preview-dot"/><b>{dateTime(slot.startsAtUtc)}</b><span>to</span><b>{dateTime(slot.endsAtUtc)}</b></div>)}</div>}</Card><Card title="One-off exceptions"><p className="muted">Add a day off or extra hours without changing your weekly schedule.</p><div className="form-grid"><Field label="Starts (Pakistan time)" type="datetime-local" value={exception.startsAtUtc} onChange={e=>setException({...exception,startsAtUtc:e.target.value})}/><Field label="Ends (Pakistan time)" type="datetime-local" value={exception.endsAtUtc} onChange={e=>setException({...exception,endsAtUtc:e.target.value})}/><Field label="Reason" value={exception.reason} onChange={e=>setException({...exception,reason:e.target.value})}/><Select label="Availability" value={String(exception.isAvailable)} onChange={e=>setException({...exception,isAvailable:e.target.value==='true'})}><option value="false">Unavailable / day off</option><option value="true">Extra available hours</option></Select></div><Button variant="outline" onClick={()=>{if(!exception.startsAtUtc||!exception.endsAtUtc){return}act(()=>post('/api/provider/availability/exceptions',{...exception,startsAtUtc:toUtcSecond(exception.startsAtUtc),endsAtUtc:toUtcSecond(exception.endsAtUtc)}),'Availability exception added.')}}>Add exception <Icon name="plus"/></Button><div className="exception-list">{exceptions.map(x=><div key={x.exceptionId}><div><b>{dateTime(x.startsAtUtc)}</b><small>{x.reason||'Personal exception'}</small></div><Badge>{x.isAvailable?'Extra hours':'Unavailable'}</Badge><button className="text-action" onClick={()=>act(()=>del(`/api/provider/availability/exceptions/${x.exceptionId}`),'Exception removed.')}>Remove</button></div>)}</div></Card></div>}
-function Listings({items,act}){const [editing,setEditing]=useState(null),[editorOpen,setEditorOpen]=useState(false),[categories,setCategories]=useState([]),[skills,setSkills]=useState([]);const blank={categoryId:'',title:'',description:'',priceModel:'Quote',priceAmount:'',isActive:true,skillIds:[]};const [form,setForm]=useState(blank);useEffect(()=>{get('/api/catalogue/categories').then(x=>setCategories(unwrap(x))).catch(()=>{})},[]);useEffect(()=>{if(form.categoryId)get(`/api/catalogue/categories/${form.categoryId}/skills`).then(x=>setSkills(unwrap(x))).catch(()=>setSkills([]))},[form.categoryId]);const activeSkills=form.categoryId?skills:[];const save=()=>act(async()=>{const body={...form,categoryId:Number(form.categoryId),priceAmount:form.priceAmount?Number(form.priceAmount):null,skillIds:form.skillIds.map(Number)};if(editing)await put(`/api/provider/listings/${editing}`,body);else await post('/api/provider/listings',body);setEditing(null);setForm(blank);setEditorOpen(false)},editing?'Listing updated.':'Listing created.');return <><div className="section-row"><div><span className="eyebrow">YOUR SERVICES</span><h2>{items.length} listings</h2></div><Button onClick={()=>{setEditing(null);setForm(blank);setEditorOpen(true)}}>Add listing <Icon name="plus"/></Button></div><div className="listing-grid">{items.map(x=><article className="listing-card" key={x.id}><div className="listing-card-head"><span className="listing-glyph">✳</span><Badge>{x.isActive?'Active':'Inactive'}</Badge></div><h3>{x.title}</h3><p>{x.description||'No description added yet.'}</p><div className="listing-price">{x.priceModel} · {money(x.priceAmount)}</div><div className="card-actions"><Button variant="outline" onClick={()=>{setEditing(x.id);setEditorOpen(true);setForm({categoryId:String(x.categoryId),title:x.title,description:x.description||'',priceModel:x.priceModel,priceAmount:x.priceAmount??'',isActive:x.isActive,skillIds:(x.skills||[]).map(skill=>skill.id)})}}>Edit</Button><Button variant="ghost" onClick={()=>act(()=>del(`/api/provider/listings/${x.id}`),'Listing deactivated.')}>Deactivate</Button></div></article>)}</div><Modal open={editorOpen} onClose={()=>{setForm(blank);setEditing(null);setEditorOpen(false)}} ariaLabel={editing?'Edit listing':'Create a listing'}><span className="eyebrow">PROVIDER SERVICES</span><h2>{editing?'Edit listing':'Create a listing'}</h2><div className="form-grid"><Select label="Category" value={form.categoryId} onChange={e=>setForm({...form,categoryId:e.target.value,skillIds:[]})}><option value="">Choose category</option>{categories.map(c=><option key={c.id||c.categoryId} value={c.id||c.categoryId}>{c.name||c.categoryName}</option>)}</Select><Field label="Listing title" maxLength={150} value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/><Select label="Pricing model" value={form.priceModel} onChange={e=>setForm({...form,priceModel:e.target.value})}>{['Fixed','Starting','Hourly','Quote'].map(x=><option key={x}>{x}</option>)}</Select><Field label="Price (PKR)" type="number" value={form.priceAmount} onChange={e=>setForm({...form,priceAmount:e.target.value})} disabled={form.priceModel==='Quote'}/></div><label className="field"><span>Description</span><textarea value={form.description} onChange={e=>setForm({...form,description:e.target.value})} maxLength={2000}/></label>{activeSkills.length>0&&<div className="skill-picker"><strong>Skills included</strong><div className="chip-list">{activeSkills.map(s=>{const id=s.id||s.skillId;return <label className="check-chip" key={id}><input type="checkbox" checked={form.skillIds.includes(id)} onChange={e=>setForm({...form,skillIds:e.target.checked?[...form.skillIds,id]:form.skillIds.filter(v=>v!==id)})}/>{s.name||s.skillName}</label>})}</div></div>}<label className="terms-check"><input type="checkbox" checked={form.isActive} onChange={e=>setForm({...form,isActive:e.target.checked})}/> Listing is active</label><Button block onClick={save} disabled={!form.categoryId||!form.title.trim()}>Save listing</Button></Modal></>}
-function Portfolio({items,act}){const [open,setOpen]=useState(false),[editing,setEditing]=useState(null),[form,setForm]=useState({title:'',description:'',mediaUrl:''});return <><div className="section-row"><div><span className="eyebrow">YOUR WORK, YOUR STORY</span><h2>{items.length} portfolio items</h2></div><Button onClick={()=>{setEditing(null);setForm({title:'',description:'',mediaUrl:''});setOpen(true)}}>Add work <Icon name="plus"/></Button></div><div className="portfolio-grid">{items.map(x=><article className="portfolio-card" key={x.id}><div className="portfolio-image">{x.mediaUrl?<img src={x.mediaUrl} alt={x.title} loading="lazy" onError={e=>{e.currentTarget.style.display='none'}}/>:<span>✳</span>}</div><div className="portfolio-copy"><h3>{x.title}</h3><p>{x.description}</p><small>Provider-submitted · Not verified</small><div className="card-actions"><Button variant="outline" onClick={()=>{setEditing(x.id);setForm({title:x.title,description:x.description||'',mediaUrl:x.mediaUrl});setOpen(true)}}>Edit</Button><Button variant="ghost" onClick={()=>act(()=>del(`/api/provider/portfolio/${x.id}`),'Portfolio item removed.')}>Remove</Button></div></div></article>)}</div>{items.length===0&&<Empty title="Your work deserves to be seen" body="Add photos of completed projects to help customers understand the quality of your work." action={<Button onClick={()=>setOpen(true)}>Add your first project</Button>}/ >}<Modal open={open} onClose={()=>setOpen(false)} ariaLabel={editing?'Edit project':'Add a project'}><span className="eyebrow">PORTFOLIO</span><h2>{editing?'Edit project':'Add a project'}</h2><p>Use a secure HTTPS image URL. Uploaded files are not available until an Azure storage upload service is configured.</p><Field label="Project title" maxLength={150} value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/><label className="field"><span>Description</span><textarea value={form.description} onChange={e=>setForm({...form,description:e.target.value})} maxLength={2000}/></label><Field label="Image URL (HTTPS)" maxLength={500} value={form.mediaUrl} onChange={e=>setForm({...form,mediaUrl:e.target.value})} placeholder="https://…"/><Button block onClick={()=>act(()=>editing?put(`/api/provider/portfolio/${editing}`,form):post('/api/provider/portfolio',form),editing?'Portfolio item updated.':'Portfolio item added.').then(()=>{setOpen(false);setEditing(null)})} disabled={!form.title.trim()||!/^https:\/\//i.test(form.mediaUrl)}>Save project</Button></Modal></>}
-function Profile({data,act}){
-  const [form,setForm]=useState(data||{bio:'',claimedExperienceYears:0,areaId:'',addressText:'',latitude:null,longitude:null,serviceRadiusKm:10})
-  const [areas,setAreas]=useState([])
-  const [city,setCity]=useState('')
-  const [area,setArea]=useState('')
-  useEffect(()=>{get('/api/catalogue/areas').then(x=>setAreas(unwrap(x))).catch(()=>{})},[])
-  const inferred=inferCityAndAreaFromProfile(data,areas)
-  const effectiveCity=city||inferred.city
-  const effectiveArea=city?area:inferred.area
-  const saveProfile=()=>{const areaId=resolveBackendAreaId(effectiveCity,effectiveArea,areas);return act(()=>put('/api/provider/profile',{...form,areaId:areaId||null,latitude:areaId?null:form.latitude,longitude:areaId?null:form.longitude}),'Your profile has been saved.')}
-  return <div className="profile-layout"><Card title="Your provider profile"><div className="profile-status"><span className="status-orb"/><div><strong>{form.profileStatus||'Draft'}</strong><small>{form.profileStatus==='Active'?'Your profile is visible to customers.':'Complete your profile, listing and availability to become discoverable.'}</small></div></div><label className="field"><span>About you</span><textarea rows="5" value={form.bio||''} onChange={e=>setForm({...form,bio:e.target.value})} maxLength={1000} placeholder="Tell customers about your experience and approach."/></label><LocationSelector city={effectiveCity} area={effectiveArea} required onChange={(loc)=>{setCity(loc.city);setArea(loc.area);const matchedId=resolveBackendAreaId(loc.city,loc.area,areas);setForm(prev=>({...prev,areaId:matchedId||null,latitude:matchedId?null:loc.latitude,longitude:matchedId?null:loc.longitude}))}}/><div className="form-grid" style={{marginTop:14}}><Field label="Years of experience" type="number" min="0" max="80" value={form.claimedExperienceYears??0} onChange={e=>setForm({...form,claimedExperienceYears:Number(e.target.value)})}/><Field label="Street / address" maxLength={300} value={form.addressText||''} onChange={e=>setForm({...form,addressText:e.target.value})}/><Field label="Service radius (km)" type="number" min="1" max="200" value={form.serviceRadiusKm??10} onChange={e=>setForm({...form,serviceRadiusKm:Number(e.target.value)})}/></div><Button onClick={saveProfile} disabled={!effectiveCity||!effectiveArea}>Save profile</Button></Card><div className="profile-aside"><div className="profile-aside-art">A<span>Availync</span></div><h3>Build trust, one detail at a time.</h3><p>Clear service information, accurate availability and a thoughtful portfolio help customers choose confidently.</p></div></div>
-}
-function ProviderReviews({items}){return <><div className="section-row"><div><span className="eyebrow">CUSTOMER FEEDBACK</span><h2>{items.length} visible reviews</h2></div></div>{items.length===0?<Empty title="Your reputation starts here" body="Reviews from completed Availync jobs will appear here. Only visible reviews contribute to your public rating."/>:<div className="review-grid">{items.map(x=><article className="review-card" key={x.reviewId}><div className="review-stars">{'★'.repeat(x.rating)}<span>{'☆'.repeat(5-x.rating)}</span></div><p>{x.comment||'No written comment.'}</p><div><b>{x.customerName||'Customer'}</b><small>{dateTime(x.createdAtUtc)}</small></div></article>)}</div>}</>}
-function AdminReviews({items,act}){return <Card title="Review moderation"><div className="table-wrap"><table><thead><tr><th>Review</th><th>Customer</th><th>Provider</th><th>Rating</th><th>Visibility</th><th>Action</th></tr></thead><tbody>{items.map(x=><tr key={x.reviewId}><td>{x.comment||'No written comment'}</td><td>{x.customerName}</td><td>{x.providerName}</td><td>★ {x.rating}/5</td><td><Badge>{x.visibility}</Badge></td><td><Button size="sm" variant="outline" onClick={()=>act(()=>patch(`/api/admin/reviews/${x.reviewId}/visibility`,{visible:x.visibility!=='Visible'}),x.visibility==='Visible'?'Review hidden.':'Review restored.')}>{x.visibility==='Visible'?'Hide':'Restore'}</Button></td></tr>)}</tbody></table></div></Card>}
-function Users({items,act}){const [query,setQuery]=useState('');const filtered=items.filter(x=>`${x.displayName} ${x.email}`.toLowerCase().includes(query.toLowerCase()));return <Card title="Account directory"><div className="table-toolbar"><Field label="Search accounts" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Name or email"/></div><div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>{filtered.map(x=><tr key={x.id}><td><b>{x.displayName}</b></td><td>{x.email}</td><td>{(x.roles||[]).join(', ')}</td><td><Badge>{x.isActive?'Active':'Deactivated'}</Badge></td><td><Button size="sm" variant="outline" onClick={()=>act(()=>post(`/api/admin/users/${x.id}/${x.isActive?'deactivate':'reactivate'}`),x.isActive?'Account deactivated.':'Account reactivated.')}>{x.isActive?'Deactivate':'Reactivate'}</Button></td></tr>)}</tbody></table></div>{filtered.length===0&&<p className="muted">No accounts match that search.</p>}</Card>}
-function Engine({data,act}){return <div className="dashboard-grid"><Card title="Search engine health"><div className="engine-status"><span className="status-orb"/><div><strong>{data?.isReady?'Ready':data?.ready?'Ready':'Status reported by API'}</strong><small>The current provider index status is retrieved from the backend.</small></div></div><div className="metric-list">{Object.entries(data||{}).filter(([,v])=>typeof v==='number'||typeof v==='string').map(([k,v])=><div key={k}><span>{humanize(k)}</span><strong>{String(v)}</strong></div>)}</div><Button onClick={()=>act(()=>post('/api/search/engine/rebuild'),'Search index rebuild requested.')}>Rebuild provider index</Button></Card><Card title="How the index works"><p className="muted">Availync's deterministic search engine uses the active provider catalogue, location, availability, pricing and review signals to rank eligible matches.</p><div className="trust-card compact"><div>✳ <span>Catalogue and service skills</span></div><div>⌖ <span>Spatial eligibility and distance</span></div><div>◷ <span>Availability and requested time</span></div><div>★ <span>Ratings and experience</span></div></div></Card></div>}
-function ProviderOnboarding({data,notify,onComplete}){return <ProviderOnboardingWizard initialProfile={data?.profile} initialListings={data?.listings||[]} initialRules={data?.rules||[]} notify={notify} onComplete={onComplete}/>}
-function CustomerProfile({user}){return <div className="profile-layout"><Card title="Your Availync account"><div className="account-identity"><span className="avatar account-avatar">{(user?.displayName||'A').slice(0,1).toUpperCase()}</span><div><h2>{user?.displayName||'Availync member'}</h2><p>{user?.email}</p></div></div><div className="metric-list"><div><span>Account role</span><strong>{(user?.roles||['Customer']).join(', ')}</strong></div><div><span>Authentication</span><strong>Google</strong></div><div><span>Session</span><strong>Protected sign-in</strong></div></div></Card><div className="profile-aside"><div className="profile-aside-art">A<span>Availync</span></div><h3>Your account, your way.</h3><p>Your sign-in is managed securely through Google. Availync does not store or manage your Google password.</p></div></div>}
-function humanize(key){return key.replace(/([A-Z])/g,' $1').replace(/^./,s=>s.toUpperCase()).replace(/Pkr/g,'PKR').trim()}

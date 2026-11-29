@@ -1,0 +1,105 @@
+/* Restrained motion system inspired by clean marketplace micro-interactions */
+
+@keyframes avFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes avFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes avModalPop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.av-page-enter {
+  animation: avFadeSlideUp var(--av-dur-step) var(--av-ease) both;
+}
+
+.av-step-enter {
+  animation: avFadeSlideUp var(--av-dur-step) var(--av-ease) both;
+}
+
+.av-modal-backdrop {
+  animation: avFadeIn var(--av-dur-modal) var(--av-ease) both;
+}
+
+.av-modal-dialog {
+  animation: avModalPop var(--av-dur-modal) var(--av-ease) both;
+}
+
+/* Scroll reveal: visible by default so content never hides if JS is delayed */
+.av-reveal {
+  transition:
+    opacity var(--av-dur-reveal) var(--av-ease),
+    transform var(--av-dur-reveal) var(--av-ease);
+}
+
+.av-reveal.is-pending {
+  opacity: 0.01;
+  transform: translateY(14px);
+}
+
+.av-reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.av-hover-card {
+  transition:
+    transform var(--av-dur-card) var(--av-ease),
+    box-shadow var(--av-dur-card) var(--av-ease),
+    border-color var(--av-dur-card) var(--av-ease);
+}
+
+.av-hover-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--av-shadow-md);
+}
+
+.av-btn-press {
+  transition:
+    background-color var(--av-dur-btn) var(--av-ease),
+    border-color var(--av-dur-btn) var(--av-ease),
+    color var(--av-dur-btn) var(--av-ease),
+    transform var(--av-dur-btn) var(--av-ease),
+    box-shadow var(--av-dur-btn) var(--av-ease);
+}
+
+.av-btn-press:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .av-page-enter,
+  .av-step-enter,
+  .av-modal-backdrop,
+  .av-modal-dialog,
+  .av-reveal,
+  .av-hover-card,
+  .av-btn-press {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
