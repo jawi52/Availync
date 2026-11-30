@@ -55,7 +55,8 @@ public sealed class LiveAdminHandler(
 }
 
 public sealed class ActiveProviderHandler(
-    IProviderProfileRepository profiles)
+    IProviderProfileRepository profiles,
+    UserManager<ApplicationUser> users)
     : AuthorizationHandler<ActiveProviderRequirement>
 {
     protected override async Task HandleRequirementAsync(
@@ -68,7 +69,9 @@ public sealed class ActiveProviderHandler(
         if (!int.TryParse(id, out int userId))
             return;
 
-        if (await profiles.IsActiveProviderAsync(userId))
+        var user = await users.FindByIdAsync(userId.ToString());
+        if (user is { IsActive: true, EmailConfirmed: true } &&
+            await profiles.IsActiveProviderAsync(userId))
             context.Succeed(requirement);
     }
 }

@@ -2,7 +2,7 @@
 
 All routes in this document are provider-self-service routes. The authenticated provider's user ID is taken from the server-side `ICurrentUser` principal. No route accepts a provider ID, so a caller cannot select another provider's schedule by changing a request parameter.
 
-Every route requires both `VerifiedActiveUser` and `Provider` policies. The `Provider` policy already includes verified/active-user and active-provider requirements; the explicit second attribute documents and enforces the task's stated policy boundary.
+Every route requires `VerifiedActiveUser`. Availability is intentionally available to a verified account that has created its provider profile even while the profile is still Draft. Requiring an already-active Provider policy here would create an onboarding deadlock because provider activation itself requires weekly availability. Repository operations remain scoped to the authenticated provider ID and return 404 when no provider profile exists.
 
 Base path: `/api/provider/availability`
 
@@ -132,6 +132,6 @@ Errors use ASP.NET Core `ProblemDetails` with `title`, `status`, and `detail`.
 
 ## Known limitations
 
-- The API does not manage provider profile creation, activation, or provider indexing implementation. It calls the existing `IProviderIndexRefresher` contract after successful commits; the current application may still have the documented no-op implementation until the search/index owner supplies the real refresher.
+- Provider profile activation is synchronized by profile, listing, and weekly-rule writes: an active listing plus at least one weekly rule is required, while Suspended remains sticky. The API does not manage provider profile creation or provider indexing implementation. It calls the existing `IProviderIndexRefresher` contract after successful commits; the current application may still have the documented no-op implementation until the search/index owner supplies the real refresher.
 - Preview is capped at 93 days to bound recurring-rule expansion and response size.
 - Preview reports schedule availability, not live booking availability. Booking checks remain in R2 and include accepted/in-progress busy intervals.

@@ -177,6 +177,12 @@ public sealed class ProviderListingRepository(
 
         try
         {
+            await EnsureProviderProfileExistsAsync(
+                connection,
+                transaction,
+                providerUserId,
+                cancellationToken);
+
             await ValidateCategoryAndSkillsAsync(
                 connection,
                 transaction,
@@ -257,6 +263,12 @@ public sealed class ProviderListingRepository(
 
         try
         {
+            await EnsureProviderProfileExistsAsync(
+                connection,
+                transaction,
+                providerUserId,
+                cancellationToken);
+
             const string sql = """
                 UPDATE dbo.ProviderServices
                 SET
@@ -349,7 +361,7 @@ public sealed class ProviderListingRepository(
     {
         const string sql = """
             SELECT COUNT(1)
-            FROM dbo.ProviderProfiles
+            FROM dbo.ProviderProfiles WITH (UPDLOCK, HOLDLOCK)
             WHERE user_id = @ProviderUserId;
             """;
 
@@ -490,6 +502,12 @@ public sealed class ProviderListingRepository(
                             FROM dbo.ProviderServices
                             WHERE provider_user_id = @ProviderUserId
                               AND is_active = 1
+                        )
+                        AND EXISTS
+                        (
+                            SELECT 1
+                            FROM dbo.ProviderAvailabilityRules
+                            WHERE provider_user_id = @ProviderUserId
                         )
                             THEN 'Active'
                         ELSE 'Draft'

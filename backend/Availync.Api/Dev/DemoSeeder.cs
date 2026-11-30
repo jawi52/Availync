@@ -15,8 +15,6 @@ namespace Availync.Api.Dev;
 /// </summary>
 public static class DemoSeeder
 {
-    private const string DemoPassword = "DemoUser@12345";
-
     /// <summary>
     /// Checks for the --seed-demo CLI flag. If present, runs the demo seeder and signals completion.
     /// </summary>
@@ -32,17 +30,21 @@ public static class DemoSeeder
             throw new InvalidOperationException("CRITICAL: DemoSeeder cannot be executed in a Production environment.");
         }
 
+        var demoPassword = app.Configuration["DemoSeed:Password"];
+        if (string.IsNullOrWhiteSpace(demoPassword) || demoPassword.Length < 12)
+            throw new InvalidOperationException("Set DemoSeed__Password to a strong development-only password (at least 12 characters) before using --seed-demo.");
+
         using var scope = app.Services.CreateScope();
         var connectionFactory = scope.ServiceProvider.GetRequiredService<SqlConnectionFactory>();
 
         Console.WriteLine("[DemoSeeder] Initializing demo data seeding...");
-        await SeedDemoDataAsync(connectionFactory);
+        await SeedDemoDataAsync(connectionFactory, demoPassword);
         Console.WriteLine("[DemoSeeder] Demo data successfully seeded. Exiting.");
 
         return true;
     }
 
-    public static async Task SeedDemoDataAsync(SqlConnectionFactory connectionFactory)
+    public static async Task SeedDemoDataAsync(SqlConnectionFactory connectionFactory, string demoPassword)
     {
         await using var connection = connectionFactory.Create();
         if (connection.State != ConnectionState.Open)
@@ -60,8 +62,13 @@ public static class DemoSeeder
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(demoPassword))
+            throw new ArgumentException("Demo password is required.", nameof(demoPassword));
+        if (demoPassword.Length < 12)
+            throw new ArgumentException("Demo password must contain at least 12 characters.", nameof(demoPassword));
+
         var hasher = new PasswordHasher<object>();
-        var hashedPassword = hasher.HashPassword(new object(), DemoPassword);
+        var hashedPassword = hasher.HashPassword(new object(), demoPassword);
 
         // 1. Seed 10 Demo Customers
         var customerNames = new[]

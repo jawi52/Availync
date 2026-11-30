@@ -48,7 +48,9 @@ public class ProviderLoader : IProviderLoader
                 FROM PortfolioItems
                 GROUP BY provider_user_id
             ) pi ON pi.provider_user_id = pp.user_id
-            WHERE pp.profile_status = 'Active';
+            WHERE pp.profile_status = 'Active'
+              AND u.IsActive = 1
+              AND u.EmailConfirmed = 1;
 
             -- 2. Services & Skills
             SELECT 
@@ -61,6 +63,8 @@ public class ProviderLoader : IProviderLoader
                 pss.skill_id            AS SkillId
             FROM ProviderServices ps
             JOIN ProviderProfiles pp ON pp.user_id = ps.provider_user_id AND pp.profile_status = 'Active'
+            JOIN AspNetUsers pu ON pu.Id = pp.user_id AND pu.IsActive = 1 AND pu.EmailConfirmed = 1
+            JOIN ServiceCategories category ON category.category_id = ps.category_id AND category.is_active = 1
             LEFT JOIN ProviderServiceSkills pss ON pss.provider_service_id = ps.provider_service_id
             WHERE ps.is_active = 1;
 
@@ -92,6 +96,7 @@ public class ProviderLoader : IProviderLoader
             JOIN ProviderServices ps ON ps.provider_service_id = sr.provider_service_id
             JOIN RequestOffers ro ON ro.offer_id = j.accepted_offer_id
             JOIN ProviderProfiles pp ON pp.user_id = ps.provider_user_id AND pp.profile_status = 'Active'
+            JOIN AspNetUsers pu ON pu.Id = pp.user_id AND pu.IsActive = 1 AND pu.EmailConfirmed = 1
             WHERE j.status IN ('Accepted', 'InProgress');
         ";
 
@@ -131,7 +136,10 @@ public class ProviderLoader : IProviderLoader
                 WHERE provider_user_id = @ProviderId
                 GROUP BY provider_user_id
             ) pi ON pi.provider_user_id = pp.user_id
-            WHERE pp.user_id = @ProviderId AND pp.profile_status = 'Active';
+            WHERE pp.user_id = @ProviderId
+              AND pp.profile_status = 'Active'
+              AND u.IsActive = 1
+              AND u.EmailConfirmed = 1;
 
             -- 2. Services & Skills
             SELECT 
@@ -143,6 +151,7 @@ public class ProviderLoader : IProviderLoader
                 ps.price_amount         AS PriceAmount,
                 pss.skill_id            AS SkillId
             FROM ProviderServices ps
+            JOIN ServiceCategories category ON category.category_id = ps.category_id AND category.is_active = 1
             LEFT JOIN ProviderServiceSkills pss ON pss.provider_service_id = ps.provider_service_id
             WHERE ps.provider_user_id = @ProviderId AND ps.is_active = 1;
 

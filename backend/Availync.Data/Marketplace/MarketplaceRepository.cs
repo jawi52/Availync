@@ -31,8 +31,30 @@ public class MarketplaceRepository : IMarketplaceRepository
 
     public async Task<int> CreateRequestAsync(CreateRequestCommand command, CancellationToken ct = default)
     {
-        const string sql = @"
-            INSERT INTO ServiceRequests (
+        ArgumentNullException.ThrowIfNull(command);
+        if (command.CustomerUserId <= 0 || command.ProviderServiceId <= 0)
+            throw new ArgumentException("Customer and provider service IDs must be positive.");
+        if (string.IsNullOrWhiteSpace(command.Description) || command.Description.Length > 2000)
+            throw new ArgumentException("Description is required and cannot exceed 2000 characters.");
+        if (!double.IsFinite(command.Latitude) || command.Latitude is < -90 or > 90 ||
+            !double.IsFinite(command.Longitude) || command.Longitude is < -180 or > 180)
+            throw new ArgumentException("Valid finite latitude and longitude coordinates are required.");
+        if (command.ScheduledStartUtc.HasValue != command.ScheduledEndUtc.HasValue ||
+            (command.ScheduledStartUtc.HasValue && command.ScheduledEndUtc!.Value <= command.ScheduledStartUtc.Value))
+            throw new ArgumentException("A valid schedule must provide both UTC endpoints, with end after start.");
+        if (command.ScheduledStartUtc.HasValue &&
+            (command.ScheduledStartUtc.Value.Kind != DateTimeKind.Utc || command.ScheduledEndUtc!.Value.Kind != DateTimeKind.Utc))
+            throw new ArgumentException("Schedule timestamps must be UTC DateTime values.");
+        if ((command.BudgetMin.HasValue && command.BudgetMin.Value < 0) ||
+            (command.BudgetMax.HasValue && command.BudgetMax.Value < 0) ||
+            (command.BudgetMin.HasValue && command.BudgetMax.HasValue && command.BudgetMin.Value > command.BudgetMax.Value))
+            throw new ArgumentException("Budget values must be non-negative and minimum cannot exceed maximum.");
+        if (command.LocationLabel?.Length > 250 || command.AddressText?.Length > 500 ||
+            (command.LocationSource != "GPS" && command.LocationSource != "Area"))
+            throw new ArgumentException("Location fields are invalid or exceed their database limits.");
+
+        const string insertSql = @"
+            INSERT INTO dbo.ServiceRequests (
                 customer_user_id, provider_service_id, description, location_label, address_text,
                 latitude, longitude, location_source, scheduled_start_utc, scheduled_end_utc,
                 budget_min, budget_max, status, created_at, updated_at
@@ -42,13 +64,76 @@ public class MarketplaceRepository : IMarketplaceRepository
                 @Latitude, @Longitude, @LocationSource, @ScheduledStartUtc, @ScheduledEndUtc,
                 @BudgetMin, @BudgetMax, 'Open', SYSUTCDATETIME(), SYSUTCDATETIME()
             );
-            SELECT SCOPE_IDENTITY();
+            SELECT CAST(SCOPE_IDENTITY() AS int);
         ";
 
         await using var conn = _connectionFactory.Create();
         await conn.OpenAsync(ct);
+        // Resolve the immutable service owner before starting the write transaction so
+        // the serializable transaction can acquire locks in the provider-first order.
+        var providerId = await conn.ExecuteScalarAsync<int?>(new CommandDefinition(
+            "SELECT provider_user_id FROM dbo.ProviderServices WHERE provider_service_id = @ProviderServiceId;",
+            command, cancellationToken: ct));
+        if (!providerId.HasValue)
+            throw new UnauthorizedAccessException("The selected provider service is not eligible for this request.");
 
-        return await conn.ExecuteScalarAsync<int>(new CommandDefinition(sql, command, cancellationToken: ct));
+        await using var transaction = await conn.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        try
+        {
+            // Acquire locks in the same parent-to-child order used by booking acceptance:
+            // Provider profile -> provider account -> service/category -> customer account.
+            var lockedProfileId = await conn.ExecuteScalarAsync<int?>(new CommandDefinition(
+                "SELECT user_id FROM dbo.ProviderProfiles WITH (UPDLOCK, HOLDLOCK) WHERE user_id = @ProviderId;",
+                new { ProviderId = providerId.Value }, transaction, cancellationToken: ct));
+            if (!lockedProfileId.HasValue)
+                throw new UnauthorizedAccessException("The selected provider profile is not eligible for this request.");
+
+            var activeProvider = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                "SELECT COUNT(*) FROM dbo.AspNetUsers WITH (UPDLOCK, HOLDLOCK) WHERE Id = @ProviderId AND IsActive = 1 AND EmailConfirmed = 1;",
+                new { ProviderId = providerId.Value }, transaction, cancellationToken: ct));
+            if (activeProvider != 1)
+                throw new UnauthorizedAccessException("The provider account is not active and verified.");
+
+            const string serviceEligibilitySql = @"
+                SELECT COUNT(*)
+                FROM dbo.ProviderServices ps WITH (UPDLOCK, HOLDLOCK)
+                INNER JOIN dbo.ProviderProfiles pp ON pp.user_id = ps.provider_user_id
+                INNER JOIN dbo.ServiceCategories category WITH (UPDLOCK, HOLDLOCK)
+                    ON category.category_id = ps.category_id
+                CROSS APPLY
+                (
+                    SELECT POWER(SIN(RADIANS(CAST(pp.latitude AS float) - @Latitude) / 2.0), 2)
+                         + COS(RADIANS(@Latitude)) * COS(RADIANS(CAST(pp.latitude AS float)))
+                         * POWER(SIN(RADIANS(CAST(pp.longitude AS float) - @Longitude) / 2.0), 2) AS h
+                ) distance
+                WHERE ps.provider_service_id = @ProviderServiceId
+                  AND ps.provider_user_id = @ProviderId
+                  AND ps.is_active = 1
+                  AND category.is_active = 1
+                  AND pp.profile_status = 'Active'
+                  AND 6371.0 * 2.0 * ASIN(SQRT(CASE WHEN distance.h > 1 THEN 1 ELSE distance.h END)) <= pp.service_radius_km;";
+            var serviceEligible = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                serviceEligibilitySql, new { command.ProviderServiceId, ProviderId = providerId.Value, command.Latitude, command.Longitude },
+                transaction, cancellationToken: ct));
+            if (serviceEligible != 1)
+                throw new UnauthorizedAccessException("The provider service, category, or geographic service radius is not eligible for this request.");
+
+            var activeCustomer = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                "SELECT COUNT(*) FROM dbo.AspNetUsers WITH (UPDLOCK, HOLDLOCK) WHERE Id = @CustomerUserId AND IsActive = 1 AND EmailConfirmed = 1;",
+                new { command.CustomerUserId }, transaction, cancellationToken: ct));
+            if (activeCustomer != 1)
+                throw new UnauthorizedAccessException("The customer account is not active and verified.");
+
+            int requestId = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                insertSql, command, transaction, cancellationToken: ct));
+            await transaction.CommitAsync(ct);
+            return requestId;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
     }
 
     public async Task<PagedResult<RequestSummaryDto>> GetCustomerRequestsAsync(int customerUserId, int page = 1, int pageSize = 20, CancellationToken ct = default)
@@ -543,55 +628,75 @@ public class MarketplaceRepository : IMarketplaceRepository
 
     public async Task<int> CreateOfferAsync(CreateOfferCommand command, CancellationToken ct = default)
     {
-        if (command.ProposedEndUtc <= command.ProposedStartUtc)
-        {
-            throw new ArgumentException("Proposed end time must be after proposed start time.", nameof(command));
-        }
-
-        if (command.PriceAmount < 0)
-        {
-            throw new ArgumentException("Price amount cannot be negative.", nameof(command));
-        }
+        ArgumentNullException.ThrowIfNull(command);
+        if (command.RequestId <= 0 || command.OfferedByUserId <= 0)
+            throw new ArgumentException("Request and user IDs must be positive.", nameof(command));
+        if (command.ProposedEndUtc <= command.ProposedStartUtc ||
+            command.ProposedStartUtc.Kind != DateTimeKind.Utc ||
+            command.ProposedEndUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentException("A valid UTC offer interval is required.", nameof(command));
+        if (command.PriceAmount <= 0)
+            throw new ArgumentException("Price amount must be greater than zero.", nameof(command));
+        if (string.IsNullOrWhiteSpace(command.ScopeDescription) || command.ScopeDescription.Length > 1000)
+            throw new ArgumentException("Scope description is required and cannot exceed 1000 characters.", nameof(command));
 
         return await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
-            // Lock request to serialize offer creation
+            // Read the assigned provider without taking the request lock. Check eligibility
+            // before locking the request so acceptance (Provider -> Request -> Offer) cannot
+            // deadlock against an offer creation that reads the provider after locking Request.
+            const string providerLookupSql = @"
+                SELECT ps.provider_user_id AS ProviderUserId
+                FROM ServiceRequests r
+                INNER JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
+                WHERE r.request_id = @RequestId;";
+            var providerId = await conn.ExecuteScalarAsync<int?>(providerLookupSql,
+                new { command.RequestId }, trans);
+            if (!providerId.HasValue)
+                throw new MarketplaceException("Request not found.");
+            if (command.OfferedByUserId != providerId.Value)
+                throw new UnauthorizedAccessException("Only the assigned provider can create an initial offer.");
+
+            const string lockProviderSql = @"
+                SELECT pp.user_id
+                FROM ProviderProfiles pp WITH (UPDLOCK, HOLDLOCK)
+                INNER JOIN AspNetUsers provider WITH (UPDLOCK, HOLDLOCK) ON provider.Id = pp.user_id
+                WHERE pp.user_id = @ProviderId AND pp.profile_status = 'Active'
+                  AND provider.IsActive = 1 AND provider.EmailConfirmed = 1;";
+            var lockedProviderId = await conn.ExecuteScalarAsync<int?>(lockProviderSql,
+                new { ProviderId = providerId.Value }, trans);
+            if (!lockedProviderId.HasValue)
+                throw new UnauthorizedAccessException("The provider account or profile is no longer eligible to submit offers.");
+
+            const string eligibilitySql = @"
+                SELECT COUNT(*)
+                FROM ProviderServices ps WITH (UPDLOCK, HOLDLOCK)
+                INNER JOIN ServiceCategories category WITH (UPDLOCK, HOLDLOCK) ON category.category_id = ps.category_id
+                WHERE ps.provider_service_id = (SELECT provider_service_id FROM ServiceRequests WHERE request_id = @RequestId)
+                  AND ps.provider_user_id = @ProviderId AND ps.is_active = 1 AND category.is_active = 1;";
+            if (await conn.ExecuteScalarAsync<int>(eligibilitySql,
+                new { ProviderId = providerId.Value, command.RequestId }, trans) != 1)
+                throw new UnauthorizedAccessException("The provider service or category is no longer eligible to submit offers.");
+
             const string checkSql = @"
                 SELECT r.request_id, r.customer_user_id, ps.provider_user_id, r.status
                 FROM ServiceRequests r WITH (UPDLOCK, HOLDLOCK)
                 JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
-                WHERE r.request_id = @RequestId;
-            ";
-
+                WHERE r.request_id = @RequestId;";
             var req = await conn.QuerySingleOrDefaultAsync(checkSql, new { command.RequestId }, trans);
             if (req == null)
-            {
                 throw new MarketplaceException("Request not found.");
-            }
-
-            // Verify sender is participant
-            if (command.OfferedByUserId != req.customer_user_id && command.OfferedByUserId != req.provider_user_id)
-            {
-                throw new UnauthorizedAccessException("Only request participants can create an offer.");
-            }
 
             var reqStatus = Enum.Parse<RequestStatus>((string)req.status, true);
             if (reqStatus is RequestStatus.Accepted or RequestStatus.Cancelled)
-            {
                 throw new IllegalTransitionException("ServiceRequest", reqStatus.ToString(), "Negotiating", "Request is already in a terminal state.");
-            }
 
-            // Verify no pending offer exists
             var pendingExists = await conn.ExecuteScalarAsync<int>(
                 "SELECT COUNT(*) FROM RequestOffers WHERE request_id = @RequestId AND status = 'Pending';",
                 new { command.RequestId }, trans) > 0;
-
             if (pendingExists)
-            {
                 throw new ConcurrencyConflictException("A pending offer already exists for this request. Resolve it before making a new offer.");
-            }
 
-            // Insert pending offer
             const string insertOfferSql = @"
                 INSERT INTO RequestOffers (
                     request_id, offered_by_user_id, parent_offer_id, price_amount,
@@ -601,71 +706,108 @@ public class MarketplaceRepository : IMarketplaceRepository
                     @RequestId, @OfferedByUserId, NULL, @PriceAmount,
                     @ProposedStartUtc, @ProposedEndUtc, @ScopeDescription, 'Pending', SYSUTCDATETIME()
                 );
-                SELECT SCOPE_IDENTITY();
-            ";
-
+                SELECT CAST(SCOPE_IDENTITY() AS int);";
             int offerId = await conn.ExecuteScalarAsync<int>(insertOfferSql, command, trans);
 
-            // Update request status to Negotiating if currently Open
             if (reqStatus == RequestStatus.Open)
             {
                 await conn.ExecuteAsync(
                     "UPDATE ServiceRequests SET status = 'Negotiating', updated_at = SYSUTCDATETIME() WHERE request_id = @RequestId;",
                     new { command.RequestId }, trans);
             }
-
             return offerId;
         }, ct);
     }
 
     public async Task<int> CounterOfferAsync(CounterOfferCommand command, CancellationToken ct = default)
     {
-        if (command.ProposedEndUtc <= command.ProposedStartUtc)
-        {
-            throw new ArgumentException("Proposed end time must be after proposed start time.", nameof(command));
-        }
+        ArgumentNullException.ThrowIfNull(command);
+        if (command.ParentOfferId <= 0 || command.OfferedByUserId <= 0 ||
+            command.ProposedEndUtc <= command.ProposedStartUtc ||
+            command.ProposedStartUtc.Kind != DateTimeKind.Utc ||
+            command.ProposedEndUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentException("A valid UTC counter-offer interval and positive IDs are required.", nameof(command));
+        if (command.PriceAmount <= 0)
+            throw new ArgumentException("Price amount must be greater than zero.", nameof(command));
+        if (string.IsNullOrWhiteSpace(command.ScopeDescription) || command.ScopeDescription.Length > 1000)
+            throw new ArgumentException("Scope description is required and cannot exceed 1000 characters.", nameof(command));
 
         return await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
-            // Lock parent offer and associated request
-            const string checkSql = @"
-                SELECT o.offer_id, o.request_id, o.offered_by_user_id, o.status AS OfferStatus,
-                       r.customer_user_id, ps.provider_user_id, r.status AS RequestStatus
-                FROM RequestOffers o WITH (UPDLOCK, HOLDLOCK)
-                JOIN ServiceRequests r WITH (UPDLOCK, HOLDLOCK) ON r.request_id = o.request_id
-                JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
-                WHERE o.offer_id = @ParentOfferId;
-            ";
-
-            var parent = await conn.QuerySingleOrDefaultAsync(checkSql, new { command.ParentOfferId }, trans);
-            if (parent == null)
-            {
+            // Discover participants without locks, then use the global Request -> Offer lock order.
+            const string lookupSql = @"
+                SELECT o.request_id AS RequestId, o.offered_by_user_id AS OfferedByUserId,
+                       r.customer_user_id AS CustomerUserId, ps.provider_user_id AS ProviderUserId,
+                       ps.provider_service_id AS ProviderServiceId
+                FROM RequestOffers o
+                INNER JOIN ServiceRequests r ON r.request_id = o.request_id
+                INNER JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
+                WHERE o.offer_id = @OfferId;";
+            var lookup = await conn.QuerySingleOrDefaultAsync(lookupSql,
+                new { OfferId = command.ParentOfferId }, trans);
+            if (lookup is null)
                 throw new MarketplaceException("Parent offer not found.");
+
+            if (command.OfferedByUserId == (int)lookup.ProviderUserId)
+            {
+                const string lockProviderSql = @"
+                    SELECT pp.user_id
+                    FROM ProviderProfiles pp WITH (UPDLOCK, HOLDLOCK)
+                    INNER JOIN AspNetUsers u WITH (UPDLOCK, HOLDLOCK) ON u.Id = pp.user_id
+                    WHERE pp.user_id = @ProviderId AND pp.profile_status = 'Active'
+                      AND u.IsActive = 1 AND u.EmailConfirmed = 1;";
+                var lockedProvider = await conn.ExecuteScalarAsync<int?>(lockProviderSql,
+                    new { ProviderId = (int)lookup.ProviderUserId }, trans);
+                if (!lockedProvider.HasValue)
+                    throw new UnauthorizedAccessException("The provider account or profile is no longer eligible to counter this offer.");
+
+                const string providerEligibilitySql = @"
+                    SELECT COUNT(*)
+                    FROM ProviderServices ps WITH (UPDLOCK, HOLDLOCK)
+                    INNER JOIN ServiceCategories sc WITH (UPDLOCK, HOLDLOCK) ON sc.category_id = ps.category_id
+                    WHERE ps.provider_user_id = @ProviderId AND ps.provider_service_id = @ServiceId
+                      AND ps.is_active = 1 AND sc.is_active = 1;";
+                var eligible = await conn.ExecuteScalarAsync<int>(providerEligibilitySql,
+                    new { ProviderId = (int)lookup.ProviderUserId, ServiceId = (int)lookup.ProviderServiceId }, trans);
+                if (eligible != 1)
+                    throw new UnauthorizedAccessException("The provider service or category is no longer eligible to counter this offer.");
             }
+
+            const string lockSql = @"
+                SELECT customer_user_id AS CustomerUserId, status AS RequestStatus
+                FROM ServiceRequests WITH (UPDLOCK, HOLDLOCK)
+                WHERE request_id = @RequestId;
+                SELECT offer_id AS OfferId, request_id AS RequestId,
+                       offered_by_user_id AS OfferedByUserId, status AS OfferStatus
+                FROM RequestOffers WITH (UPDLOCK, HOLDLOCK)
+                WHERE offer_id = @OfferId AND request_id = @RequestId;";
+            using var multi = await conn.QueryMultipleAsync(lockSql,
+                new { RequestId = (int)lookup.RequestId, OfferId = command.ParentOfferId }, trans);
+            var request = await multi.ReadSingleOrDefaultAsync();
+            var parent = await multi.ReadSingleOrDefaultAsync();
+            if (request is null || parent is null)
+                throw new MarketplaceException("Parent offer or request no longer exists.");
+
+            var requestStatus = Enum.Parse<RequestStatus>((string)request.RequestStatus, true);
+            if (requestStatus is RequestStatus.Accepted or RequestStatus.Cancelled)
+                throw new IllegalTransitionException("ServiceRequest", requestStatus.ToString(), "Negotiating", "Request is already in a terminal state.");
 
             var offerStatus = Enum.Parse<OfferStatus>((string)parent.OfferStatus, true);
             OfferStateMachine.ValidateTransition(offerStatus, OfferStatus.Countered);
 
-            // Only the other participant can counter
-            if (command.OfferedByUserId == parent.offered_by_user_id)
-            {
+            if (command.OfferedByUserId == (int)parent.OfferedByUserId)
                 throw new InvalidOperationException("You cannot counter your own offer. You may withdraw it instead.");
-            }
-
-            if (command.OfferedByUserId != parent.customer_user_id && command.OfferedByUserId != parent.provider_user_id)
-            {
+            if (command.OfferedByUserId != (int)request.CustomerUserId &&
+                command.OfferedByUserId != (int)lookup.ProviderUserId)
                 throw new UnauthorizedAccessException("You are not an authorized participant for this request.");
-            }
 
-            // Mark parent Countered
             const string updateParentSql = @"
                 UPDATE RequestOffers
                 SET status = 'Countered', resolved_by_user_id = @ActingUserId, resolved_at_utc = SYSUTCDATETIME()
-                WHERE offer_id = @ParentOfferId;
-            ";
-            await conn.ExecuteAsync(updateParentSql, new { command.ParentOfferId, ActingUserId = command.OfferedByUserId }, trans);
+                WHERE offer_id = @ParentOfferId;";
+            await conn.ExecuteAsync(updateParentSql,
+                new { command.ParentOfferId, ActingUserId = command.OfferedByUserId }, trans);
 
-            // Insert child counteroffer
             const string insertChildSql = @"
                 INSERT INTO RequestOffers (
                     request_id, offered_by_user_id, parent_offer_id, price_amount,
@@ -675,12 +817,10 @@ public class MarketplaceRepository : IMarketplaceRepository
                     @RequestId, @OfferedByUserId, @ParentOfferId, @PriceAmount,
                     @ProposedStartUtc, @ProposedEndUtc, @ScopeDescription, 'Pending', SYSUTCDATETIME()
                 );
-                SELECT SCOPE_IDENTITY();
-            ";
-
-            int childOfferId = await conn.ExecuteScalarAsync<int>(insertChildSql, new
+                SELECT CAST(SCOPE_IDENTITY() AS int);";
+            return await conn.ExecuteScalarAsync<int>(insertChildSql, new
             {
-                RequestId = (int)parent.request_id,
+                RequestId = (int)lookup.RequestId,
                 command.OfferedByUserId,
                 command.ParentOfferId,
                 command.PriceAmount,
@@ -688,8 +828,6 @@ public class MarketplaceRepository : IMarketplaceRepository
                 command.ProposedEndUtc,
                 command.ScopeDescription
             }, trans);
-
-            return childOfferId;
         }, ct);
     }
 
@@ -697,48 +835,50 @@ public class MarketplaceRepository : IMarketplaceRepository
     {
         await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
-            const string checkSql = @"
-                SELECT o.offer_id, o.request_id, o.offered_by_user_id, o.status AS OfferStatus,
-                       r.customer_user_id, ps.provider_user_id
-                FROM RequestOffers o WITH (UPDLOCK, HOLDLOCK)
-                JOIN ServiceRequests r WITH (UPDLOCK, HOLDLOCK) ON r.request_id = o.request_id
-                JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
-                WHERE o.offer_id = @OfferId;
-            ";
-
-            var offer = await conn.QuerySingleOrDefaultAsync(checkSql, new { OfferId = offerId }, trans);
-            if (offer == null)
-            {
+            var requestId = await conn.ExecuteScalarAsync<int?>(
+                "SELECT request_id FROM RequestOffers WHERE offer_id = @OfferId;",
+                new { OfferId = offerId }, trans);
+            if (!requestId.HasValue)
                 throw new MarketplaceException("Offer not found.");
-            }
+
+            const string lockSql = @"
+                SELECT customer_user_id AS CustomerUserId
+                FROM ServiceRequests WITH (UPDLOCK, HOLDLOCK)
+                WHERE request_id = @RequestId;
+                SELECT offered_by_user_id AS OfferedByUserId, status AS OfferStatus
+                FROM RequestOffers WITH (UPDLOCK, HOLDLOCK)
+                WHERE offer_id = @OfferId AND request_id = @RequestId;";
+            using var multi = await conn.QueryMultipleAsync(lockSql,
+                new { RequestId = requestId.Value, OfferId = offerId }, trans);
+            var request = await multi.ReadSingleOrDefaultAsync();
+            var offer = await multi.ReadSingleOrDefaultAsync();
+            if (request is null || offer is null)
+                throw new MarketplaceException("Offer or request no longer exists.");
 
             var status = Enum.Parse<OfferStatus>((string)offer.OfferStatus, true);
             OfferStateMachine.ValidateTransition(status, OfferStatus.Rejected);
-
-            // Only the other participant may reject
-            if (actingUserId == offer.offered_by_user_id)
-            {
+            if (actingUserId == (int)offer.OfferedByUserId)
                 throw new InvalidOperationException("You cannot reject your own offer. You may withdraw it.");
-            }
-
-            if (actingUserId != offer.customer_user_id && actingUserId != offer.provider_user_id)
+            if (actingUserId != (int)request.CustomerUserId)
             {
-                throw new UnauthorizedAccessException("You are not a participant in this request.");
+                var providerId = await conn.ExecuteScalarAsync<int>(
+                    "SELECT provider_user_id FROM ProviderServices ps JOIN ServiceRequests r ON r.provider_service_id = ps.provider_service_id WHERE r.request_id = @RequestId;",
+                    new { RequestId = requestId.Value }, trans);
+                if (actingUserId != providerId)
+                    throw new UnauthorizedAccessException("You are not a participant in this request.");
             }
 
-            // Update offer
             await conn.ExecuteAsync(@"
                 UPDATE RequestOffers
                 SET status = 'Rejected', resolved_by_user_id = @ActingUserId, resolved_at_utc = SYSUTCDATETIME()
                 WHERE offer_id = @OfferId;",
                 new { OfferId = offerId, ActingUserId = actingUserId }, trans);
-
-            // Behaviour rule: return request to Open when no pending offers remain
             await conn.ExecuteAsync(@"
                 UPDATE ServiceRequests
-                SET status = 'Open', updated_at = SYSUTCDATETIME()
+                SET status = CASE WHEN EXISTS (SELECT 1 FROM RequestOffers WHERE request_id = @RequestId AND status = 'Pending') THEN 'Negotiating' ELSE 'Open' END,
+                    updated_at = SYSUTCDATETIME()
                 WHERE request_id = @RequestId;",
-                new { RequestId = (int)offer.request_id }, trans);
+                new { RequestId = requestId.Value }, trans);
         }, ct);
     }
 
@@ -746,40 +886,41 @@ public class MarketplaceRepository : IMarketplaceRepository
     {
         await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
-            const string checkSql = @"
-                SELECT o.offer_id, o.request_id, o.offered_by_user_id, o.status AS OfferStatus
-                FROM RequestOffers o WITH (UPDLOCK, HOLDLOCK)
-                WHERE o.offer_id = @OfferId;
-            ";
-
-            var offer = await conn.QuerySingleOrDefaultAsync(checkSql, new { OfferId = offerId }, trans);
-            if (offer == null)
-            {
+            var requestId = await conn.ExecuteScalarAsync<int?>(
+                "SELECT request_id FROM RequestOffers WHERE offer_id = @OfferId;",
+                new { OfferId = offerId }, trans);
+            if (!requestId.HasValue)
                 throw new MarketplaceException("Offer not found.");
-            }
+
+            const string lockSql = @"
+                SELECT request_id FROM ServiceRequests WITH (UPDLOCK, HOLDLOCK)
+                WHERE request_id = @RequestId;
+                SELECT offered_by_user_id AS OfferedByUserId, status AS OfferStatus
+                FROM RequestOffers WITH (UPDLOCK, HOLDLOCK)
+                WHERE offer_id = @OfferId AND request_id = @RequestId;";
+            using var multi = await conn.QueryMultipleAsync(lockSql,
+                new { RequestId = requestId.Value, OfferId = offerId }, trans);
+            var request = await multi.ReadSingleOrDefaultAsync();
+            var offer = await multi.ReadSingleOrDefaultAsync();
+            if (request is null || offer is null)
+                throw new MarketplaceException("Offer or request no longer exists.");
 
             var status = Enum.Parse<OfferStatus>((string)offer.OfferStatus, true);
             OfferStateMachine.ValidateTransition(status, OfferStatus.Withdrawn);
-
-            // Only sender may withdraw
-            if (actingUserId != offer.offered_by_user_id)
-            {
+            if (actingUserId != (int)offer.OfferedByUserId)
                 throw new UnauthorizedAccessException("Only the creator of an offer can withdraw it.");
-            }
 
-            // Update offer
             await conn.ExecuteAsync(@"
                 UPDATE RequestOffers
                 SET status = 'Withdrawn', resolved_by_user_id = @ActingUserId, resolved_at_utc = SYSUTCDATETIME()
                 WHERE offer_id = @OfferId;",
                 new { OfferId = offerId, ActingUserId = actingUserId }, trans);
-
-            // Behaviour rule: return request to Open
             await conn.ExecuteAsync(@"
                 UPDATE ServiceRequests
-                SET status = 'Open', updated_at = SYSUTCDATETIME()
+                SET status = CASE WHEN EXISTS (SELECT 1 FROM RequestOffers WHERE request_id = @RequestId AND status = 'Pending') THEN 'Negotiating' ELSE 'Open' END,
+                    updated_at = SYSUTCDATETIME()
                 WHERE request_id = @RequestId;",
-                new { RequestId = (int)offer.request_id }, trans);
+                new { RequestId = requestId.Value }, trans);
         }, ct);
     }
 
@@ -811,13 +952,33 @@ public class MarketplaceRepository : IMarketplaceRepository
 
             // Step 2: Lock provider row FIRST (serializes all concurrent bookings for this provider)
             const string lockProviderSql = @"
-                SELECT user_id FROM ProviderProfiles WITH (UPDLOCK, HOLDLOCK) WHERE user_id = @ProviderId;
+                SELECT pp.user_id
+                FROM ProviderProfiles pp WITH (UPDLOCK, HOLDLOCK)
+                INNER JOIN AspNetUsers u WITH (UPDLOCK, HOLDLOCK) ON u.Id = pp.user_id
+                WHERE pp.user_id = @ProviderId
+                  AND pp.profile_status = 'Active'
+                  AND u.IsActive = 1
+                  AND u.EmailConfirmed = 1;
             ";
             var lockedProviderId = await conn.ExecuteScalarAsync<int?>(lockProviderSql, new { ProviderId = providerId }, trans);
             if (!lockedProviderId.HasValue)
             {
-                throw new MarketplaceException($"Provider #{providerId} not found.");
+                throw new UnauthorizedAccessException("The provider account or profile is no longer eligible to accept bookings.");
             }
+
+            const string serviceEligibilitySql = @"
+                SELECT COUNT(*)
+                FROM ServiceRequests r
+                INNER JOIN ProviderServices ps WITH (UPDLOCK, HOLDLOCK) ON ps.provider_service_id = r.provider_service_id
+                INNER JOIN ServiceCategories sc WITH (UPDLOCK, HOLDLOCK) ON sc.category_id = ps.category_id
+                WHERE r.request_id = @RequestId
+                  AND ps.provider_user_id = @ProviderId
+                  AND ps.is_active = 1
+                  AND sc.is_active = 1;
+            ";
+            if (await conn.ExecuteScalarAsync<int>(serviceEligibilitySql,
+                new { RequestId = requestId, ProviderId = providerId }, trans) != 1)
+                throw new ConcurrencyConflictException("The provider service or category is no longer active.");
 
             // Step 3: Lock request row, re-read offer row under the lock
             const string lockRequestAndOfferSql = @"
@@ -850,8 +1011,10 @@ public class MarketplaceRepository : IMarketplaceRepository
 
             int customerUserId = reqRow.CustomerUserId;
             int offeredByUserId = offerRow.OfferedByUserId;
-            DateTime proposedStartUtc = offerRow.ProposedStartUtc;
-            DateTime proposedEndUtc = offerRow.ProposedEndUtc;
+            DateTime proposedStartUtc = DateTime.SpecifyKind(offerRow.ProposedStartUtc, DateTimeKind.Utc);
+            DateTime proposedEndUtc = DateTime.SpecifyKind(offerRow.ProposedEndUtc, DateTimeKind.Utc);
+            if (proposedStartUtc >= proposedEndUtc)
+                throw new IllegalTransitionException("Offer", "Invalid", "Accepted", "The offer contains an invalid booking interval.");
 
             // Only the other participant may accept
             if (actingUserId == offeredByUserId)
@@ -863,6 +1026,17 @@ public class MarketplaceRepository : IMarketplaceRepository
             {
                 throw new UnauthorizedAccessException("You are not an authorized participant in this request.");
             }
+
+            var activeCustomer = await conn.ExecuteScalarAsync<int>(@"
+                SELECT COUNT(*)
+                FROM AspNetUsers WITH (UPDLOCK, HOLDLOCK)
+                WHERE Id = @CustomerUserId AND IsActive = 1 AND EmailConfirmed = 1;",
+                new { CustomerUserId = customerUserId }, trans);
+            if (activeCustomer != 1)
+                throw new UnauthorizedAccessException("The customer account is no longer active and verified.");
+
+            if (!await IsProviderAvailableForIntervalAsync(conn, trans, providerId, proposedStartUtc, proposedEndUtc))
+                throw new ConcurrencyConflictException("The requested booking interval is no longer covered by provider availability.");
 
             // Step 5: Check provider double-booking against Accepted/InProgress jobs
             const string doubleBookingCheckSql = @"
@@ -1057,6 +1231,103 @@ public class MarketplaceRepository : IMarketplaceRepository
     }
 
     #endregion
+
+    private static async Task<bool> IsProviderAvailableForIntervalAsync(
+        SqlConnection connection, SqlTransaction transaction, int providerId,
+        DateTime startUtc, DateTime endUtc)
+    {
+        // Weekly rules are Pakistan-local (UTC+05:00); exceptions are stored in UTC.
+        var rules = (await connection.QueryAsync<WeeklyAvailabilityRow>(@"
+            SELECT CAST(day_of_week AS int) AS DayOfWeek,
+                   CAST(start_minute AS int) AS StartMinute,
+                   CAST(end_minute AS int) AS EndMinute
+            FROM dbo.ProviderAvailabilityRules WITH (UPDLOCK, HOLDLOCK)
+            WHERE provider_user_id = @ProviderId;",
+            new { ProviderId = providerId }, transaction)).AsList();
+        var exceptions = (await connection.QueryAsync<AvailabilityExceptionRow>(@"
+            SELECT starts_at_utc AS StartsAtUtc, ends_at_utc AS EndsAtUtc, is_available AS IsAvailable
+            FROM dbo.ProviderAvailabilityExceptions WITH (UPDLOCK, HOLDLOCK)
+            WHERE provider_user_id = @ProviderId
+              AND ends_at_utc > @StartUtc AND starts_at_utc < @EndUtc;",
+            new { ProviderId = providerId, StartUtc = startUtc, EndUtc = endUtc }, transaction)).AsList();
+
+        var positive = new List<(DateTime Start, DateTime End)>();
+        var blocked = new List<(DateTime Start, DateTime End)>();
+        var offset = TimeSpan.FromHours(5);
+        var localStart = startUtc.Add(offset);
+        var localEnd = endUtc.Add(offset);
+        var lastDate = localEnd.TimeOfDay == TimeSpan.Zero ? localEnd.Date.AddDays(-1) : localEnd.Date;
+        for (var date = localStart.Date; date <= lastDate; date = date.AddDays(1))
+        {
+            foreach (var rule in rules.Where(r => r.DayOfWeek == (int)date.DayOfWeek))
+            {
+                if (rule.StartMinute < 0 || rule.StartMinute >= rule.EndMinute || rule.EndMinute > 1440)
+                    return false;
+                var windowStart = date.AddMinutes(rule.StartMinute).Subtract(offset);
+                var windowEnd = date.AddMinutes(rule.EndMinute).Subtract(offset);
+                AddClipped(positive, windowStart, windowEnd, startUtc, endUtc);
+            }
+        }
+        foreach (var exception in exceptions)
+        {
+            var exceptionStart = DateTime.SpecifyKind(exception.StartsAtUtc, DateTimeKind.Utc);
+            var exceptionEnd = DateTime.SpecifyKind(exception.EndsAtUtc, DateTimeKind.Utc);
+            if (exceptionStart >= exceptionEnd) return false;
+            if (exception.IsAvailable) AddClipped(positive, exceptionStart, exceptionEnd, startUtc, endUtc);
+            else AddClipped(blocked, exceptionStart, exceptionEnd, startUtc, endUtc);
+        }
+
+        var mergedPositive = MergeIntervals(positive);
+        var mergedBlocked = MergeIntervals(blocked);
+        var effective = new List<(DateTime Start, DateTime End)>();
+        foreach (var window in mergedPositive)
+        {
+            var cursor = window.Start;
+            foreach (var block in mergedBlocked)
+            {
+                if (block.End <= cursor || block.Start >= window.End) continue;
+                if (block.Start > cursor) effective.Add((cursor, block.Start));
+                if (block.End > cursor) cursor = block.End;
+                if (cursor >= window.End) break;
+            }
+            if (cursor < window.End) effective.Add((cursor, window.End));
+        }
+        return effective.Any(interval => interval.Start <= startUtc && interval.End >= endUtc);
+    }
+
+    private static void AddClipped(List<(DateTime Start, DateTime End)> target,
+        DateTime candidateStart, DateTime candidateEnd, DateTime rangeStart, DateTime rangeEnd)
+    {
+        var start = candidateStart > rangeStart ? candidateStart : rangeStart;
+        var end = candidateEnd < rangeEnd ? candidateEnd : rangeEnd;
+        if (start < end) target.Add((start, end));
+    }
+
+    private static List<(DateTime Start, DateTime End)> MergeIntervals(List<(DateTime Start, DateTime End)> intervals)
+    {
+        intervals.Sort((a, b) => a.Start.CompareTo(b.Start));
+        var merged = new List<(DateTime Start, DateTime End)>();
+        foreach (var item in intervals)
+        {
+            if (merged.Count == 0 || item.Start > merged[^1].End) merged.Add(item);
+            else if (item.End > merged[^1].End) merged[^1] = (merged[^1].Start, item.End);
+        }
+        return merged;
+    }
+
+    private sealed class WeeklyAvailabilityRow
+    {
+        public int DayOfWeek { get; set; }
+        public int StartMinute { get; set; }
+        public int EndMinute { get; set; }
+    }
+
+    private sealed class AvailabilityExceptionRow
+    {
+        public DateTime StartsAtUtc { get; set; }
+        public DateTime EndsAtUtc { get; set; }
+        public bool IsAvailable { get; set; }
+    }
 
     #region Helper Methods & Deadlock Retries
 

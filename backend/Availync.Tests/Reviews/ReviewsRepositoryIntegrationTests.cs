@@ -403,6 +403,12 @@ VALUES
             insertProfileSql,
             new { ProviderId });
 
+        await connection.ExecuteAsync(@"
+            INSERT INTO ProviderAvailabilityRules (provider_user_id, day_of_week, start_minute, end_minute)
+            SELECT @ProviderId, days.DayOfWeek, 0, 1440
+            FROM (VALUES (0),(1),(2),(3),(4),(5),(6)) AS days(DayOfWeek);",
+            new { ProviderId });
+
         const string insertServiceSql = @"
 INSERT INTO ProviderServices
 (
