@@ -48,7 +48,7 @@ export default function LocationSelector({
         </label>
         <select
           aria-label={cityLabel}
-          className="av-input av-input-pill form-select"
+          className="form-select av-select av-select-pill"
           value={city}
           onChange={handleCityChange}
           disabled={disabled}
@@ -69,7 +69,7 @@ export default function LocationSelector({
         </label>
         <select
           aria-label={areaLabel}
-          className="av-input av-input-pill form-select"
+          className="form-select av-select av-select-pill"
           value={area}
           onChange={handleAreaChange}
           disabled={disabled || !city}

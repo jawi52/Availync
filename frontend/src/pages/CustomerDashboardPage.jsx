@@ -203,23 +203,23 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                           <div
                             key={rid}
                             className={`p-3 rounded-3 border ${isSelected ? 'border-dark bg-light' : ''}`}
-                            style={{ borderColor: 'var(--av-border)', cursor: 'pointer' }}
-                            onClick={() => handleSelectRequest(rid)}
+                            style={{ borderColor: 'var(--av-border)' }}
                           >
-                            <div className="d-flex justify-content-between align-items-start gap-2">
+                            <button
+                              type="button"
+                              className="w-100 text-start border-0 bg-transparent p-0 d-flex justify-content-between align-items-start gap-2"
+                              onClick={() => handleSelectRequest(rid)}
+                            >
                               <div>
                                 <div className="fw-bold small">{r.categoryName || r.description}</div>
                                 <div className="small text-muted">{r.providerName || r.locationLabel}</div>
                               </div>
                               <span className="av-tag av-tag-amber">{r.status}</span>
-                            </div>
+                            </button>
                             {(r.status === 'Open' || r.status === 'Negotiating') && (
                               <button
                                 type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleCancelRequest(rid);
-                                }}
+                                onClick={() => handleCancelRequest(rid)}
                                 className="btn btn-link p-0 text-danger small mt-2 text-decoration-none"
                               >
                                 Cancel request
