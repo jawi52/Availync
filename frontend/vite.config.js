@@ -6,6 +6,12 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': { target: 'http://localhost:5002', changeOrigin: true },
+      '/hubs': { target: 'http://localhost:5002', changeOrigin: true, ws: true },
     },
+  },
+  test: {
+    include: ['src/tests/**/*.test.{js,jsx}'],
+    environment: 'jsdom',
+    setupFiles: ['./src/tests/setup.js'],
   },
 })

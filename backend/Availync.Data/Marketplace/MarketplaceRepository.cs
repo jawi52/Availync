@@ -1,6 +1,8 @@
 using System.Data;
 using Availync.Core.Models;
 using Availync.Data.Marketplace.StateMachines;
+using Availync.Data.Messaging;
+using Availync.Data.Notifications;
 using Dapper;
 using Microsoft.Data.SqlClient;
 
@@ -9,11 +11,18 @@ namespace Availync.Data.Marketplace;
 public class MarketplaceRepository : IMarketplaceRepository
 {
     private readonly ISqlConnectionFactory _connectionFactory;
+    private readonly INotificationRepository _notifications;
+    private readonly IMessagingRepository _messaging;
     private const int MaxDeadlockRetries = 5;
 
-    public MarketplaceRepository(ISqlConnectionFactory connectionFactory)
+    public MarketplaceRepository(
+        ISqlConnectionFactory connectionFactory,
+        INotificationRepository? notifications = null,
+        IMessagingRepository? messaging = null)
     {
         _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
+        _notifications = notifications ?? new NotificationRepository(_connectionFactory);
+        _messaging = messaging ?? new MessagingRepository(_connectionFactory, _notifications);
     }
 
     #region Requests
@@ -113,6 +122,40 @@ public class MarketplaceRepository : IMarketplaceRepository
 
             int requestId = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
                 insertSql, command, transaction, cancellationToken: ct));
+
+            var sqlTrans = (SqlTransaction)transaction;
+
+            await _notifications.CreateInTransactionAsync(conn, sqlTrans, new CreateNotificationCommand(
+                RecipientUserId: command.CustomerUserId,
+                EventType: NotificationEventTypes.RequestCreated,
+                Title: $"Request #{requestId} submitted",
+                Description: $"Your service request (#{requestId}) has been sent to the provider.",
+                RelatedEntityType: "ServiceRequest",
+                RelatedEntityId: requestId,
+                DedupeKey: $"req-created:{requestId}:cust"), ct);
+
+            await _notifications.CreateInTransactionAsync(conn, sqlTrans, new CreateNotificationCommand(
+                RecipientUserId: providerId.Value,
+                EventType: NotificationEventTypes.NewRequestOpportunity,
+                Title: $"New service request #{requestId}",
+                Description: $"A customer submitted Request #{requestId} for your service.",
+                RelatedEntityType: "ServiceRequest",
+                RelatedEntityId: requestId,
+                DedupeKey: $"req-created:{requestId}:prov"), ct);
+
+            var adminIds = await _notifications.GetAdminUserIdsAsync(conn, sqlTrans, ct);
+            foreach (int adminId in adminIds)
+            {
+                await _notifications.CreateInTransactionAsync(conn, sqlTrans, new CreateNotificationCommand(
+                    RecipientUserId: adminId,
+                    EventType: NotificationEventTypes.RequestCreatedAdmin,
+                    Title: $"New request #{requestId}",
+                    Description: $"Service Request #{requestId} was created on the platform.",
+                    RelatedEntityType: "ServiceRequest",
+                    RelatedEntityId: requestId,
+                    DedupeKey: $"req-created:{requestId}:admin:{adminId}"), ct);
+            }
+
             await transaction.CommitAsync(ct);
             return requestId;
         }
@@ -155,7 +198,9 @@ public class MarketplaceRepository : IMarketplaceRepository
                 active_o.status AS ActiveOfferStatus,
                 active_o.price_amount AS ActiveOfferPrice,
                 j.job_id AS JobId,
-                j.status AS JobStatus
+                j.status AS JobStatus,
+                conv.conversation_id AS ConversationId,
+                conv.status AS ConversationStatus
             FROM ServiceRequests r
             JOIN AspNetUsers cu ON cu.Id = r.customer_user_id
             JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
@@ -163,6 +208,7 @@ public class MarketplaceRepository : IMarketplaceRepository
             JOIN ServiceCategories sc ON sc.category_id = ps.category_id
             LEFT JOIN RequestOffers active_o ON active_o.request_id = r.request_id AND active_o.status = 'Pending'
             LEFT JOIN Jobs j ON j.request_id = r.request_id
+            LEFT JOIN Conversations conv ON conv.request_id = r.request_id AND conv.customer_user_id = r.customer_user_id AND conv.provider_user_id = ps.provider_user_id
             WHERE r.customer_user_id = @CustomerUserId
             ORDER BY r.created_at DESC
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
@@ -215,7 +261,9 @@ public class MarketplaceRepository : IMarketplaceRepository
                 active_o.status AS ActiveOfferStatus,
                 active_o.price_amount AS ActiveOfferPrice,
                 j.job_id AS JobId,
-                j.status AS JobStatus
+                j.status AS JobStatus,
+                conv.conversation_id AS ConversationId,
+                conv.status AS ConversationStatus
             FROM ServiceRequests r
             JOIN AspNetUsers cu ON cu.Id = r.customer_user_id
             JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
@@ -223,6 +271,7 @@ public class MarketplaceRepository : IMarketplaceRepository
             JOIN ServiceCategories sc ON sc.category_id = ps.category_id
             LEFT JOIN RequestOffers active_o ON active_o.request_id = r.request_id AND active_o.status = 'Pending'
             LEFT JOIN Jobs j ON j.request_id = r.request_id
+            LEFT JOIN Conversations conv ON conv.request_id = r.request_id AND conv.customer_user_id = r.customer_user_id AND conv.provider_user_id = ps.provider_user_id
             WHERE ps.provider_user_id = @ProviderUserId
             ORDER BY r.created_at DESC
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
@@ -279,7 +328,9 @@ public class MarketplaceRepository : IMarketplaceRepository
                 j.started_at_utc AS StartedAtUtc,
                 j.completed_at_utc AS CompletedAtUtc,
                 j.cancelled_at_utc AS CancelledAtUtc,
-                j.cancellation_reason AS CancellationReason
+                j.cancellation_reason AS CancellationReason,
+                conv.conversation_id AS ConversationId,
+                conv.status AS ConversationStatus
             FROM dbo.Jobs j
             INNER JOIN dbo.ServiceRequests r
                 ON r.request_id = j.request_id
@@ -294,6 +345,10 @@ public class MarketplaceRepository : IMarketplaceRepository
             INNER JOIN dbo.RequestOffers accepted
                 ON accepted.offer_id = j.accepted_offer_id
                AND accepted.request_id = j.request_id
+            LEFT JOIN dbo.Conversations conv
+                ON conv.request_id = j.request_id
+               AND conv.customer_user_id = r.customer_user_id
+               AND conv.provider_user_id = ps.provider_user_id
             WHERE (r.customer_user_id = @UserId OR ps.provider_user_id = @UserId)
               AND (@Status IS NULL OR j.status = @Status)
             ORDER BY j.updated_at DESC, j.job_id DESC
@@ -335,7 +390,9 @@ public class MarketplaceRepository : IMarketplaceRepository
                 row.StartedAtUtc,
                 row.CompletedAtUtc,
                 row.CancelledAtUtc,
-                row.CancellationReason))
+                row.CancellationReason,
+                row.ConversationId,
+                row.ConversationStatus))
             .ToList();
 
         return new PagedResult<JobListItemDto>(items, totalCount, page, pageSize);
@@ -453,7 +510,9 @@ public class MarketplaceRepository : IMarketplaceRepository
                 active_o.status AS ActiveOfferStatus,
                 active_o.price_amount AS ActiveOfferPrice,
                 j.job_id AS JobId,
-                j.status AS JobStatus
+                j.status AS JobStatus,
+                conv.conversation_id AS ConversationId,
+                conv.status AS ConversationStatus
             FROM ServiceRequests r
             JOIN AspNetUsers cu ON cu.Id = r.customer_user_id
             JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
@@ -461,6 +520,7 @@ public class MarketplaceRepository : IMarketplaceRepository
             JOIN ServiceCategories sc ON sc.category_id = ps.category_id
             LEFT JOIN RequestOffers active_o ON active_o.request_id = r.request_id AND active_o.status = 'Pending'
             LEFT JOIN Jobs j ON j.request_id = r.request_id
+            LEFT JOIN Conversations conv ON conv.request_id = r.request_id AND conv.customer_user_id = r.customer_user_id AND conv.provider_user_id = ps.provider_user_id
             WHERE r.request_id = @RequestId;
 
             -- 2. Offers history
@@ -567,8 +627,9 @@ public class MarketplaceRepository : IMarketplaceRepository
         {
 
             const string lockSql = @"
-                SELECT r.request_id, r.customer_user_id, r.status
+                SELECT r.request_id, r.customer_user_id, ps.provider_user_id, r.status
                 FROM ServiceRequests r WITH (UPDLOCK, HOLDLOCK)
+                JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
                 WHERE r.request_id = @RequestId;
             ";
 
@@ -601,6 +662,24 @@ public class MarketplaceRepository : IMarketplaceRepository
                 WHERE request_id = @RequestId;
             ";
             await conn.ExecuteAsync(cancelReqSql, new { RequestId = requestId }, trans);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: (int)req.customer_user_id,
+                EventType: NotificationEventTypes.RequestCancelled,
+                Title: $"Request #{requestId} cancelled",
+                Description: $"Your service request (#{requestId}) has been cancelled.",
+                RelatedEntityType: "ServiceRequest",
+                RelatedEntityId: requestId,
+                DedupeKey: $"req-cancelled:{requestId}:cust"), ct);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: (int)req.provider_user_id,
+                EventType: NotificationEventTypes.RequestCancelled,
+                Title: $"Request #{requestId} cancelled",
+                Description: $"Service Request #{requestId} was cancelled by the customer.",
+                RelatedEntityType: "ServiceRequest",
+                RelatedEntityId: requestId,
+                DedupeKey: $"req-cancelled:{requestId}:prov"), ct);
         }, ct);
     }
 
@@ -695,6 +774,28 @@ public class MarketplaceRepository : IMarketplaceRepository
                     "UPDATE ServiceRequests SET status = 'Negotiating', updated_at = SYSUTCDATETIME() WHERE request_id = @RequestId;",
                     new { command.RequestId }, trans);
             }
+
+            await _messaging.EnsureConversationInTransactionAsync(
+                conn, trans, command.RequestId, (int)req.customer_user_id, (int)req.provider_user_id, ct);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: (int)req.customer_user_id,
+                EventType: NotificationEventTypes.OfferReceived,
+                Title: $"New offer on Request #{command.RequestId}",
+                Description: $"A provider submitted an offer of PKR {command.PriceAmount:N0} for Request #{command.RequestId}.",
+                RelatedEntityType: "ServiceRequest",
+                RelatedEntityId: command.RequestId,
+                DedupeKey: $"offer-created:{offerId}:cust"), ct);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: (int)req.provider_user_id,
+                EventType: NotificationEventTypes.OfferSubmitted,
+                Title: $"Offer submitted for Request #{command.RequestId}",
+                Description: $"Your offer of PKR {command.PriceAmount:N0} has been sent to the customer.",
+                RelatedEntityType: "ServiceRequest",
+                RelatedEntityId: command.RequestId,
+                DedupeKey: $"offer-created:{offerId}:prov"), ct);
+
             return offerId;
         }, ct);
     }
@@ -798,7 +899,7 @@ public class MarketplaceRepository : IMarketplaceRepository
                     @ProposedStartUtc, @ProposedEndUtc, @ScopeDescription, 'Pending', SYSUTCDATETIME()
                 );
                 SELECT CAST(SCOPE_IDENTITY() AS int);";
-            return await conn.ExecuteScalarAsync<int>(insertChildSql, new
+            int counterOfferId = await conn.ExecuteScalarAsync<int>(insertChildSql, new
             {
                 RequestId = (int)lookup.RequestId,
                 command.OfferedByUserId,
@@ -808,6 +909,22 @@ public class MarketplaceRepository : IMarketplaceRepository
                 command.ProposedEndUtc,
                 command.ScopeDescription
             }, trans);
+
+            int reqId = (int)lookup.RequestId;
+            int customerUserId = (int)request.CustomerUserId;
+            int providerUserId = (int)lookup.ProviderUserId;
+            int counterpartyUserId = command.OfferedByUserId == customerUserId ? providerUserId : customerUserId;
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: counterpartyUserId,
+                EventType: NotificationEventTypes.CounterOfferReceived,
+                Title: $"Counter-offer on Request #{reqId}",
+                Description: $"A counter-offer of PKR {command.PriceAmount:N0} was submitted for Request #{reqId}.",
+                RelatedEntityType: "ServiceRequest",
+                RelatedEntityId: reqId,
+                DedupeKey: $"counter-offer:{counterOfferId}:recv"), ct);
+
+            return counterOfferId;
         }, ct);
     }
 
@@ -859,6 +976,15 @@ public class MarketplaceRepository : IMarketplaceRepository
                     updated_at = SYSUTCDATETIME()
                 WHERE request_id = @RequestId;",
                 new { RequestId = requestId.Value }, trans);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: (int)offer.OfferedByUserId,
+                EventType: NotificationEventTypes.OfferRejected,
+                Title: $"Offer declined on Request #{requestId.Value}",
+                Description: $"Your offer (#{offerId}) for Request #{requestId.Value} was declined.",
+                RelatedEntityType: "ServiceRequest",
+                RelatedEntityId: requestId.Value,
+                DedupeKey: $"offer-rejected:{offerId}"), ct);
         }, ct);
     }
 
@@ -873,8 +999,10 @@ public class MarketplaceRepository : IMarketplaceRepository
                 throw new MarketplaceException("Offer not found.");
 
             const string lockSql = @"
-                SELECT request_id FROM ServiceRequests WITH (UPDLOCK, HOLDLOCK)
-                WHERE request_id = @RequestId;
+                SELECT r.request_id, r.customer_user_id AS CustomerUserId, ps.provider_user_id AS ProviderUserId
+                FROM ServiceRequests r WITH (UPDLOCK, HOLDLOCK)
+                JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
+                WHERE r.request_id = @RequestId;
                 SELECT offered_by_user_id AS OfferedByUserId, status AS OfferStatus
                 FROM RequestOffers WITH (UPDLOCK, HOLDLOCK)
                 WHERE offer_id = @OfferId AND request_id = @RequestId;";
@@ -901,6 +1029,19 @@ public class MarketplaceRepository : IMarketplaceRepository
                     updated_at = SYSUTCDATETIME()
                 WHERE request_id = @RequestId;",
                 new { RequestId = requestId.Value }, trans);
+
+            int counterpartyId = actingUserId == (int)request.CustomerUserId
+                ? (int)request.ProviderUserId
+                : (int)request.CustomerUserId;
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: counterpartyId,
+                EventType: NotificationEventTypes.OfferWithdrawn,
+                Title: $"Offer withdrawn on Request #{requestId.Value}",
+                Description: $"Offer #{offerId} for Request #{requestId.Value} was withdrawn.",
+                RelatedEntityType: "ServiceRequest",
+                RelatedEntityId: requestId.Value,
+                DedupeKey: $"offer-withdrawn:{offerId}"), ct);
         }, ct);
     }
 
@@ -1067,6 +1208,40 @@ public class MarketplaceRepository : IMarketplaceRepository
                 ActingUserId = actingUserId
             }, trans);
 
+            await _messaging.LinkConversationToJobInTransactionAsync(
+                conn, trans, requestId, jobId, customerUserId, providerId, ct);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: offeredByUserId,
+                EventType: NotificationEventTypes.OfferAccepted,
+                Title: $"Offer accepted — Job #{jobId}",
+                Description: $"Your offer for Request #{requestId} was accepted. Job #{jobId} is now scheduled.",
+                RelatedEntityType: "Job",
+                RelatedEntityId: jobId,
+                DedupeKey: $"job-created:{jobId}:offerer"), ct);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: actingUserId,
+                EventType: NotificationEventTypes.JobCreated,
+                Title: $"Booking confirmed — Job #{jobId}",
+                Description: $"Job #{jobId} has been created from Request #{requestId}.",
+                RelatedEntityType: "Job",
+                RelatedEntityId: jobId,
+                DedupeKey: $"job-created:{jobId}:accepter"), ct);
+
+            var adminIds = await _notifications.GetAdminUserIdsAsync(conn, trans, ct);
+            foreach (int adminId in adminIds)
+            {
+                await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                    RecipientUserId: adminId,
+                    EventType: NotificationEventTypes.JobCreatedAdmin,
+                    Title: $"Job #{jobId} created",
+                    Description: $"Offer #{offerId} on Request #{requestId} was accepted, creating Job #{jobId}.",
+                    RelatedEntityType: "Job",
+                    RelatedEntityId: jobId,
+                    DedupeKey: $"job-created:{jobId}:admin:{adminId}"), ct);
+            }
+
             return jobId;
         }, ct);
     }
@@ -1080,7 +1255,7 @@ public class MarketplaceRepository : IMarketplaceRepository
         await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
             const string lockSql = @"
-                SELECT j.job_id, j.status, ps.provider_user_id
+                SELECT j.job_id, j.status, r.customer_user_id, ps.provider_user_id
                 FROM Jobs j WITH (UPDLOCK, HOLDLOCK)
                 JOIN ServiceRequests r ON r.request_id = j.request_id
                 JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
@@ -1111,6 +1286,15 @@ public class MarketplaceRepository : IMarketplaceRepository
             ";
 
             await conn.ExecuteAsync(updateSql, new { JobId = jobId, ProviderUserId = providerUserId }, trans);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: (int)job.customer_user_id,
+                EventType: NotificationEventTypes.JobStarted,
+                Title: $"Job #{jobId} started",
+                Description: $"Your provider has started work on Job #{jobId}.",
+                RelatedEntityType: "Job",
+                RelatedEntityId: jobId,
+                DedupeKey: $"job-started:{jobId}"), ct);
         }, ct);
     }
 
@@ -1119,7 +1303,7 @@ public class MarketplaceRepository : IMarketplaceRepository
         await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
             const string lockSql = @"
-                SELECT j.job_id, j.status, ps.provider_user_id
+                SELECT j.job_id, j.request_id, j.status, r.customer_user_id, ps.provider_user_id
                 FROM Jobs j WITH (UPDLOCK, HOLDLOCK)
                 JOIN ServiceRequests r ON r.request_id = j.request_id
                 JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
@@ -1150,6 +1334,40 @@ public class MarketplaceRepository : IMarketplaceRepository
             ";
 
             await conn.ExecuteAsync(updateSql, new { JobId = jobId, ProviderUserId = providerUserId }, trans);
+
+            await _messaging.ClearConversationForCompletedJobInTransactionAsync(
+                conn, trans, jobId, (int)job.request_id, ct);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: (int)job.customer_user_id,
+                EventType: NotificationEventTypes.JobCompleted,
+                Title: $"Job #{jobId} completed",
+                Description: $"Job #{jobId} is complete. Chat history has been cleared and you can now leave a review.",
+                RelatedEntityType: "Job",
+                RelatedEntityId: jobId,
+                DedupeKey: $"job-completed:{jobId}:cust"), ct);
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: (int)job.provider_user_id,
+                EventType: NotificationEventTypes.JobCompleted,
+                Title: $"Job #{jobId} completed",
+                Description: $"Job #{jobId} has been marked complete and the conversation has been cleared.",
+                RelatedEntityType: "Job",
+                RelatedEntityId: jobId,
+                DedupeKey: $"job-completed:{jobId}:prov"), ct);
+
+            var adminIds = await _notifications.GetAdminUserIdsAsync(conn, trans, ct);
+            foreach (int adminId in adminIds)
+            {
+                await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                    RecipientUserId: adminId,
+                    EventType: NotificationEventTypes.JobCompletedAdmin,
+                    Title: $"Job #{jobId} completed",
+                    Description: $"Job #{jobId} reached terminal Completed status.",
+                    RelatedEntityType: "Job",
+                    RelatedEntityId: jobId,
+                    DedupeKey: $"job-completed:{jobId}:admin:{adminId}"), ct);
+            }
         }, ct);
     }
 
@@ -1201,6 +1419,32 @@ public class MarketplaceRepository : IMarketplaceRepository
                 FromStatus = currentStatus.ToString(),
                 Reason = reason
             }, trans);
+
+            int counterpartyId = actingUserId == (int)job.customer_user_id
+                ? (int)job.provider_user_id
+                : (int)job.customer_user_id;
+
+            await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                RecipientUserId: counterpartyId,
+                EventType: NotificationEventTypes.JobCancelled,
+                Title: $"Job #{jobId} cancelled",
+                Description: $"Job #{jobId} was cancelled.",
+                RelatedEntityType: "Job",
+                RelatedEntityId: jobId,
+                DedupeKey: $"job-cancelled:{jobId}:counterparty"), ct);
+
+            var adminIds = await _notifications.GetAdminUserIdsAsync(conn, trans, ct);
+            foreach (int adminId in adminIds)
+            {
+                await _notifications.CreateInTransactionAsync(conn, trans, new CreateNotificationCommand(
+                    RecipientUserId: adminId,
+                    EventType: NotificationEventTypes.JobCancelled,
+                    Title: $"Job #{jobId} cancelled",
+                    Description: $"Job #{jobId} was cancelled by User #{actingUserId}.",
+                    RelatedEntityType: "Job",
+                    RelatedEntityId: jobId,
+                    DedupeKey: $"job-cancelled:{jobId}:admin:{adminId}"), ct);
+            }
         }, ct);
     }
 
@@ -1376,7 +1620,9 @@ public class MarketplaceRepository : IMarketplaceRepository
             r.ActiveOfferStatus != null ? Enum.Parse<OfferStatus>(r.ActiveOfferStatus, true) : null,
             r.ActiveOfferPrice,
             r.JobId,
-            r.JobStatus != null ? Enum.Parse<JobStatus>(r.JobStatus, true) : null
+            r.JobStatus != null ? Enum.Parse<JobStatus>(r.JobStatus, true) : null,
+            r.ConversationId,
+            r.ConversationStatus
         );
     }
 
@@ -1419,6 +1665,8 @@ public class MarketplaceRepository : IMarketplaceRepository
         public DateTime? CompletedAtUtc { get; set; }
         public DateTime? CancelledAtUtc { get; set; }
         public string? CancellationReason { get; set; }
+        public int? ConversationId { get; set; }
+        public string? ConversationStatus { get; set; }
     }
 
     private sealed class RawRequestSummaryRow
@@ -1446,6 +1694,8 @@ public class MarketplaceRepository : IMarketplaceRepository
         public decimal? ActiveOfferPrice { get; set; }
         public int? JobId { get; set; }
         public string? JobStatus { get; set; }
+        public int? ConversationId { get; set; }
+        public string? ConversationStatus { get; set; }
     }
 
     private sealed class RawOfferRow
