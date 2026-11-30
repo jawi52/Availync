@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { catalogueApi } from '../services/catalogueApi.js';
 
@@ -11,7 +11,6 @@ const TABS = [
 ];
 
 export default function ExplorePage() {
-  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('home');
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -102,11 +101,10 @@ export default function ExplorePage() {
         <div className="row g-3 mb-5">
           {displayedCategories.map((cat) => (
             <div key={cat.id} className="col-12 col-sm-6 col-lg-3">
-              <button
-                type="button"
-                onClick={() => navigate(`/search?categoryId=${cat.id}`)}
-                className="av-card-gradient av-hover-card av-btn-press w-100 h-100 text-start p-4 d-flex align-items-end"
-                style={{ minHeight: 150, cursor: 'pointer' }}
+              <Link
+                to={`/search?categoryId=${cat.id}`}
+                className="av-card-gradient av-hover-card av-btn-press w-100 h-100 text-start p-4 d-flex align-items-end text-decoration-none"
+                style={{ minHeight: 150, cursor: 'pointer', color: '#ffffff' }}
               >
                 <div>
                   <div className="fw-bold fs-5">{cat.name}</div>
@@ -114,7 +112,7 @@ export default function ExplorePage() {
                     View ranked pros &rarr;
                   </div>
                 </div>
-              </button>
+              </Link>
             </div>
           ))}
         </div>

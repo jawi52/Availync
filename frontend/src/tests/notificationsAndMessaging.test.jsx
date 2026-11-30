@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import Navbar from '../components/Navbar.jsx';
 import NotificationsPage from '../pages/NotificationsPage.jsx';
 import MessagesPage from '../pages/MessagesPage.jsx';
+import { getInitials } from '../utils/formatters.js';
 
 const mockUseAuth = vi.fn();
 const mockUseRealtime = vi.fn();
@@ -228,5 +229,11 @@ describe('Navbar, NotificationsPage, and MessagesPage', () => {
     );
     const sentMatches = await screen.findAllByText('Please ring the bell');
     expect(sentMatches.length).toBeGreaterThan(0);
+  });
+
+  it('computes clean initials without parentheticals', () => {
+    expect(getInitials('Noman Electrician (Lahore)')).toBe('NE');
+    expect(getInitials('Sara Khan')).toBe('SK');
+    expect(getInitials('Ali')).toBe('AL');
   });
 });

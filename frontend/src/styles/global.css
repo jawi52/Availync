@@ -125,10 +125,21 @@ textarea:focus-visible {
   transition: border-color var(--av-dur-btn) var(--av-ease), box-shadow var(--av-dur-btn) var(--av-ease);
 }
 
+.av-select,
+.form-select.av-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.25rem;
+}
+
 .av-input-pill,
 .av-select-pill {
   border-radius: var(--av-radius-pill);
   padding: 0.68rem 1.2rem;
+}
+
+.form-select.av-select-pill {
+  padding-right: 2.25rem;
 }
 
 .av-input-rounded,
@@ -462,9 +473,22 @@ textarea:focus-visible {
     width: 100%;
     border-right: none;
     border-bottom: 1px solid var(--av-border);
-    padding: 0.85rem 1rem;
+    padding: 0.75rem 1rem;
+  }
+  .av-dash-sidebar nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .av-dash-sidebar .av-sidebar-label {
+    display: none;
+  }
+  .av-dash-sidebar .av-sidebar-item {
+    width: auto;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.84rem;
   }
   .av-dash-main {
-    padding: 1.25rem 1rem 2.5rem;
+    padding: 1.15rem 1rem 2.25rem;
   }
 }

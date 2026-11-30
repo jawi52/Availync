@@ -413,8 +413,8 @@ export default function SearchResultsPage() {
                         >
                           {hit.budgetStatus === 'WithinBudget'
                             ? 'Within budget'
-                            : hit.budgetStatus === 'SlightlyAbove'
-                              ? 'May be within budget'
+                            : hit.budgetStatus === 'PotentiallyWithinBudget' || hit.budgetStatus === 'SlightlyAbove'
+                              ? 'May fit budget'
                               : hit.budgetStatus}
                         </span>
                       )}
@@ -427,7 +427,7 @@ export default function SearchResultsPage() {
                     </div>
 
                     <div className="small text-muted mb-2">
-                      {p.completedJobs} Availync jobs &middot; {Number(hit.distanceKm || 0).toFixed(1)} km away &middot;{' '}
+                      {p.completedJobs} Availync {p.completedJobs === 1 ? 'job' : 'jobs'} &middot; {Number(hit.distanceKm || 0).toFixed(1)} km away &middot;{' '}
                       {p.claimedExperienceYears} yrs experience
                     </div>
 
@@ -447,7 +447,7 @@ export default function SearchResultsPage() {
         </div>
       )}
 
-      {!loading && !error && (results.length === 0 || funnel.length > 0) && (
+      {!loading && !error && Boolean(categoryId && activeLocation) && (results.length === 0 || funnel.length > 0) && (
         <div className="av-card p-4">
           <h2 className="h6 fw-bold mb-2">
             {results.length === 0 ? 'Why not found?' : 'Search funnel breakdown'}
