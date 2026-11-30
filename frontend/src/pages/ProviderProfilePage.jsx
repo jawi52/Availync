@@ -75,7 +75,7 @@ export default function ProviderProfilePage() {
   const services = provider?.services || provider?.listings || [];
   const portfolio = provider?.portfolio || provider?.portfolioItems || [];
   const displayName = provider?.displayName || provider?.name || `Provider #${id}`;
-  const ratingAvg = provider?.ratingAvg ?? provider?.rating ?? 0;
+  const ratingAvg = provider?.ratingAverage ?? provider?.ratingAvg ?? provider?.rating ?? 0;
   const reviewCount = provider?.reviewCount ?? reviewsData.totalCount ?? 0;
 
   const handleRequestSubmit = async (e) => {
