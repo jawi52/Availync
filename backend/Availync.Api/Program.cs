@@ -2,6 +2,7 @@ using Availync.Api.Dev;
 using Availync.Api.Extensions;
 using Availync.Api.Hubs;
 using Availync.Api.Marketplace;
+using Availync.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.HttpOverrides;
 using System.Net;
@@ -102,6 +103,7 @@ await using (var activationConnection = activationConnectionFactory.Create())
         WHERE profile_status <> 'Suspended';
         """;
     await activationConnection.ExecuteAsync(reconcileProviderActivationSql);
+    await NotificationMessagingSchemaInitializer.EnsureCreatedAsync(activationConnection);
 }
 
 app.UseForwardedHeaders();
