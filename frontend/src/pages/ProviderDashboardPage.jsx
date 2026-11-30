@@ -256,15 +256,28 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                           </div>
                           <span className="av-tag av-tag-amber">{r.status}</span>
                         </div>
-                        {r.status === 'Open' && (
-                          <button
-                            type="button"
-                            onClick={() => setOfferReqId(rid)}
-                            className="av-btn av-btn-aubergine av-btn-press btn-sm mt-2"
-                          >
-                            Send offer
-                          </button>
-                        )}
+                        <div className="d-flex flex-wrap gap-2 mt-2">
+                          {r.status === 'Open' && (
+                            <button
+                              type="button"
+                              onClick={() => setOfferReqId(rid)}
+                              className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                            >
+                              Send offer
+                            </button>
+                          )}
+                          {r.conversationId && r.conversationStatus !== 'Cleared' && (
+                            <Link
+                              to={`/messages/${r.conversationId}`}
+                              className="av-btn av-btn-outline btn-sm"
+                            >
+                              Message customer
+                            </Link>
+                          )}
+                          {r.conversationStatus === 'Cleared' && (
+                            <span className="av-badge av-badge-neutral">Chat cleared</span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -338,6 +351,15 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                       </div>
                       <div className="d-flex align-items-center gap-2">
                         <span className="av-tag av-tag-cream">{j.status}</span>
+                        {j.conversationId && j.conversationStatus !== 'Cleared' && (
+                          <Link
+                            to={`/messages/${j.conversationId}`}
+                            className="av-btn av-btn-outline py-1 px-2"
+                            style={{ fontSize: '0.78rem' }}
+                          >
+                            Message
+                          </Link>
+                        )}
                         {j.status === 'Accepted' && (
                           <button
                             type="button"

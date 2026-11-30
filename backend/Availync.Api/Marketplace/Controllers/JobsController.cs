@@ -1,9 +1,13 @@
 using Availync.Api.Auth;
+using Availync.Api.Hubs;
+using Availync.Data;
 using Availync.Data.Marketplace;
 using Availync.Data.Marketplace.StateMachines;
 using Availync.Core.Models;
+using Dapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 
 namespace Availync.Api.Marketplace.Controllers;
 
@@ -14,11 +18,19 @@ public class JobsController : ControllerBase
 {
     private readonly IMarketplaceRepository _repository;
     private readonly ICurrentUser _currentUser;
+    private readonly ISqlConnectionFactory? _connectionFactory;
+    private readonly IHubContext<ChatHub>? _chatHub;
 
-    public JobsController(IMarketplaceRepository repository, ICurrentUser currentUser)
+    public JobsController(
+        IMarketplaceRepository repository,
+        ICurrentUser currentUser,
+        ISqlConnectionFactory? connectionFactory = null,
+        IHubContext<ChatHub>? chatHub = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _currentUser = currentUser ?? throw new ArgumentNullException(nameof(currentUser));
+        _connectionFactory = connectionFactory;
+        _chatHub = chatHub;
     }
 
     [HttpGet("my-jobs")]
@@ -80,6 +92,33 @@ public class JobsController : ControllerBase
         try
         {
             await _repository.CompleteJobAsync(id, providerUserId, ct);
+
+            if (_connectionFactory != null && _chatHub != null)
+            {
+                await using var conn = _connectionFactory.Create();
+                await conn.OpenAsync(ct);
+                var cleared = await conn.QuerySingleOrDefaultAsync<ClearedConvBroadcastRow>(
+                    @"SELECT conversation_id AS ConversationId, customer_user_id AS CustomerUserId, provider_user_id AS ProviderUserId, cleared_at_utc AS ClearedAtUtc
+                      FROM Conversations WHERE job_id = @JobId AND status = 'Cleared';",
+                    new { JobId = id });
+
+                if (cleared != null)
+                {
+                    var payload = new
+                    {
+                        cleared.ConversationId,
+                        jobId = id,
+                        cleared.ClearedAtUtc,
+                        reason = "JobCompleted"
+                    };
+
+                    await _chatHub.Clients.Group(ChatHub.UserGroup(cleared.CustomerUserId))
+                        .SendAsync("ConversationCleared", payload, ct);
+                    await _chatHub.Clients.Group(ChatHub.UserGroup(cleared.ProviderUserId))
+                        .SendAsync("ConversationCleared", payload, ct);
+                }
+            }
+
             return Ok(new
             {
                 jobId = id,
@@ -147,3 +186,11 @@ public class JobsController : ControllerBase
 public record CancelJobApiRequest(
     string Reason
 );
+
+internal sealed class ClearedConvBroadcastRow
+{
+    public int ConversationId { get; set; }
+    public int CustomerUserId { get; set; }
+    public int ProviderUserId { get; set; }
+    public DateTime ClearedAtUtc { get; set; }
+}
