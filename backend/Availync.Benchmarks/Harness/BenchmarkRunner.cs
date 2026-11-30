@@ -146,7 +146,6 @@ public class BenchmarkRunner
 
             Console.WriteLine($"    Index built in {buildMs:F2} ms. Memory: ~{allocatedMb:F2} MB.");
 
-            // Dynamic mutation benchmarking
             var (insertUs, updateUs, deleteUs) = MeasureDynamicUpdates(indexedEngine, providers);
             indexMetrics.Add(new IndexMetrics(size, buildMs, allocatedMb, insertUs, updateUs, deleteUs));
 
@@ -155,14 +154,12 @@ public class BenchmarkRunner
                 var query = queryMix[q];
                 var name = queryNames[q];
 
-                // Warm up
                 for (int w = 0; w < 3; w++)
                 {
                     _baseline.Search(query, providers);
                     indexedEngine.Search(query);
                 }
 
-                // Measure Naive Baseline
                 int reps = size >= 50_000 ? 10 : 30;
                 var baselineLatencies = new List<double>(reps);
                 SearchResponse? baselineResp = null;
@@ -175,7 +172,6 @@ public class BenchmarkRunner
                     baselineLatencies.Add(sw.Elapsed.TotalMilliseconds);
                 }
 
-                // Measure Indexed Engine
                 int indexedReps = reps * 3;
                 var indexedLatencies = new List<double>(indexedReps);
                 SearchResponse? indexedResp = null;
@@ -199,7 +195,6 @@ public class BenchmarkRunner
 
                 double speedup = bMedian / Math.Max(0.0001, iMedian);
 
-                // Correctness check: compare top-K results
                 bool correctness = VerifyTopKEquivalence(baselineResp!.Results, indexedResp!.Results);
 
                 benchmarkResults.Add(new BenchmarkResult(
@@ -223,10 +218,8 @@ public class BenchmarkRunner
         Console.WriteLine("--> Running Micro-benchmarks...");
         var microResults = RunMicrobenchmarks();
 
-        // Export CSVs
         await ExportCsvResultsAsync(outputDir, benchmarkResults, indexMetrics, microResults);
 
-        // Export Markdown Report
         await ExportMarkdownReportAsync(outputDir, benchmarkResults, indexMetrics, microResults);
 
         Console.WriteLine($"\nBenchmark suite complete. Outputs generated in: {outputDir}");
@@ -238,7 +231,6 @@ public class BenchmarkRunner
         const int ops = 500;
         var sample = existing.Take(ops).ToList();
 
-        // Updates
         var sw = Stopwatch.StartNew();
         foreach (var p in sample)
         {
@@ -247,7 +239,6 @@ public class BenchmarkRunner
         sw.Stop();
         double updateUs = (sw.Elapsed.TotalMicroseconds) / ops;
 
-        // Deletes
         sw.Restart();
         foreach (var p in sample)
         {
@@ -256,7 +247,6 @@ public class BenchmarkRunner
         sw.Stop();
         double deleteUs = (sw.Elapsed.TotalMicroseconds) / ops;
 
-        // Inserts
         sw.Restart();
         foreach (var p in sample)
         {
@@ -274,13 +264,11 @@ public class BenchmarkRunner
         const int n = 50_000;
         var providers = SyntheticDataGenerator.Generate(n, 99);
 
-        // 1. Spatial Grid vs Full Scan Haversine
         var grid = new UniformSpatialGrid();
         foreach (var p in providers) grid.Insert(p.Id, p.Latitude, p.Longitude);
 
         double qLat = 31.5204, qLon = 74.3587, radiusKm = 5.0;
 
-        // Full scan
         var sw = Stopwatch.StartNew();
         for (int i = 0; i < 50; i++)
         {
@@ -294,7 +282,6 @@ public class BenchmarkRunner
         sw.Stop();
         double fullScanMs = sw.Elapsed.TotalMilliseconds / 50.0;
 
-        // Grid query
         sw.Restart();
         for (int i = 0; i < 50; i++)
         {
@@ -317,7 +304,6 @@ public class BenchmarkRunner
             gridMs,
             fullScanMs / Math.Max(0.001, gridMs)));
 
-        // 2. Min-Heap Top-K vs OrderBy Full Sort
         var random = new Random(42);
         var scores = Enumerable.Range(0, 10_000).Select(_ => random.NextDouble() * 100.0).ToList();
 

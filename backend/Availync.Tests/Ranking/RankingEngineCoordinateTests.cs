@@ -39,8 +39,8 @@ public class RankingEngineCoordinateTests
     public void Provider_with_invalid_coordinates_is_skipped_and_others_still_ranked()
     {
         var good = Make(1, 31.53, 74.36);
-        var badLat = Make(2, 95.0, 74.36);          // latitude above 90
-        var badNaN = Make(3, double.NaN, 74.36);    // not a number
+        var badLat = Make(2, 95.0, 74.36);
+        var badNaN = Make(3, double.NaN, 74.36);
 
         var results = new RankingEngine().Search(Query(), new[] { good, badLat, badNaN }).Results;
 
@@ -59,7 +59,7 @@ public class RankingEngineCoordinateTests
     [Fact]
     public void Distance_matches_the_shared_haversine()
     {
-        var p = Make(1, 31.5204 + 0.05, 74.3587);   // about 5.56 km north
+        var p = Make(1, 31.5204 + 0.05, 74.3587);
         var shown = new RankingEngine().Search(Query(), new[] { p }).Results[0].DistanceKm;
         var expected = Availync.Engine.Spatial.HaversineDistance.CalculateKm(31.5204, 74.3587, 31.5704, 74.3587);
         Assert.Equal(Math.Round(expected, 2), shown);

@@ -20,7 +20,6 @@ export default function CustomerOnboardingPage() {
   const [categories, setCategories] = useState([]);
   const [skills, setSkills] = useState([]);
 
-  // Step 1: Location
   const [locationMode, setLocationMode] = useState('area');
   const [selectedCity, setSelectedCity] = useState('');
   const [selectedArea, setSelectedArea] = useState('');
@@ -28,11 +27,9 @@ export default function CustomerOnboardingPage() {
   const [longitude, setLongitude] = useState('');
   const [addressText, setAddressText] = useState('');
 
-  // Step 2: Category & Skills (explicit selection, never defaulted)
   const [categoryId, setCategoryId] = useState(() => Number(searchParams.get('categoryId')) || '');
   const [selectedSkillIds, setSelectedSkillIds] = useState([]);
 
-  // Step 3: Time, Budget & Preferences
   const [whenDate, setWhenDate] = useState('');
   const [whenTime, setWhenTime] = useState('');
   const [budget, setBudget] = useState('');
@@ -151,7 +148,7 @@ export default function CustomerOnboardingPage() {
 
   return (
     <div className="min-vh-100 d-flex flex-column" style={{ backgroundColor: 'var(--av-cream)' }}>
-      {/* Top Stepper Header matching PDF Pages 6-8 */}
+
       <header className="bg-white border-bottom py-3" style={{ borderColor: 'var(--av-border)' }}>
         <div className="container d-flex align-items-center justify-content-between gap-3">
           <div className="d-flex align-items-center gap-4">
@@ -194,7 +191,7 @@ export default function CustomerOnboardingPage() {
 
       <main className="container py-4 py-md-5 flex-grow-1">
         <div className="row g-4 align-items-start">
-          {/* Main Left Form Card */}
+
           <div className="col-lg-8">
             <form onSubmit={handleSubmit} className="av-card-lg p-4 p-md-5 av-step-enter" key={step}>
               <h1 className="av-serif-heading h2 mb-3">{selectedCategoryName}</h1>
@@ -430,7 +427,6 @@ export default function CustomerOnboardingPage() {
             </form>
           </div>
 
-          {/* Right Summary Card matching PDF Pages 6-8 */}
           <div className="col-lg-4">
             <div className="av-card overflow-hidden">
               <div

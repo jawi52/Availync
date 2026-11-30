@@ -1,10 +1,6 @@
 import { useMemo } from 'react';
 import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
 
-/**
- * Two-stage Pakistan-wide hierarchical location selector (City -> Area).
- * Changing the city clears the previously selected area.
- */
 export default function LocationSelector({
   city = '',
   area = '',

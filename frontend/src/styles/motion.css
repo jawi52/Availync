@@ -1,5 +1,3 @@
-/* Restrained motion system inspired by clean marketplace micro-interactions */
-
 @keyframes avFadeSlideUp {
   from {
     opacity: 0;
@@ -47,7 +45,6 @@
   animation: avModalPop var(--av-dur-modal) var(--av-ease) both;
 }
 
-/* Scroll reveal: visible by default so content never hides if JS is delayed */
 .av-reveal {
   transition:
     opacity var(--av-dur-reveal) var(--av-ease),

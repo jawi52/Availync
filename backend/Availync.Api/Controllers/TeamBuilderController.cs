@@ -46,8 +46,6 @@ public sealed class TeamBuilderController(
         var candidatesByProvider =
             new Dictionary<int, Dictionary<int, TeamListing>>();
 
-        // Run the same indexed search once per customer-selected category.
-        // This reuses spatial, exact-distance, availability and budget filters.
         foreach (int categoryId in request.RequiredCategoryIds.Distinct())
         {
             var query = new SearchQuery

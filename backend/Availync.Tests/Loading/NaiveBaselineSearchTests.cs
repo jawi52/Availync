@@ -54,13 +54,11 @@ public class NaiveBaselineSearchTests
     [Fact]
     public void Search_EnforcesBothCustomerAndProviderRadii()
     {
-        // Provider 1: 5.5 km away, radius 10 km -> PASSES
+
         var p1 = CreateProvider(1, categoryId: 1, lat: 31.5200, lon: 74.2728, serviceRadiusKm: 10.0);
 
-        // Provider 2: 5.5 km away, radius 4 km -> FAILS (exceeds provider's radius)
         var p2 = CreateProvider(2, categoryId: 1, lat: 31.5200, lon: 74.2728, serviceRadiusKm: 4.0);
 
-        // Provider 3: 15 km away, radius 20 km -> FAILS (exceeds customer's 10 km radius)
         var p3 = CreateProvider(3, categoryId: 1, lat: 31.6000, lon: 74.2728, serviceRadiusKm: 20.0);
 
         var query = new SearchQuery
@@ -80,15 +78,13 @@ public class NaiveBaselineSearchTests
     [Fact]
     public void Search_FiltersAvailability_RejectsCollidingBookingsAndOffHours()
     {
-        // Requested window: Monday 10:00 to 12:00 UTC (15:00 to 17:00 Pakistan time)
-        var reqStart = new DateTime(2030, 6, 3, 10, 0, 0, DateTimeKind.Utc); // Monday
+
+        var reqStart = new DateTime(2030, 6, 3, 10, 0, 0, DateTimeKind.Utc);
         var reqEnd = new DateTime(2030, 6, 3, 12, 0, 0, DateTimeKind.Utc);
 
-        // Free provider
         var pFree = CreateProvider(1, categoryId: 1, lat: 31.4697, lon: 74.2728);
-        pFree.WeeklyRules.Add(new WeeklyAvailabilityRule(1, 540, 1080)); // Monday 9am - 6pm PKT
+        pFree.WeeklyRules.Add(new WeeklyAvailabilityRule(1, 540, 1080));
 
-        // Busy provider (already booked 11:00 to 13:00 UTC)
         var pBusy = CreateProvider(2, categoryId: 1, lat: 31.4697, lon: 74.2728);
         pBusy.WeeklyRules.Add(new WeeklyAvailabilityRule(1, 540, 1080));
         pBusy.BookedJobs.Add(new TimeInterval(
@@ -96,9 +92,8 @@ public class NaiveBaselineSearchTests
             new DateTime(2030, 6, 3, 13, 0, 0, DateTimeKind.Utc)
         ));
 
-        // Off-hours provider (works only on Tuesdays)
         var pOff = CreateProvider(3, categoryId: 1, lat: 31.4697, lon: 74.2728);
-        pOff.WeeklyRules.Add(new WeeklyAvailabilityRule(2, 540, 1080)); // Tuesday only
+        pOff.WeeklyRules.Add(new WeeklyAvailabilityRule(2, 540, 1080));
 
         var query = new SearchQuery
         {
@@ -157,8 +152,8 @@ public class NaiveBaselineSearchTests
         var response = _searchEngine.Search(query, [pLow, pMedium, pHigh]);
 
         Assert.Equal(2, response.Results.Count);
-        Assert.Equal(1, response.Results[0].ProviderId); // High rank
-        Assert.Equal(2, response.Results[1].ProviderId); // Medium rank
+        Assert.Equal(1, response.Results[0].ProviderId);
+        Assert.Equal(2, response.Results[1].ProviderId);
         Assert.True(response.Results[0].RankingScore > response.Results[1].RankingScore);
     }
 

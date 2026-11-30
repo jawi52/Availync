@@ -18,7 +18,6 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
 
-  // Quick offer state
   const [offerReqId, setOfferReqId] = useState(null);
   const [offerPrice, setOfferPrice] = useState('');
   const [offerNotes, setOfferNotes] = useState('');
@@ -237,7 +236,6 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
             </div>
           )}
 
-          {/* Full Inbox when on /provider/requests */}
           {initialTab === 'requests' && (
             <div className="av-card p-4 mb-4">
               <h2 className="h6 fw-bold mb-3">All incoming requests</h2>
@@ -275,7 +273,6 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
             </div>
           )}
 
-          {/* Inline Offer Form */}
           {offerReqId && (
             <div className="av-card p-4 mb-4">
               <h2 className="h6 fw-bold mb-3">Send offer for Request #{offerReqId}</h2>
@@ -317,7 +314,6 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
             </div>
           )}
 
-          {/* Upcoming Jobs */}
           <div className="av-card p-4">
             <h2 className="h6 fw-bold mb-3">Upcoming & active jobs</h2>
             {jobs.length === 0 ? (

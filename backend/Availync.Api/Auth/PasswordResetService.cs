@@ -4,10 +4,6 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Availync.Api.Auth;
 
-/// <summary>
-/// Coordinates Identity password-reset tokens and delivery.
-/// Tokens are never logged; the generic public response is owned by the controller.
-/// </summary>
 public sealed class PasswordResetService(
     UserManager<ApplicationUser> users,
     IPasswordResetEmailSender emailSender,
@@ -45,7 +41,7 @@ public sealed class PasswordResetService(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // Keep account existence and delivery failures out of the public response.
+
             logger.LogError("Password-reset email delivery failed.");
         }
     }
@@ -76,7 +72,6 @@ public sealed class PasswordResetService(
             return PasswordResetOutcome.InvalidRequest;
         }
 
-        // Identity validates token purpose, user, security stamp and expiry.
         var reset = await users.ResetPasswordAsync(
             user,
             token,
@@ -85,7 +80,6 @@ public sealed class PasswordResetService(
         if (!reset.Succeeded)
             return PasswordResetOutcome.InvalidRequest;
 
-        // Explicitly rotate the stamp so cookies on other devices become invalid.
         var stamp = await users.UpdateSecurityStampAsync(user);
 
         return stamp.Succeeded

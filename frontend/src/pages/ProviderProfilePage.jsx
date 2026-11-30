@@ -22,7 +22,6 @@ export default function ProviderProfilePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Request estimate form
   const [selectedServiceId, setSelectedServiceId] = useState('');
   const [selectedCity, setSelectedCity] = useState('');
   const [selectedArea, setSelectedArea] = useState('');
@@ -168,7 +167,7 @@ export default function ProviderProfilePage() {
   return (
     <div className="container py-4 py-md-5 av-page-enter">
       <div className="row g-4">
-        {/* Left Main Profile */}
+
         <div className="col-lg-8">
           <div className="d-flex align-items-center gap-3 mb-3">
             <div className="av-avatar" style={{ width: 78, height: 78, fontSize: '1.6rem' }}>
@@ -188,7 +187,6 @@ export default function ProviderProfilePage() {
             </div>
           </div>
 
-          {/* Section Tabs */}
           <div className="d-flex flex-wrap gap-4 border-bottom mb-4" style={{ borderColor: 'var(--av-border)' }}>
             {TABS.map((t) => (
               <button
@@ -202,7 +200,6 @@ export default function ProviderProfilePage() {
             ))}
           </div>
 
-          {/* About / Overview */}
           {(activeTab === 'About' || activeTab === 'Credentials') && (
             <div className="mb-4">
               <h2 className="h6 fw-bold mb-2">About</h2>
@@ -241,7 +238,6 @@ export default function ProviderProfilePage() {
             </div>
           )}
 
-          {/* Services */}
           {(activeTab === 'About' || activeTab === 'Services') && services.length > 0 && (
             <div className="mb-4">
               <h2 className="h6 fw-bold mb-2">Services</h2>
@@ -261,7 +257,6 @@ export default function ProviderProfilePage() {
             </div>
           )}
 
-          {/* Portfolio */}
           {(activeTab === 'About' || activeTab === 'Photos') && (
             <div className="mb-4">
               <h2 className="h6 fw-bold mb-1">Portfolio</h2>
@@ -283,7 +278,6 @@ export default function ProviderProfilePage() {
             </div>
           )}
 
-          {/* Reviews */}
           {(activeTab === 'About' || activeTab === 'Reviews') && (
             <div className="mb-4">
               <h2 className="h6 fw-bold mb-3">Reviews ({reviewsData.totalCount || 0})</h2>
@@ -310,7 +304,6 @@ export default function ProviderProfilePage() {
           )}
         </div>
 
-        {/* Right Sticky Request Estimate Card */}
         <div className="col-lg-4">
           <div className="av-card-lg p-4 position-sticky" style={{ top: 88 }}>
             <h2 className="h5 fw-bold mb-3">Request an estimate</h2>

@@ -18,6 +18,7 @@ import ProviderOnboardingPage from './pages/ProviderOnboardingPage.jsx';
 import ProviderProfilePage from './pages/ProviderProfilePage.jsx';
 import RegisterPage from './pages/RegisterPage.jsx';
 import SearchResultsPage from './pages/SearchResultsPage.jsx';
+import TeamBuilderPage from './pages/TeamBuilderPage.jsx';
 import { LoadingState } from './components/StateBanner.jsx';
 
 function RequireAuth({ children }) {
@@ -92,7 +93,7 @@ export default function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          {/* Public Pages */}
+
           <Route
             path="/"
             element={
@@ -119,6 +120,14 @@ export default function App() {
           />
           <Route path="/request/new" element={<CustomerOnboardingPage />} />
           <Route
+            path="/team-builder"
+            element={
+              <PublicLayout>
+                <TeamBuilderPage />
+              </PublicLayout>
+            }
+          />
+          <Route
             path="/providers/:id"
             element={
               <PublicLayout>
@@ -127,7 +136,6 @@ export default function App() {
             }
           />
 
-          {/* Auth Pages */}
           <Route
             path="/login"
             element={
@@ -177,10 +185,8 @@ export default function App() {
             }
           />
 
-          {/* Provider Onboarding Stepper */}
           <Route path="/provider/onboarding" element={<ProviderOnboardingPage />} />
 
-          {/* Customer Dashboard */}
           <Route
             path="/customer/dashboard"
             element={
@@ -212,7 +218,6 @@ export default function App() {
             }
           />
 
-          {/* Provider Dashboard */}
           <Route
             path="/provider/dashboard"
             element={
@@ -274,7 +279,6 @@ export default function App() {
             }
           />
 
-          {/* Admin Dashboard */}
           <Route
             path="/admin"
             element={

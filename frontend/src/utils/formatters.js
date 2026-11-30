@@ -46,7 +46,7 @@ export function formatDateTimePkt(isoString) {
 
 export function toUtcIsoWholeSeconds(dateStr, timeStr) {
   if (!dateStr || !timeStr) return null;
-  // Treat entered date/time as Pakistan Standard Time (+05:00)
+
   const dt = new Date(`${dateStr}T${timeStr}:00+05:00`);
   if (Number.isNaN(dt.getTime())) return null;
   return dt.toISOString().replace(/\.\d{3}Z$/, 'Z');

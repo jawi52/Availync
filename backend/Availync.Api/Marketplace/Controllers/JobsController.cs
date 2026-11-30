@@ -21,10 +21,6 @@ public class JobsController : ControllerBase
         _currentUser = currentUser ?? throw new ArgumentNullException(nameof(currentUser));
     }
 
-    /// <summary>
-    /// Lists jobs in which the authenticated user is either the customer or assigned provider.
-    /// The caller's identity is taken from the authenticated session, never from query parameters.
-    /// </summary>
     [HttpGet("my-jobs")]
     public async Task<IActionResult> GetMyJobs(
         [FromQuery] JobStatus? status = null,
@@ -43,11 +39,6 @@ public class JobsController : ControllerBase
         return Ok(result);
     }
 
-    /// <summary>
-    /// Starts a job, transitioning state from 'Accepted' to 'InProgress'.
-    /// Only the assigned provider can start the job.
-    /// Appends an audit entry to JobStatusHistory.
-    /// </summary>
     [HttpPost("{id:int}/start")]
     public async Task<IActionResult> StartJob(int id, CancellationToken ct)
     {
@@ -81,11 +72,6 @@ public class JobsController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// Completes a job, transitioning state from 'InProgress' to 'Completed'.
-    /// Only the assigned provider can complete the job.
-    /// Appends an audit entry to JobStatusHistory.
-    /// </summary>
     [HttpPost("{id:int}/complete")]
     public async Task<IActionResult> CompleteJob(int id, CancellationToken ct)
     {
@@ -119,11 +105,6 @@ public class JobsController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// Cancels an active job (Accepted or InProgress), transitioning it to 'Cancelled'.
-    /// Either party (customer or provider) may cancel, but must supply a cancellation reason.
-    /// Appends an audit entry to JobStatusHistory.
-    /// </summary>
     [HttpPost("{id:int}/cancel")]
     public async Task<IActionResult> CancelJob(int id, [FromBody] CancelJobApiRequest request, CancellationToken ct)
     {

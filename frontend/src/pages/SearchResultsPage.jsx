@@ -197,7 +197,6 @@ export default function SearchResultsPage() {
           : 'Find a trusted professional'}
       </h1>
 
-      {/* Filter Pills Row matching PDF Page 3 */}
       <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
         <select
           className="av-filter-pill"
@@ -314,7 +313,6 @@ export default function SearchResultsPage() {
         </button>
       </div>
 
-      {/* Optional date/time & skills bar */}
       <div className="d-flex flex-wrap align-items-center gap-2 mb-4">
         <input
           type="date"
@@ -350,7 +348,6 @@ export default function SearchResultsPage() {
         })}
       </div>
 
-      {/* Top banner */}
       <div className="av-card p-3 px-4 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
         <div>
           <span className="fw-bold">Not sure who to pick?</span>{' '}
@@ -376,7 +373,6 @@ export default function SearchResultsPage() {
         </div>
       )}
 
-      {/* Results List */}
       {!loading && !error && results.length > 0 && (
         <div className="d-flex flex-column gap-3 mb-4">
           {results.map((hit) => {
@@ -451,7 +447,6 @@ export default function SearchResultsPage() {
         </div>
       )}
 
-      {/* Why not found / Funnel Card matching PDF Page 3 */}
       {!loading && !error && (results.length === 0 || funnel.length > 0) && (
         <div className="av-card p-4">
           <h2 className="h6 fw-bold mb-2">
@@ -485,12 +480,28 @@ export default function SearchResultsPage() {
             </div>
           )}
 
-          {searchOutcome?.diagnosis?.summary && (
+          {(searchOutcome?.diagnosis?.explanation ||
+            searchOutcome?.diagnosis?.summary ||
+            searchOutcome?.diagnosis?.limitingRequirement) && (
             <div
-              className="p-2 px-3 rounded-3 small mb-3"
-              style={{ backgroundColor: 'var(--av-cream-alt)' }}
+              className="p-2 px-3 rounded-3 small mb-3 fw-medium"
+              style={{ backgroundColor: 'var(--av-cream-alt)', color: 'var(--av-dark)' }}
             >
-              {searchOutcome.diagnosis.summary}
+              {searchOutcome.diagnosis.explanation ||
+                searchOutcome.diagnosis.summary ||
+                searchOutcome.diagnosis.limitingRequirement}
+            </div>
+          )}
+
+          {results.length === 0 && minRating && (
+            <div className="mb-3">
+              <button
+                type="button"
+                onClick={() => setMinRating('')}
+                className="av-btn av-btn-outline av-btn-press btn-sm"
+              >
+                Show providers of any rating
+              </button>
             </div>
           )}
 

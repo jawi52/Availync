@@ -87,7 +87,7 @@ export async function apiRequest(path, options = {}, _retriedCsrf = false) {
   });
 
   if (response.status === 400 && isUnsafe && !options.skipCsrf && !_retriedCsrf) {
-    // Refresh CSRF token once in case session changed
+
     clearCsrfToken();
     const freshToken = await fetchCsrfToken();
     if (freshToken) {

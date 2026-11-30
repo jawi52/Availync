@@ -2,15 +2,9 @@ using Availync.Core.Models;
 
 namespace Availync.Engine.Search;
 
-/// <summary>
-/// Explains an EMPTY result using the cumulative funnel and the independent counts together.
-/// - The funnel shows where the search ran out, but its numbers depend on the order of the checks.
-/// - An independent count of 0 means that requirement ALONE removes every provider in the category.
-/// Pure function: no state, same input gives the same output.
-/// </summary>
 public static class SearchDiagnoser
 {
-    /// <summary>Returns null when there are results, because there is nothing to explain.</summary>
+
     public static SearchDiagnosis? Diagnose(
         SearchQuery query,
         IReadOnlyList<StageCount> funnel,
@@ -23,7 +17,6 @@ public static class SearchDiagnoser
 
         if (hitCount > 0) return null;
 
-        // Case 1: nobody offers this category.
         int categoryCount = CountAt(funnel, SearchConstraint.Category);
         if (categoryCount == 0)
         {
@@ -32,7 +25,6 @@ public static class SearchDiagnoser
                 "No provider is currently listed in this category.");
         }
 
-        // Unexpected: providers passed every filter but nothing came back. Say so honestly.
         if (funnel.Count > 0 && funnel[^1].CandidatesPassed > 0)
         {
             return new SearchDiagnosis(
@@ -46,7 +38,6 @@ public static class SearchDiagnoser
 
         var active = independent.Where(c => c.Constraint != SearchConstraint.Category).ToList();
 
-        // Case 2: one or more requirements remove EVERYONE even on their own.
         var soleBlockers = active.Where(c => c.PassingAlone == 0).Select(c => c.Constraint).ToList();
         if (soleBlockers.Count > 0)
         {
@@ -54,7 +45,6 @@ public static class SearchDiagnoser
             return new SearchDiagnosis(soleBlockers, $"{offer}, but {reasons}.");
         }
 
-        // Case 3: each requirement alone is met by someone, but nobody meets all of them.
         if (active.Count > 0)
         {
             int strictest = active.Min(c => c.PassingAlone);
@@ -69,7 +59,6 @@ public static class SearchDiagnoser
                 $"{offer}. Each of your requirements is met by at least one of them on its own, but no provider meets all of them together. The strictest on its own is {names} (met by {strictest} of {categoryCount}).{where}"));
         }
 
-        // Fallback: independent counts are switched off, so only the funnel is available.
         if (FirstEmptyStage(funnel) is { } emptyStage)
         {
             return new SearchDiagnosis(new[] { emptyStage }, FormattableString.Invariant(
@@ -94,7 +83,6 @@ public static class SearchDiagnoser
         return null;
     }
 
-    // Text that continues the sentence "N providers offer this category, but ..."
     private static string Reason(SearchConstraint constraint, SearchQuery query) => constraint switch
     {
         SearchConstraint.Skills => FormattableString.Invariant(
@@ -111,7 +99,6 @@ public static class SearchDiagnoser
         _ => "none matches"
     };
 
-    // Short customer-facing name of a requirement.
     private static string Name(SearchConstraint constraint) => constraint switch
     {
         SearchConstraint.Skills => "your skills",

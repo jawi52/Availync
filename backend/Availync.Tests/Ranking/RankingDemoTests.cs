@@ -6,17 +6,13 @@ using Xunit.Abstractions;
 
 namespace Availync.Tests.Ranking;
 
-/// <summary>
-/// A readable demo of the ranking module. It prints a table, so a person can SEE
-/// what the engine does. It also asserts, so it still fails if the ranking breaks.
-/// </summary>
 public class RankingDemoTests
 {
     private readonly ITestOutputHelper _out;
     public RankingDemoTests(ITestOutputHelper output) => _out = output;
 
     private const int Category = 1;
-    private const double CustLat = 31.5204, CustLon = 74.3587; // Lahore centre, used as the customer
+    private const double CustLat = 31.5204, CustLon = 74.3587;
 
     private static Provider P(int id, string name, double latOffset, double lonOffset,
         double rating, int reviews, int jobs, int? years,
@@ -42,7 +38,7 @@ public class RankingDemoTests
     private static SearchQuery Query(int topK) => new()
     {
         CategoryId = Category,
-        RequiredSkillIds = new HashSet<int> { 1 },   // the customer needs skill 1
+        RequiredSkillIds = new HashSet<int> { 1 },
         CustomerLatitude = CustLat,
         CustomerLongitude = CustLon,
         SearchRadiusKm = 10,
@@ -70,7 +66,6 @@ public class RankingDemoTests
         _out.WriteLine("CUSTOMER: needs skill 1, radius 10 km, budget 1000 PKR, wants the top 5");
         _out.WriteLine("");
 
-        // Step 1: who is removed before ranking? (U1 only removes OverBudget.)
         _out.WriteLine("STEP 1 - REMOVED BEFORE RANKING");
         foreach (var p in providers)
         {
@@ -80,7 +75,6 @@ public class RankingDemoTests
         }
         _out.WriteLine("");
 
-        // Step 2: rank. The engine scores every remaining provider and keeps the best 5 with the heap.
         var engine = new RankingEngine();
         var response = engine.Search(Query(topK: 5), providers);
 
@@ -95,7 +89,6 @@ public class RankingDemoTests
         }
         _out.WriteLine("");
 
-        // Step 3: prove the heap agrees with "score everyone, sort everything, take 5".
         var fullOrder = engine.Search(Query(topK: 1000), providers).Results.Select(r => r.ProviderId).ToList();
         var heapTop = response.Results.Select(r => r.ProviderId).ToList();
         var sortedTop = fullOrder.Take(5).ToList();
@@ -105,10 +98,9 @@ public class RankingDemoTests
         _out.WriteLine("  Sort top 5 : " + string.Join(", ", sortedTop.Select(id => names[id])));
         _out.WriteLine("  Same result: " + heapTop.SequenceEqual(sortedTop));
 
-        // Asserts: the demo fails if the module breaks.
         Assert.Equal(5, response.Results.Count);
-        Assert.DoesNotContain(response.Results, m => m.ProviderId == 4);  // Danish is over budget
+        Assert.DoesNotContain(response.Results, m => m.ProviderId == 4);
         Assert.Equal(sortedTop, heapTop);
-        Assert.Equal(1, response.Results[0].ProviderId);                  // Ali beats Bilal's 10 claimed years
+        Assert.Equal(1, response.Results[0].ProviderId);
     }
 }

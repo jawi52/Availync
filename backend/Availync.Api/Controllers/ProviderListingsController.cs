@@ -30,7 +30,6 @@ public sealed class ProviderListingsController(
         return Ok(listings);
     }
 
-
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetListingById(int id, CancellationToken cancellationToken)
     {

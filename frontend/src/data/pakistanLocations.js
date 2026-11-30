@@ -1,12 +1,3 @@
-/**
- * Centralized Pakistan-wide city -> area location dataset.
- *
- * Lahore areas match the exact names and coordinates seeded in dbo.Areas so
- * providers in Lahore can link directly to an AreaId when present in /api/catalogue/areas,
- * while providers and customers in any Pakistani city can supply exact area coordinates
- * through the existing latitude/longitude API contracts.
- */
-
 export const PAKISTAN_CITIES = [
   {
     name: 'Lahore',

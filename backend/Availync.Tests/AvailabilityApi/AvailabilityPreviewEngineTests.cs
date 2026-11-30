@@ -8,7 +8,7 @@ public sealed class AvailabilityPreviewEngineTests
     [Fact]
     public void EffectivePreviewUnionsWeeklyAndExtraThenSubtractsBlocks()
     {
-        // 2026-11-27 is Friday (day 5). PKT 09:00-17:00 maps to UTC 04:00-12:00.
+
         var date = new DateTime(2026, 11, 27, 0, 0, 0, DateTimeKind.Utc);
         var provider = new Provider
         {

@@ -1,4 +1,3 @@
-
 using Availync.Engine.Indexing.Autocomplete;
 using Xunit;
 

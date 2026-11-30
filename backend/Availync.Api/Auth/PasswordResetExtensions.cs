@@ -26,8 +26,6 @@ public static class PasswordResetExtensions
         services.Configure<EmailOptions>(
             configuration.GetSection(EmailOptions.SectionName));
 
-        // Identity's built-in Data Protection token provider validates expiry,
-        // purpose, user identity and the current security stamp.
         services.Configure<Microsoft.AspNetCore.Identity.DataProtectionTokenProviderOptions>(
             options => options.TokenLifespan = TimeSpan.FromHours(1));
 

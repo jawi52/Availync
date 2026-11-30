@@ -28,8 +28,7 @@ export default function ProviderOnboardingPage() {
   const [categories, setCategories] = useState([]);
   const [skills, setSkills] = useState([]);
 
-  // Step 1: Location & Profile
-  const [locationMode, setLocationMode] = useState('area'); // 'area' | 'coords'
+  const [locationMode, setLocationMode] = useState('area');
   const [selectedCity, setSelectedCity] = useState('');
   const [selectedArea, setSelectedArea] = useState('');
   const [latitude, setLatitude] = useState('');
@@ -39,12 +38,10 @@ export default function ProviderOnboardingPage() {
   const [claimedExperienceYears, setClaimedExperienceYears] = useState('2');
   const [bio, setBio] = useState('');
 
-  // Step 2: Category & Skills
   const [categoryId, setCategoryId] = useState('');
   const [selectedSkillIds, setSelectedSkillIds] = useState([]);
 
-  // Step 3: Time & Budget
-  const [preferredDays, setPreferredDays] = useState([1, 2, 3, 4, 5]); // Mon-Fri
+  const [preferredDays, setPreferredDays] = useState([1, 2, 3, 4, 5]);
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('18:00');
   const [basePrice, setBasePrice] = useState('2500');
@@ -196,7 +193,6 @@ export default function ProviderOnboardingPage() {
 
       const profRes = await providersApi.saveMyProfile(profilePayload);
 
-      // Create service listing if category & skills chosen
       if (categoryId && selectedSkillIds.length > 0) {
         await providersApi
           .createListing({
@@ -207,11 +203,10 @@ export default function ProviderOnboardingPage() {
             description: listingDescription.trim() || null,
           })
           .catch(() => {
-            // Ignore conflict if listing for this category already exists
+
           });
       }
 
-      // Save weekly availability if days selected
       if (preferredDays.length > 0 && startTime && endTime) {
         const [sh, sm] = startTime.split(':').map(Number);
         const [eh, em] = endTime.split(':').map(Number);
@@ -254,7 +249,7 @@ export default function ProviderOnboardingPage() {
 
   return (
     <div className="min-vh-100 d-flex flex-column" style={{ backgroundColor: 'var(--av-cream)' }}>
-      {/* Top Stepper Header matching PDF Pages 6-8 */}
+
       <header className="bg-white border-bottom py-3" style={{ borderColor: 'var(--av-border)' }}>
         <div className="container d-flex align-items-center justify-content-between gap-3">
           <div className="d-flex align-items-center gap-4">
@@ -315,7 +310,7 @@ export default function ProviderOnboardingPage() {
           </div>
         ) : (
           <div className="row g-4 align-items-start">
-            {/* Main Left Form Card */}
+
             <div className="col-lg-8">
               <form onSubmit={handleSubmit} className="av-card-lg p-4 p-md-5 av-step-enter" key={step}>
                 <h1 className="av-serif-heading h2 mb-3">{selectedCategoryName}</h1>
@@ -607,7 +602,6 @@ export default function ProviderOnboardingPage() {
               </form>
             </div>
 
-            {/* Live Synced Side Preview Card matching PDF Pages 6-8 */}
             <div className="col-lg-4">
               <div className="av-card-lg overflow-hidden position-sticky" style={{ top: 24 }}>
                 <div

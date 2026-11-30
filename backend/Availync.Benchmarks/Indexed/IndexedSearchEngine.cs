@@ -270,9 +270,7 @@ public class IndexedSearchEngine : IRankingEngine
     private static (BudgetStatus Status, bool PassesFilter) EvaluateBudget(
         ProviderServiceListing service, decimal? budget)
     {
-        // Keep benchmark ranking semantics identical to the production ranking engine
-        // and the naive baseline. Starting and Hourly prices can increase at final
-        // pricing, so the shared classifier marks them as potentially within budget.
+
         BudgetStatus status =
             Availync.Engine.Ranking.BudgetClassifier.Classify(service, budget);
 

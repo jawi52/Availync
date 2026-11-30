@@ -138,8 +138,6 @@ public sealed class AuthController(
             return Redirect($"{frontend}/auth/callback?status=google_email_not_verified");
         }
 
-        // Never silently link ordinary existing accounts. The configured admin
-        // allow-list is the only exception, allowing an explicitly provisioned admin to move to Google.
         var existingEmailUser = await users.FindByEmailAsync(email);
         bool isAllowlistedAdmin = string.Equals(
             email, configuration["AdminSeed:Email"]?.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -269,8 +267,6 @@ public sealed class AuthController(
         return Ok(new { message = "Logged out successfully." });
     }
 
-    // Email/password registration and login are enabled in Development for local testing;
-    // Production uses Google sign-in exclusively.
     [HttpPost("register")]
     [AllowAnonymous]
     public async Task<IActionResult> Register([FromBody] DevRegisterRequest? request)

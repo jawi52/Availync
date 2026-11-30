@@ -62,7 +62,6 @@ public static partial class ProblemDescriptionMatcher
                     .OrderBy(term => term, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
 
-                // Category-name matches receive a small tie-break weight; skills provide the detail.
                 int score = matchedTerms.Length + matchedCategoryTerms.Length;
 
                 return new ProblemCategorySuggestion(

@@ -6,17 +6,6 @@ using Microsoft.Data.SqlClient;
 
 namespace Availync.Data.Marketplace;
 
-/// <summary>
-/// Dapper implementation of the Marketplace repository.
-/// Manages service requests, negotiation chains, and concurrency-safe job bookings.
-/// 
-/// DSA / Concurrency Architecture:
-/// - Deadlock Prevention: Hierarchical strict lock ordering (Provider -> Request -> Offer).
-///   Ensures transactions never deadlock in a dependency cycle.
-/// - Double-Booking Prevention: Evaluates half-open time interval overlaps [Start, End) under UPDLOCK/HOLDLOCK.
-/// - Resilient Deadlock Handling: Automatic bounded retries with exponential backoff on SQL Error 1205.
-/// - Audit Guarantee: Every Job status change appends a JobStatusHistory row inside the same transaction.
-/// </summary>
 public class MarketplaceRepository : IMarketplaceRepository
 {
     private readonly ISqlConnectionFactory _connectionFactory;
@@ -69,8 +58,7 @@ public class MarketplaceRepository : IMarketplaceRepository
 
         await using var conn = _connectionFactory.Create();
         await conn.OpenAsync(ct);
-        // Resolve the immutable service owner before starting the write transaction so
-        // the serializable transaction can acquire locks in the provider-first order.
+
         var providerId = await conn.ExecuteScalarAsync<int?>(new CommandDefinition(
             "SELECT provider_user_id FROM dbo.ProviderServices WHERE provider_service_id = @ProviderServiceId;",
             command, cancellationToken: ct));
@@ -80,8 +68,7 @@ public class MarketplaceRepository : IMarketplaceRepository
         await using var transaction = await conn.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         try
         {
-            // Acquire locks in the same parent-to-child order used by booking acceptance:
-            // Provider profile -> provider account -> service/category -> customer account.
+
             var lockedProfileId = await conn.ExecuteScalarAsync<int?>(new CommandDefinition(
                 "SELECT user_id FROM dbo.ProviderProfiles WITH (UPDLOCK, HOLDLOCK) WHERE user_id = @ProviderId;",
                 new { ProviderId = providerId.Value }, transaction, cancellationToken: ct));
@@ -145,7 +132,7 @@ public class MarketplaceRepository : IMarketplaceRepository
         const string sql = @"
             SELECT COUNT(*) FROM ServiceRequests WHERE customer_user_id = @CustomerUserId;
 
-            SELECT 
+            SELECT
                 r.request_id AS RequestId,
                 r.customer_user_id AS CustomerUserId,
                 cu.DisplayName AS CustomerName,
@@ -200,12 +187,12 @@ public class MarketplaceRepository : IMarketplaceRepository
         int offset = (page - 1) * pageSize;
 
         const string sql = @"
-            SELECT COUNT(*) 
+            SELECT COUNT(*)
             FROM ServiceRequests r
             JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
             WHERE ps.provider_user_id = @ProviderUserId;
 
-            SELECT 
+            SELECT
                 r.request_id AS RequestId,
                 r.customer_user_id AS CustomerUserId,
                 cu.DisplayName AS CustomerName,
@@ -443,7 +430,7 @@ public class MarketplaceRepository : IMarketplaceRepository
     {
         const string sql = @"
             -- 1. Request summary
-            SELECT 
+            SELECT
                 r.request_id AS RequestId,
                 r.customer_user_id AS CustomerUserId,
                 cu.DisplayName AS CustomerName,
@@ -477,7 +464,7 @@ public class MarketplaceRepository : IMarketplaceRepository
             WHERE r.request_id = @RequestId;
 
             -- 2. Offers history
-            SELECT 
+            SELECT
                 o.offer_id AS OfferId,
                 o.request_id AS RequestId,
                 o.offered_by_user_id AS OfferedByUserId,
@@ -497,7 +484,7 @@ public class MarketplaceRepository : IMarketplaceRepository
             ORDER BY o.created_at ASC;
 
             -- 3. Job (if exists)
-            SELECT 
+            SELECT
                 j.job_id AS JobId,
                 j.request_id AS RequestId,
                 j.accepted_offer_id AS AcceptedOfferId,
@@ -512,7 +499,7 @@ public class MarketplaceRepository : IMarketplaceRepository
             WHERE j.request_id = @RequestId;
 
             -- 4. Job History
-            SELECT 
+            SELECT
                 h.history_id AS HistoryId,
                 h.job_id AS JobId,
                 h.from_status AS FromStatus,
@@ -538,7 +525,6 @@ public class MarketplaceRepository : IMarketplaceRepository
             return null;
         }
 
-        // Ownership authorization check: only participants or admin can view details
         if (rawReq.CustomerUserId != requestingUserId && rawReq.ProviderUserId != requestingUserId)
         {
             throw new UnauthorizedAccessException("You are not an authorized participant for this request.");
@@ -579,7 +565,7 @@ public class MarketplaceRepository : IMarketplaceRepository
     {
         await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
-            // Lock request
+
             const string lockSql = @"
                 SELECT r.request_id, r.customer_user_id, r.status
                 FROM ServiceRequests r WITH (UPDLOCK, HOLDLOCK)
@@ -600,9 +586,6 @@ public class MarketplaceRepository : IMarketplaceRepository
             var currentStatus = Enum.Parse<RequestStatus>((string)req.status, true);
             RequestStateMachine.ValidateTransition(currentStatus, RequestStatus.Cancelled);
 
-            // Close any pending offer first:
-            // If the pending offer was made by the acting user, it is Withdrawn;
-            // if made by the counterparty, it is Rejected by the acting user.
             const string closePendingOfferSql = @"
                 UPDATE RequestOffers
                 SET status = CASE WHEN offered_by_user_id = @ActingUserId THEN 'Withdrawn' ELSE 'Rejected' END,
@@ -612,7 +595,6 @@ public class MarketplaceRepository : IMarketplaceRepository
             ";
             await conn.ExecuteAsync(closePendingOfferSql, new { RequestId = requestId, ActingUserId = actingUserId }, trans);
 
-            // Update request status
             const string cancelReqSql = @"
                 UPDATE ServiceRequests
                 SET status = 'Cancelled', updated_at = SYSUTCDATETIME()
@@ -642,9 +624,7 @@ public class MarketplaceRepository : IMarketplaceRepository
 
         return await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
-            // Read the assigned provider without taking the request lock. Check eligibility
-            // before locking the request so acceptance (Provider -> Request -> Offer) cannot
-            // deadlock against an offer creation that reads the provider after locking Request.
+
             const string providerLookupSql = @"
                 SELECT ps.provider_user_id AS ProviderUserId
                 FROM ServiceRequests r
@@ -734,7 +714,7 @@ public class MarketplaceRepository : IMarketplaceRepository
 
         return await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
-            // Discover participants without locks, then use the global Request -> Offer lock order.
+
             const string lookupSql = @"
                 SELECT o.request_id AS RequestId, o.offered_by_user_id AS OfferedByUserId,
                        r.customer_user_id AS CustomerUserId, ps.provider_user_id AS ProviderUserId,
@@ -932,7 +912,7 @@ public class MarketplaceRepository : IMarketplaceRepository
     {
         return await ExecuteWithDeadlockRetryAsync(async (conn, trans) =>
         {
-            // Step 1: Find which request and provider this offer belongs to (no locks yet)
+
             const string initialLookupSql = @"
                 SELECT o.request_id AS RequestId, ps.provider_user_id AS ProviderUserId
                 FROM RequestOffers o
@@ -950,7 +930,6 @@ public class MarketplaceRepository : IMarketplaceRepository
             int requestId = lookup.RequestId;
             int providerId = lookup.ProviderUserId;
 
-            // Step 2: Lock provider row FIRST (serializes all concurrent bookings for this provider)
             const string lockProviderSql = @"
                 SELECT pp.user_id
                 FROM ProviderProfiles pp WITH (UPDLOCK, HOLDLOCK)
@@ -980,7 +959,6 @@ public class MarketplaceRepository : IMarketplaceRepository
                 new { RequestId = requestId, ProviderId = providerId }, trans) != 1)
                 throw new ConcurrencyConflictException("The provider service or category is no longer active.");
 
-            // Step 3: Lock request row, re-read offer row under the lock
             const string lockRequestAndOfferSql = @"
                 SELECT customer_user_id AS CustomerUserId, status AS Status FROM ServiceRequests WITH (UPDLOCK, HOLDLOCK) WHERE request_id = @RequestId;
                 SELECT offered_by_user_id AS OfferedByUserId, proposed_start_utc AS ProposedStartUtc, proposed_end_utc AS ProposedEndUtc, status AS Status FROM RequestOffers WITH (UPDLOCK, HOLDLOCK) WHERE offer_id = @OfferId;
@@ -998,7 +976,6 @@ public class MarketplaceRepository : IMarketplaceRepository
             var offerStatus = Enum.Parse<OfferStatus>(offerRow.Status, true);
             var requestStatus = Enum.Parse<RequestStatus>(reqRow.Status, true);
 
-            // Step 4: Validate state and ownership under lock
             if (offerStatus != OfferStatus.Pending)
             {
                 throw new ConcurrencyConflictException($"Offer is in '{offerStatus}' state and cannot be accepted.");
@@ -1016,7 +993,6 @@ public class MarketplaceRepository : IMarketplaceRepository
             if (proposedStartUtc >= proposedEndUtc)
                 throw new IllegalTransitionException("Offer", "Invalid", "Accepted", "The offer contains an invalid booking interval.");
 
-            // Only the other participant may accept
             if (actingUserId == offeredByUserId)
             {
                 throw new InvalidOperationException("You cannot accept your own offer.");
@@ -1038,7 +1014,6 @@ public class MarketplaceRepository : IMarketplaceRepository
             if (!await IsProviderAvailableForIntervalAsync(conn, trans, providerId, proposedStartUtc, proposedEndUtc))
                 throw new ConcurrencyConflictException("The requested booking interval is no longer covered by provider availability.");
 
-            // Step 5: Check provider double-booking against Accepted/InProgress jobs
             const string doubleBookingCheckSql = @"
                 SELECT COUNT(*)
                 FROM Jobs j
@@ -1062,7 +1037,6 @@ public class MarketplaceRepository : IMarketplaceRepository
                 throw new DoubleBookingException("The provider already has an accepted or in-progress job scheduled during this time window.");
             }
 
-            // Step 6: Commit state changes atomically
             const string acceptCommitSql = @"
                 -- 1. Update the accepted offer
                 UPDATE RequestOffers
@@ -1236,7 +1210,7 @@ public class MarketplaceRepository : IMarketplaceRepository
         SqlConnection connection, SqlTransaction transaction, int providerId,
         DateTime startUtc, DateTime endUtc)
     {
-        // Weekly rules are Pakistan-local (UTC+05:00); exceptions are stored in UTC.
+
         var rules = (await connection.QueryAsync<WeeklyAvailabilityRow>(@"
             SELECT CAST(day_of_week AS int) AS DayOfWeek,
                    CAST(start_minute AS int) AS StartMinute,
@@ -1349,7 +1323,7 @@ public class MarketplaceRepository : IMarketplaceRepository
                 await trans.CommitAsync(ct);
                 return result;
             }
-            catch (SqlException ex) when (ex.Number == 1205) // SQL Server Deadlock Error
+            catch (SqlException ex) when (ex.Number == 1205)
             {
                 await trans.RollbackAsync(ct);
                 if (attempt >= MaxDeadlockRetries)
@@ -1357,7 +1331,6 @@ public class MarketplaceRepository : IMarketplaceRepository
                     throw new ConcurrencyConflictException($"Transaction failed due to concurrent deadlocks after {attempt} attempts.", ex);
                 }
 
-                // Exponential backoff with random jitter: 20ms, 40ms, 80ms, 160ms...
                 int delayMs = (int)(Math.Pow(2, attempt) * 10) + rng.Next(5, 25);
                 await Task.Delay(delayMs, ct);
             }

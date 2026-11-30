@@ -105,8 +105,6 @@ public class SearchPipelineBaselineComparisonTests
                 $"Pipeline: [{string.Join(", ", pipelineIds)}]. " +
                 $"Baseline: [{string.Join(", ", baselineIds)}].");
 
-            // Compare the cumulative funnel counts for stages that
-            // are present in the indexed pipeline.
             foreach (var stage in pipelineOutcome.Funnel)
             {
                 string baselineStage = stage.Stage switch

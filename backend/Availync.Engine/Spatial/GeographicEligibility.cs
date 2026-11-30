@@ -1,12 +1,8 @@
 namespace Availync.Engine.Spatial;
 
-/// <summary>Applies the exact geographic constraint after spatial candidate retrieval.</summary>
 public static class GeographicEligibility
 {
-    /// <summary>
-    /// A provider is geographically eligible only when the straight-line distance is within
-    /// BOTH the customer's requested search radius and the provider's own service radius.
-    /// </summary>
+
     public static bool IsEligible(
         double customerLatitude,
         double customerLongitude,

@@ -3,29 +3,13 @@ using Availync.Core.Models;
 
 namespace Availync.Engine.Availability;
 
-/// <summary>
-/// Evaluates provider availability using recurring Pakistan-local weekly rules, UTC exceptions,
-/// and UTC busy-job intervals. All intervals use half-open semantics [start, end).
-/// </summary>
-/// <remarks>
-/// Weekly rules are interpreted in fixed Pakistan Standard Time (UTC+05:00), which has no
-/// daylight-saving transitions. No machine-local time-zone settings are consulted.
-/// </remarks>
 public sealed class AvailabilityChecker : IAvailabilityChecker
 {
     private static readonly TimeSpan PakistanUtcOffset = TimeSpan.FromHours(5);
 
-    /// <summary>
-    /// Implements the shared contract. Detailed rejection information is available through
-    /// <see cref="CheckAvailability"/>.
-    /// </summary>
     public bool IsAvailable(Provider provider, DateTime requestedStartUtc, DateTime requestedEndUtc) =>
         CheckAvailability(provider, requestedStartUtc, requestedEndUtc).IsAvailable;
 
-    /// <summary>
-    /// Checks whether the complete requested UTC interval is covered by effective availability
-    /// and does not overlap a booked job.
-    /// </summary>
     public AvailabilityCheckResult CheckAvailability(
         Provider provider,
         DateTime requestedStartUtc,
@@ -58,12 +42,6 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
         return AvailabilityCheckResult.Available;
     }
 
-    /// <summary>
-    /// Returns the effective rule-based availability windows intersecting a UTC range.
-    /// This is the same weekly/exception union-minus-block calculation used by CheckAvailability;
-    /// booked jobs are intentionally excluded because this method previews the provider's schedule,
-    /// while CheckAvailability additionally rejects intervals that overlap bookings.
-    /// </summary>
     public IReadOnlyList<TimeInterval> GetEffectiveAvailabilityIntervals(
         Provider provider, DateTime fromUtc, DateTime toUtc)
     {
@@ -83,19 +61,16 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
         foreach (var rule in provider.WeeklyRules)
             ValidateWeeklyRule(rule);
 
-        // Convert UTC bounds into Pakistan wall-clock values. DateTime ticks are retained;
-        // Kind is deliberately not used as a time-zone conversion because PKT is fixed at UTC+5.
         var localStart = request.Start.Add(PakistanUtcOffset);
         var localEnd = request.End.Add(PakistanUtcOffset);
 
-        // An end exactly at local midnight belongs to the preceding day for interval expansion.
         var finalLocalDate = localEnd.TimeOfDay == TimeSpan.Zero
             ? localEnd.Date.AddDays(-1)
             : localEnd.Date;
 
         for (var localDate = localStart.Date; localDate <= finalLocalDate; localDate = localDate.AddDays(1))
         {
-            var day = (int)localDate.DayOfWeek; // .NET Sunday = 0, matching the contract.
+            var day = (int)localDate.DayOfWeek;
             foreach (var rule in provider.WeeklyRules)
             {
                 if (rule.DayOfWeek != day)
@@ -171,9 +146,7 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
         string startParameterName,
         string endParameterName)
     {
-        // Unspecified values are treated as UTC because the model and method contracts explicitly
-        // define these fields as UTC and database providers commonly materialize them as Unspecified.
-        // Local values are rejected: silently converting them would depend on the host machine zone.
+
         if (start.Kind == DateTimeKind.Local)
             throw new ArgumentException("Local DateTime values are not accepted; supply UTC or Unspecified UTC values.", startParameterName);
         if (end.Kind == DateTimeKind.Local)
@@ -195,7 +168,6 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
             target.Add(new TimeInterval(start, end));
     }
 
-    /// <summary>Sorts and merges overlapping or adjacent intervals into disjoint intervals.</summary>
     private static List<TimeInterval> MergeIntervals(List<TimeInterval> intervals)
     {
         if (intervals.Count <= 1)
@@ -230,7 +202,6 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
         return merged;
     }
 
-    /// <summary>Subtracts sorted blocked intervals from sorted positive availability intervals.</summary>
     private static List<TimeInterval> SubtractIntervals(
         List<TimeInterval> available,
         List<TimeInterval> blocked)
@@ -258,7 +229,6 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
                 if (block.End > cursor)
                     cursor = block.End;
 
-                // Retain a block that extends past this window; it can overlap a later window.
                 if (block.End > window.End)
                     break;
 
@@ -304,8 +274,7 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
 
     private static bool IsFullyCovered(TimeInterval request, List<TimeInterval> effective)
     {
-        // Effective intervals are sorted and disjoint. A single interval must contain the request:
-        // any actual gap makes the complete requested duration unavailable.
+
         foreach (var interval in effective)
         {
             if (interval.Start > request.Start)

@@ -76,7 +76,6 @@ export default function ExplorePage() {
         </div>
       </div>
 
-      {/* Featured Gradient Banner */}
       <div
         className="av-card-gradient p-4 p-md-5 mb-4 d-flex flex-column justify-content-end"
         style={{ minHeight: 200 }}
@@ -121,7 +120,6 @@ export default function ExplorePage() {
         </div>
       )}
 
-      {/* Guide Cards matching PDF Page 2 */}
       <div className="row g-3">
         <div className="col-md-4">
           <div

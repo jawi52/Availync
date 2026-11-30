@@ -24,7 +24,7 @@ public sealed class UniformSpatialGridTests
     public void Query_IncludesProvidersAcrossLatitudeAndLongitudeCellBoundaries()
     {
         const double cellSize = UniformSpatialGrid.DefaultCellSizeDegrees;
-        // Both values are exact grid boundaries for the configured origin (-90, -180).
+
         var boundaryLatitude = -90.0 + 2430 * cellSize;
         var boundaryLongitude = -180.0 + 5085 * cellSize;
         var grid = new UniformSpatialGrid(cellSize);
@@ -73,7 +73,7 @@ public sealed class UniformSpatialGridTests
     {
         var grid = new UniformSpatialGrid();
         grid.Insert(4, 31.52, 74.35);
-        grid.Insert(5, 31.52, 74.35); // Same cell: removing one must not remove its neighbour.
+        grid.Insert(5, 31.52, 74.35);
 
         grid.Remove(4);
         grid.Remove(4);
@@ -96,7 +96,7 @@ public sealed class UniformSpatialGridTests
     [Fact]
     public void QueryAcrossAntimeridian_DoesNotMissNearbyProvider()
     {
-        var grid = new UniformSpatialGrid(7.0); // Deliberately does not divide 360 evenly.
+        var grid = new UniformSpatialGrid(7.0);
         grid.Insert(1, 0, 179.9);
         grid.Insert(2, 0, -179.9);
 
@@ -144,7 +144,6 @@ public sealed class UniformSpatialGridTests
         var grid = new UniformSpatialGrid(0.05);
         var points = new (int Id, double Lat, double Lon)[pointCount];
 
-        // Lahore-area distribution intentionally spans many grid cells.
         for (var i = 0; i < pointCount; i++)
         {
             var point = (Id: i + 1,

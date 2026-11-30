@@ -100,7 +100,7 @@ export default function LandingPage() {
 
   return (
     <div className="av-page-enter">
-      {/* Hero */}
+
       <section className="av-hero">
         <div className="container">
           <div className="row align-items-center g-4">
@@ -112,7 +112,6 @@ export default function LandingPage() {
                 Find local pros for repairs, lessons, and home projects across Pakistan, all in one place.
               </p>
 
-              {/* Search & Describe Card */}
               <div className="av-card p-3 p-md-4 text-dark mb-3" style={{ maxWidth: 480 }}>
                 <form onSubmit={handleSearchSubmit}>
                   <label htmlFor="hero-search" className="form-label fw-bold small mb-2">
@@ -262,7 +261,6 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* Value Proposition Section */}
       <section ref={sectionRef} className={`py-5 ${sectionRevealClass}`}>
         <div className="container py-3">
           <div className="text-center mb-5">

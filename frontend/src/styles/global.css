@@ -27,7 +27,6 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-/* Typography helpers */
 .av-brand-wordmark {
   font-weight: 800;
   font-size: 1.35rem;
@@ -42,7 +41,6 @@ textarea:focus-visible {
   color: var(--av-dark);
 }
 
-/* Buttons */
 .av-btn {
   display: inline-flex;
   align-items: center;
@@ -115,7 +113,6 @@ textarea:focus-visible {
   background-color: var(--av-cream);
 }
 
-/* Inputs & Pills */
 .av-input,
 .av-select,
 .av-textarea {
@@ -157,7 +154,6 @@ textarea:focus-visible {
   color: var(--av-dark);
 }
 
-/* Surfaces & Cards */
 .av-card {
   background-color: var(--av-surface);
   border: 1px solid var(--av-border);
@@ -186,7 +182,6 @@ textarea:focus-visible {
   border: none;
 }
 
-/* Badges & Tags */
 .av-tag {
   display: inline-flex;
   align-items: center;
@@ -223,7 +218,6 @@ textarea:focus-visible {
   color: var(--av-dark);
 }
 
-/* Avatar */
 .av-avatar {
   display: inline-flex;
   align-items: center;
@@ -235,7 +229,6 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
-/* Navbar & Footer */
 .av-navbar {
   background-color: #ffffff;
   border-bottom: 1px solid var(--av-border);
@@ -252,7 +245,6 @@ textarea:focus-visible {
   font-size: 0.85rem;
 }
 
-/* Hero Section */
 .av-hero {
   background: var(--av-gradient-hero);
   color: #ffffff;
@@ -274,7 +266,6 @@ textarea:focus-visible {
   text-underline-offset: 6px;
 }
 
-/* Explore Tabs */
 .av-tab-link {
   background: none;
   border: none;
@@ -291,7 +282,6 @@ textarea:focus-visible {
   border-bottom-color: var(--av-coral);
 }
 
-/* Dashboard Shell */
 .av-dash-shell {
   display: flex;
   min-height: 100vh;
@@ -372,7 +362,6 @@ textarea:focus-visible {
   padding: 1.5rem 2rem 3rem;
 }
 
-/* Role Switcher Pill */
 .av-role-switch {
   display: inline-flex;
   background-color: #ffffff;
@@ -397,7 +386,6 @@ textarea:focus-visible {
   color: #ffffff;
 }
 
-/* Weekly Availability Bars */
 .av-avail-bars {
   display: flex;
   align-items: flex-end;
@@ -436,7 +424,6 @@ textarea:focus-visible {
   height: 28% !important;
 }
 
-/* Stepper */
 .av-stepper-dot {
   width: 16px;
   height: 16px;

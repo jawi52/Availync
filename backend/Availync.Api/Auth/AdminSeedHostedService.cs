@@ -3,10 +3,6 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Availync.Api.Auth;
 
-/// <summary>
-/// Ensures logical roles exist. Admin identities are provisioned through the
-/// configured Google email allow-list, never through a local password login.
-/// </summary>
 public sealed class AdminSeedHostedService(
     IServiceScopeFactory scopeFactory,
     IConfiguration configuration,
