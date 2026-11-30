@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
+import { RealtimeProvider } from './context/RealtimeContext.jsx';
 import DashboardLayout from './layouts/DashboardLayout.jsx';
 import PublicLayout from './layouts/PublicLayout.jsx';
 import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
@@ -11,6 +12,8 @@ import CustomerOnboardingPage from './pages/CustomerOnboardingPage.jsx';
 import ExplorePage from './pages/ExplorePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
+import MessagesPage from './pages/MessagesPage.jsx';
+import NotificationsPage from './pages/NotificationsPage.jsx';
 import ProviderAvailabilityPage from './pages/ProviderAvailabilityPage.jsx';
 import ProviderDashboardPage from './pages/ProviderDashboardPage.jsx';
 import { ProviderListingsPage, ProviderPortfolioPage } from './pages/ProviderManagePages.jsx';
@@ -88,11 +91,18 @@ function AuthCallbackPage() {
   );
 }
 
+function ActiveDashboardShell({ children }) {
+  const { isAdmin, hasProviderProfile, activeMode } = useAuth();
+  const mode = isAdmin ? 'admin' : hasProviderProfile && activeMode === 'provider' ? 'provider' : 'customer';
+  return <DashboardLayout mode={mode}>{children}</DashboardLayout>;
+}
+
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <Routes>
+      <RealtimeProvider>
+        <BrowserRouter>
+          <Routes>
 
           <Route
             path="/"
@@ -310,9 +320,41 @@ export default function App() {
             }
           />
 
+          <Route
+            path="/notifications"
+            element={
+              <RequireAuth>
+                <ActiveDashboardShell>
+                  <NotificationsPage />
+                </ActiveDashboardShell>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/messages"
+            element={
+              <RequireAuth>
+                <ActiveDashboardShell>
+                  <MessagesPage />
+                </ActiveDashboardShell>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/messages/:conversationId"
+            element={
+              <RequireAuth>
+                <ActiveDashboardShell>
+                  <MessagesPage />
+                </ActiveDashboardShell>
+              </RequireAuth>
+            }
+          />
+
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
+      </RealtimeProvider>
     </AuthProvider>
   );
 }

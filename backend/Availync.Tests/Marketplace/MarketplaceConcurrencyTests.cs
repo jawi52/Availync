@@ -365,6 +365,8 @@ public class MarketplaceConcurrencyTests : IAsyncLifetime
             DELETE FROM JobStatusHistory WHERE job_id IN (SELECT job_id FROM Jobs WHERE request_id = @RequestId);
             ALTER TABLE JobStatusHistory ENABLE TRIGGER TR_JobStatusHistory_AppendOnly;
 
+            DELETE FROM ConversationReports WHERE conversation_id IN (SELECT conversation_id FROM Conversations WHERE request_id = @RequestId);
+            DELETE FROM Conversations WHERE request_id = @RequestId;
             DELETE FROM Jobs WHERE request_id = @RequestId;
             DELETE FROM RequestOffers WHERE request_id = @RequestId AND parent_offer_id IS NOT NULL;
             DELETE FROM RequestOffers WHERE request_id = @RequestId;
@@ -439,6 +441,12 @@ public class MarketplaceConcurrencyTests : IAsyncLifetime
             DELETE FROM JobStatusHistory WHERE changed_by_user_id IN (@C1, @C2, @P1, @P2);
             DELETE FROM JobStatusHistory WHERE job_id IN (SELECT job_id FROM Jobs WHERE request_id IN (SELECT request_id FROM ServiceRequests WHERE customer_user_id IN (@C1, @C2, @P1, @P2)));
             ALTER TABLE JobStatusHistory ENABLE TRIGGER TR_JobStatusHistory_AppendOnly;
+
+            DELETE FROM NotificationOutbox WHERE recipient_user_id IN (@C1, @C2, @P1, @P2);
+            DELETE FROM Notifications WHERE recipient_user_id IN (@C1, @C2, @P1, @P2);
+            DELETE FROM NotificationPreferences WHERE user_id IN (@C1, @C2, @P1, @P2);
+            DELETE FROM ConversationReports WHERE reported_by_user_id IN (@C1, @C2, @P1, @P2) OR conversation_id IN (SELECT conversation_id FROM Conversations WHERE customer_user_id IN (@C1, @C2, @P1, @P2) OR provider_user_id IN (@C1, @C2, @P1, @P2));
+            DELETE FROM Conversations WHERE customer_user_id IN (@C1, @C2, @P1, @P2) OR provider_user_id IN (@C1, @C2, @P1, @P2);
 
             DELETE FROM Jobs WHERE request_id IN (SELECT request_id FROM ServiceRequests WHERE customer_user_id IN (@C1, @C2, @P1, @P2));
             DELETE FROM RequestOffers WHERE parent_offer_id IS NOT NULL AND request_id IN (SELECT request_id FROM ServiceRequests WHERE customer_user_id IN (@C1, @C2, @P1, @P2));

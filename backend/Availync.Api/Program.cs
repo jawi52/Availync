@@ -1,5 +1,6 @@
 using Availync.Api.Dev;
 using Availync.Api.Extensions;
+using Availync.Api.Hubs;
 using Availync.Api.Marketplace;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -9,6 +10,7 @@ using Dapper;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllersWithViews();
+builder.Services.AddSignalR();
 builder.Services.AddOpenApi();
 
 var trustedProxyAddresses = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>()
@@ -125,6 +127,8 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<NotificationHub>("/hubs/notifications");
+app.MapHub<ChatHub>("/hubs/chat");
 
 app.Run();
 

@@ -193,6 +193,12 @@ public class ProviderLoaderTests : IAsyncLifetime
             DELETE FROM JobStatusHistory WHERE changed_by_user_id IN (@PId, @CId, @DId);
             ALTER TABLE JobStatusHistory ENABLE TRIGGER TR_JobStatusHistory_AppendOnly;
 
+            DELETE FROM NotificationOutbox WHERE recipient_user_id IN (@PId, @CId, @DId);
+            DELETE FROM Notifications WHERE recipient_user_id IN (@PId, @CId, @DId);
+            DELETE FROM NotificationPreferences WHERE user_id IN (@PId, @CId, @DId);
+            DELETE FROM ConversationReports WHERE reported_by_user_id IN (@PId, @CId, @DId) OR conversation_id IN (SELECT conversation_id FROM Conversations WHERE customer_user_id IN (@PId, @CId, @DId) OR provider_user_id IN (@PId, @CId, @DId));
+            DELETE FROM Conversations WHERE customer_user_id IN (@PId, @CId, @DId) OR provider_user_id IN (@PId, @CId, @DId);
+
             DELETE FROM Jobs WHERE accepted_offer_id IN (SELECT offer_id FROM RequestOffers WHERE offered_by_user_id IN (@PId, @CId, @DId));
             DELETE FROM RequestOffers WHERE offered_by_user_id IN (@PId, @CId, @DId) OR resolved_by_user_id IN (@PId, @CId, @DId);
             DELETE FROM ServiceRequests WHERE customer_user_id IN (@PId, @CId, @DId);

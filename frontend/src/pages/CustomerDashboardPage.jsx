@@ -235,7 +235,24 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
 
               <div className="col-lg-4">
                 <div className="av-card p-4 h-100">
-                  <h2 className="h6 fw-bold mb-3">Negotiation</h2>
+                  <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+                    <h2 className="h6 fw-bold mb-0">Negotiation</h2>
+                    {selectedRequest?.request?.conversationId &&
+                      selectedRequest.request.conversationStatus !== 'Cleared' && (
+                        <Link
+                          to={`/messages/${selectedRequest.request.conversationId}`}
+                          className="av-btn av-btn-outline py-1 px-2"
+                          style={{ fontSize: '0.78rem' }}
+                        >
+                          Message provider
+                        </Link>
+                      )}
+                    {selectedRequest?.request?.conversationStatus === 'Cleared' && (
+                      <span className="av-badge av-badge-neutral" style={{ fontSize: '0.72rem' }}>
+                        Chat cleared
+                      </span>
+                    )}
+                  </div>
                   {!selectedRequest ? (
                     <p className="small text-muted">Select a request to view offers.</p>
                   ) : offers.length === 0 ? (
@@ -391,7 +408,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                     >
                       <div>
                         <div className="fw-bold small">
-                          {j.categoryName || 'Service job'} &middot; {formatDateTimePkt(j.scheduledStartUtc)}
+                          {j.categoryName || 'Service job'} &middot; {formatDateTimePkt(j.agreedStartUtc || j.scheduledStartUtc)}
                         </div>
                         <div className="small text-muted">
                           {j.providerName} &middot; {formatPkr(j.agreedPrice)}
@@ -399,6 +416,15 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                       </div>
                       <div className="d-flex align-items-center gap-2">
                         <span className="av-tag av-tag-cream">{j.status}</span>
+                        {j.conversationId && j.conversationStatus !== 'Cleared' && (
+                          <Link
+                            to={`/messages/${j.conversationId}`}
+                            className="av-btn av-btn-outline py-1 px-2"
+                            style={{ fontSize: '0.78rem' }}
+                          >
+                            Message
+                          </Link>
+                        )}
                         {(j.status === 'Accepted' || j.status === 'InProgress') && (
                           <button
                             type="button"

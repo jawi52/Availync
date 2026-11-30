@@ -76,7 +76,9 @@ public record RequestSummaryDto(
     OfferStatus? ActiveOfferStatus,
     decimal? ActiveOfferPrice,
     int? JobId,
-    JobStatus? JobStatus
+    JobStatus? JobStatus,
+    int? ConversationId = null,
+    string? ConversationStatus = null
 );
 
 public record OfferDto(
@@ -117,7 +119,9 @@ public record JobDto(
     DateTime? CancelledAtUtc,
     int? CancelledByUserId,
     string? CancellationReason,
-    List<JobHistoryDto> History
+    List<JobHistoryDto> History,
+    int? ConversationId = null,
+    string? ConversationStatus = null
 );
 
 public record RequestDetailDto(
@@ -151,7 +155,9 @@ public sealed record JobListItemDto(
     DateTime? StartedAtUtc,
     DateTime? CompletedAtUtc,
     DateTime? CancelledAtUtc,
-    string? CancellationReason);
+    string? CancellationReason,
+    int? ConversationId = null,
+    string? ConversationStatus = null);
 
 public sealed class ProviderDashboardStatsDto
 {

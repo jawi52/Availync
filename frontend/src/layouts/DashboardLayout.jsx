@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useRealtime } from '../context/RealtimeContext.jsx';
 import { getInitials } from '../utils/formatters.js';
 
 export default function DashboardLayout({ mode = 'customer', children }) {
   const { user, isAdmin, hasProviderProfile, logout } = useAuth();
+  const { unreadNotifications, unreadMessages } = useRealtime();
   const location = useLocation();
   const navigate = useNavigate();
   const [quickQuery, setQuickQuery] = useState('');
@@ -15,6 +17,8 @@ export default function DashboardLayout({ mode = 'customer', children }) {
     { group: 'MENU', label: 'Dashboard', to: '/customer/dashboard' },
     { group: 'MENU', label: 'My requests', to: '/customer/requests' },
     { group: 'MENU', label: 'Jobs', to: '/customer/jobs' },
+    { group: 'MENU', label: 'Messages', to: '/messages', badge: unreadMessages },
+    { group: 'MENU', label: 'Notifications', to: '/notifications', badge: unreadNotifications },
     { group: 'GENERAL', label: 'Find a provider', to: '/search' },
     { group: 'GENERAL', label: 'Join as a pro', to: '/provider/onboarding' },
   ];
@@ -23,6 +27,8 @@ export default function DashboardLayout({ mode = 'customer', children }) {
     { group: 'MENU', label: 'Dashboard', to: '/provider/dashboard' },
     { group: 'MENU', label: 'Requests', to: '/provider/requests' },
     { group: 'MENU', label: 'Jobs', to: '/provider/jobs' },
+    { group: 'MENU', label: 'Messages', to: '/messages', badge: unreadMessages },
+    { group: 'MENU', label: 'Notifications', to: '/notifications', badge: unreadNotifications },
     { group: 'MENU', label: 'Availability', to: '/provider/availability' },
     { group: 'MENU', label: 'Listings', to: '/provider/listings' },
     { group: 'MENU', label: 'Portfolio', to: '/provider/portfolio' },
@@ -32,6 +38,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
 
   const adminMenu = [
     { group: 'MANAGE', label: 'Dashboard', to: '/admin' },
+    { group: 'MANAGE', label: 'Notifications', to: '/notifications', badge: unreadNotifications },
     { group: 'MANAGE', label: 'Users', to: '/admin/users' },
     { group: 'MANAGE', label: 'Reviews', to: '/admin/reviews' },
   ];
@@ -75,9 +82,14 @@ export default function DashboardLayout({ mode = 'customer', children }) {
                     <Link
                       key={item.to}
                       to={item.to}
-                      className={`av-sidebar-item av-btn-press ${active ? 'active' : ''}`}
+                      className={`av-sidebar-item av-btn-press d-flex align-items-center justify-content-between ${active ? 'active' : ''}`}
                     >
-                      {item.label}
+                      <span>{item.label}</span>
+                      {item.badge > 0 && (
+                        <span className="av-badge av-badge-coral" style={{ fontSize: '0.7rem' }}>
+                          {item.badge > 99 ? '99+' : item.badge}
+                        </span>
+                      )}
                     </Link>
                   );
                 })}
@@ -129,6 +141,49 @@ export default function DashboardLayout({ mode = 'customer', children }) {
             {isAdmin && !isAdminLayout && (
               <Link to="/admin" className="av-btn av-btn-dark py-1 px-3" style={{ fontSize: '0.82rem' }}>
                 Admin
+              </Link>
+            )}
+
+            <Link
+              to="/notifications"
+              className="position-relative d-inline-flex align-items-center justify-content-center p-1 text-decoration-none"
+              style={{ color: 'var(--av-dark)' }}
+              aria-label={`Notifications (${unreadNotifications} unread)`}
+              title="Notifications"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              {unreadNotifications > 0 && (
+                <span
+                  className="position-absolute top-0 start-100 translate-middle badge rounded-pill"
+                  style={{ backgroundColor: 'var(--av-coral)', color: '#fff', fontSize: '0.68rem' }}
+                >
+                  {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                </span>
+              )}
+            </Link>
+
+            {!isAdminLayout && (
+              <Link
+                to="/messages"
+                className="position-relative d-inline-flex align-items-center justify-content-center p-1 text-decoration-none"
+                style={{ color: 'var(--av-dark)' }}
+                aria-label={`Messages (${unreadMessages} unread)`}
+                title="Messages"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+                {unreadMessages > 0 && (
+                  <span
+                    className="position-absolute top-0 start-100 translate-middle badge rounded-pill"
+                    style={{ backgroundColor: 'var(--av-aubergine)', color: '#fff', fontSize: '0.68rem' }}
+                  >
+                    {unreadMessages > 99 ? '99+' : unreadMessages}
+                  </span>
+                )}
               </Link>
             )}
 

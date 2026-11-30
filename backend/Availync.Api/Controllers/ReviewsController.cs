@@ -1,5 +1,6 @@
 using Availync.Api.Auth;
 using Availync.Api.Services;
+using Availync.Data.Notifications;
 using Availync.Data.Reviews;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,15 +14,18 @@ public sealed class ReviewsController : ControllerBase
     private readonly IReviewsRepository _reviews;
     private readonly ICurrentUser _currentUser;
     private readonly IProviderIndexRefresher _providerIndexRefresher;
+    private readonly INotificationRepository? _notifications;
 
     public ReviewsController(
         IReviewsRepository reviews,
         ICurrentUser currentUser,
-        IProviderIndexRefresher providerIndexRefresher)
+        IProviderIndexRefresher providerIndexRefresher,
+        INotificationRepository? notifications = null)
     {
         _reviews = reviews;
         _currentUser = currentUser;
         _providerIndexRefresher = providerIndexRefresher;
+        _notifications = notifications;
     }
 
     public sealed record SubmitReviewRequest(
@@ -66,6 +70,18 @@ public sealed class ReviewsController : ControllerBase
 
             await _providerIndexRefresher.RefreshProviderAsync(
                 result.ProviderUserId);
+
+            if (_notifications != null)
+            {
+                await _notifications.CreateAsync(new CreateNotificationCommand(
+                    RecipientUserId: result.ProviderUserId,
+                    EventType: NotificationEventTypes.ReviewReceived,
+                    Title: $"New {request.Rating}-star review received",
+                    Description: $"A customer submitted a {request.Rating}-star review for Job #{jobId}.",
+                    RelatedEntityType: "Review",
+                    RelatedEntityId: result.ReviewId,
+                    DedupeKey: $"review-received:{result.ReviewId}"), ct);
+            }
 
             return Created(
                 $"/api/providers/{result.ProviderUserId}/reviews",
@@ -172,6 +188,18 @@ public sealed class ReviewsController : ControllerBase
 
         await _providerIndexRefresher.RefreshProviderAsync(
             result.ProviderUserId);
+
+        if (_notifications != null)
+        {
+            await _notifications.CreateAsync(new CreateNotificationCommand(
+                RecipientUserId: result.ProviderUserId,
+                EventType: NotificationEventTypes.ReviewModerated,
+                Title: request.Visible ? "Review restored" : "Review hidden by moderation",
+                Description: $"Review #{reviewId} visibility was set to {(request.Visible ? "Visible" : "Hidden")}.",
+                RelatedEntityType: "Review",
+                RelatedEntityId: reviewId,
+                IsEssential: true), ct);
+        }
 
         return Ok(result);
     }

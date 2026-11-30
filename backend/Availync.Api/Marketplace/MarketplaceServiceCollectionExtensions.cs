@@ -1,5 +1,8 @@
+using Availync.Api.Services;
 using Availync.Data;
 using Availync.Data.Marketplace;
+using Availync.Data.Messaging;
+using Availync.Data.Notifications;
 using Availync.Data.Reviews;
 using Microsoft.AspNetCore.Authorization;
 
@@ -31,6 +34,20 @@ public static class MarketplaceServiceCollectionExtensions
 
             return new SqlConnectionFactory(connectionString);
         });
+
+        services.AddScoped<
+            INotificationRepository,
+            NotificationRepository>();
+
+        services.AddScoped<
+            IMessagingRepository,
+            MessagingRepository>();
+
+        services.AddSingleton<
+            IMessageRateLimiter,
+            SlidingWindowMessageRateLimiter>();
+
+        services.AddHostedService<NotificationOutboxWorker>();
 
         services.AddScoped<
             IMarketplaceRepository,

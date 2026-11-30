@@ -456,6 +456,12 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
             DELETE FROM JobStatusHistory WHERE job_id IN (SELECT job_id FROM Jobs WHERE request_id IN (SELECT request_id FROM ServiceRequests WHERE customer_user_id IN (@CId, @PId, @TId)));
             ALTER TABLE JobStatusHistory ENABLE TRIGGER TR_JobStatusHistory_AppendOnly;
 
+            DELETE FROM NotificationOutbox WHERE recipient_user_id IN (@CId, @PId, @TId);
+            DELETE FROM Notifications WHERE recipient_user_id IN (@CId, @PId, @TId);
+            DELETE FROM NotificationPreferences WHERE user_id IN (@CId, @PId, @TId);
+            DELETE FROM ConversationReports WHERE reported_by_user_id IN (@CId, @PId, @TId) OR conversation_id IN (SELECT conversation_id FROM Conversations WHERE customer_user_id IN (@CId, @PId, @TId) OR provider_user_id IN (@CId, @PId, @TId));
+            DELETE FROM Conversations WHERE customer_user_id IN (@CId, @PId, @TId) OR provider_user_id IN (@CId, @PId, @TId);
+
             DELETE FROM Jobs WHERE request_id IN (SELECT request_id FROM ServiceRequests WHERE customer_user_id IN (@CId, @PId, @TId));
             DELETE FROM RequestOffers WHERE parent_offer_id IS NOT NULL AND (offered_by_user_id IN (@CId, @PId, @TId) OR resolved_by_user_id IN (@CId, @PId, @TId));
             DELETE FROM RequestOffers WHERE offered_by_user_id IN (@CId, @PId, @TId) OR resolved_by_user_id IN (@CId, @PId, @TId);

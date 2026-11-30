@@ -498,6 +498,23 @@ WHERE changed_by_user_id IN
 ALTER TABLE JobStatusHistory
 ENABLE TRIGGER TR_JobStatusHistory_AppendOnly;
 
+DELETE FROM NotificationOutbox
+WHERE recipient_user_id IN (@CustomerId, @ProviderId, @OtherUserId);
+
+DELETE FROM Notifications
+WHERE recipient_user_id IN (@CustomerId, @ProviderId, @OtherUserId);
+
+DELETE FROM NotificationPreferences
+WHERE user_id IN (@CustomerId, @ProviderId, @OtherUserId);
+
+DELETE FROM ConversationReports
+WHERE reported_by_user_id IN (@CustomerId, @ProviderId, @OtherUserId)
+   OR conversation_id IN (SELECT conversation_id FROM Conversations WHERE customer_user_id IN (@CustomerId, @ProviderId, @OtherUserId) OR provider_user_id IN (@CustomerId, @ProviderId, @OtherUserId));
+
+DELETE FROM Conversations
+WHERE customer_user_id IN (@CustomerId, @ProviderId, @OtherUserId)
+   OR provider_user_id IN (@CustomerId, @ProviderId, @OtherUserId);
+
 DELETE FROM Jobs
 WHERE request_id IN
 (
