@@ -131,8 +131,6 @@ public sealed class PasswordResetServiceTests
         Assert.True(cooldown.TryAcquire("user@example.com", now.AddSeconds(61)));
     }
 
-
-
     [Fact]
     public void Email_sender_is_selected_by_configuration_without_changing_reset_service()
     {

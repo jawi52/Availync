@@ -19,7 +19,7 @@ public class RelaxedSearchTests
     [Fact]
     public void Only_results_that_needed_the_radius_relaxation_are_labelled()
     {
-        // About 3.3 km and 7.8 km from the customer.
+
         var snapshot = BuildSnapshot(P(1, latOffset: 0.03), P(2, latOffset: 0.07));
         var query = Query();
         query.SearchRadiusKm = 5;
@@ -35,7 +35,7 @@ public class RelaxedSearchTests
         var near = outcome.Hits.Single(h => h.Match.ProviderId == 1);
         var far = outcome.Hits.Single(h => h.Match.ProviderId == 2);
 
-        Assert.False(near.IsRelaxed); // it would have matched the original query too
+        Assert.False(near.IsRelaxed);
         Assert.True(far.IsRelaxed);
         Assert.Equal(new[] { "Radius relaxed: 7.8 km away, your original radius was 5 km." },
             far.RelaxedRequirements);
@@ -94,7 +94,7 @@ public class RelaxedSearchTests
     [Fact]
     public void Accepting_a_radius_suggestion_gives_exactly_the_promised_providers()
     {
-        var snapshot = BuildSnapshot(P(1, latOffset: 0.1)); // about 11.1 km away
+        var snapshot = BuildSnapshot(P(1, latOffset: 0.1));
         var query = Query();
         query.SearchRadiusKm = 5;
         var pipeline = Pipeline();
@@ -145,14 +145,12 @@ public class RelaxedSearchTests
         Assert.Contains("Budget can only be increased when relaxing a search.",
             pipeline.SearchRelaxed(snapshot, withEverything, new SearchOverrides(Budget: 900m)).ValidationErrors);
 
-        // The original search set no rating and no budget, so there is nothing to relax.
         var plain = Query();
         Assert.Contains("MinRating cannot be relaxed because the original search had no minimum rating.",
             pipeline.SearchRelaxed(snapshot, plain, new SearchOverrides(MinRating: 3.0)).ValidationErrors);
         Assert.Contains("Budget cannot be relaxed because the original search had no budget.",
             pipeline.SearchRelaxed(snapshot, plain, new SearchOverrides(Budget: 2000m)).ValidationErrors);
 
-        // A rejected request does no search at all.
         var rejected = pipeline.SearchRelaxed(snapshot, withEverything, new SearchOverrides(SearchRadiusKm: 4));
         Assert.Empty(rejected.Hits);
         Assert.Empty(rejected.Funnel);
@@ -193,7 +191,7 @@ public class RelaxedSearchTests
     [Fact]
     public void A_relaxed_search_that_still_finds_nothing_is_diagnosed_and_gets_no_suggestions()
     {
-        var snapshot = BuildSnapshot(P(1, latOffset: 1.0)); // about 111 km away
+        var snapshot = BuildSnapshot(P(1, latOffset: 1.0));
         var query = Query();
         query.SearchRadiusKm = 5;
 

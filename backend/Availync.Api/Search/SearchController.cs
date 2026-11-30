@@ -114,7 +114,6 @@ public sealed class SearchController : ControllerBase
             });
         }
 
-        // Read once: this request uses one consistent snapshot.
         var snapshot = _host.CurrentSnapshot;
 
         var outcome = _pipeline.Search(

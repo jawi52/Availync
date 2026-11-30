@@ -20,10 +20,6 @@ public class RequestsController : ControllerBase
         _currentUser = currentUser ?? throw new ArgumentNullException(nameof(currentUser));
     }
 
-    /// <summary>
-    /// Creates a new service request targeting a provider listing.
-    /// Stores an immutable location snapshot, optional schedule window, and budget.
-    /// </summary>
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] CreateRequestApiRequest request, CancellationToken ct)
     {
@@ -111,9 +107,6 @@ public class RequestsController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// Retrieves paginated list of service requests submitted by the authenticated customer.
-    /// </summary>
     [HttpGet("my-requests")]
     public async Task<IActionResult> GetMyRequests([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
     {
@@ -122,9 +115,6 @@ public class RequestsController : ControllerBase
         return Ok(result);
     }
 
-    /// <summary>
-    /// Retrieves paginated list of incoming requests received by the authenticated provider.
-    /// </summary>
     [HttpGet("inbox")]
     [Authorize(Policy = AuthPolicies.Provider)]
     public async Task<IActionResult> GetInbox([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
@@ -134,9 +124,6 @@ public class RequestsController : ControllerBase
         return Ok(result);
     }
 
-    /// <summary>
-    /// Retrieves complete request details including full offer negotiation history and active job details.
-    /// </summary>
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetDetails(int id, CancellationToken ct)
     {
@@ -158,10 +145,6 @@ public class RequestsController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// Cancels an open or negotiating service request.
-    /// Closes any pending offer before marking request as Cancelled.
-    /// </summary>
     [HttpPost("{id:int}/cancel")]
     public async Task<IActionResult> Cancel(int id, CancellationToken ct)
     {

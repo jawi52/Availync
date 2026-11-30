@@ -1,9 +1,5 @@
 namespace Availync.Api.Auth;
 
-/// <summary>
-/// Development-only email sender.
-/// Production must register a provider-specific IEmailSender.
-/// </summary>
 public sealed class ConsoleEmailSender(
     ILogger<ConsoleEmailSender> logger) : IEmailSender
 {

@@ -1,4 +1,3 @@
-
 using Availync.Core.Models;
 using Availync.Engine.Indexing;
 using Xunit;

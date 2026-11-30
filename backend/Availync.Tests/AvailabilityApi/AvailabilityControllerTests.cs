@@ -1,4 +1,3 @@
-
 using System.Reflection;
 using Availync.Api.Auth;
 using Availync.Api.Controllers;

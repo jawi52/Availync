@@ -2,9 +2,6 @@ using Availync.Core.Models;
 
 namespace Availync.Data.Marketplace.StateMachines;
 
-/// <summary>
-/// Domain exception thrown when an illegal state transition is attempted in the marketplace workflow.
-/// </summary>
 public class IllegalTransitionException : InvalidOperationException
 {
     public IllegalTransitionException(string entityName, string fromState, string toState, string reason)
@@ -13,20 +10,6 @@ public class IllegalTransitionException : InvalidOperationException
     }
 }
 
-/// <summary>
-/// Pure, unit-testable state machine for ServiceRequest lifecycle.
-/// 
-/// Valid Transitions:
-/// - Open -> Negotiating (when an offer is created)
-/// - Negotiating -> Open (when all pending offers are rejected or withdrawn)
-/// - Negotiating -> Accepted (when an offer is accepted -> job created)
-/// - Open -> Cancelled (by customer or system)
-/// - Negotiating -> Cancelled (after closing/withdrawing pending offer)
-/// 
-/// Terminal States:
-/// - Accepted
-/// - Cancelled
-/// </summary>
 public static class RequestStateMachine
 {
     public static bool CanTransition(RequestStatus from, RequestStatus to)
@@ -66,19 +49,6 @@ public static class RequestStateMachine
     }
 }
 
-/// <summary>
-/// Pure, unit-testable state machine for Job lifecycle.
-/// 
-/// Valid Transitions:
-/// - Accepted -> InProgress (started by provider)
-/// - InProgress -> Completed (completed by provider)
-/// - Accepted -> Cancelled (cancelled by customer or provider with reason)
-/// - InProgress -> Cancelled (cancelled by customer or provider with reason)
-/// 
-/// Terminal States:
-/// - Completed
-/// - Cancelled
-/// </summary>
 public static class JobStateMachine
 {
     public static bool CanTransition(JobStatus from, JobStatus to)
@@ -116,11 +86,6 @@ public static class JobStateMachine
     }
 }
 
-/// <summary>
-/// State machine for RequestOffer lifecycle.
-/// Statuses: Pending, Accepted, Rejected, Countered, Withdrawn.
-/// Terminal States: Accepted, Rejected, Countered, Withdrawn.
-/// </summary>
 public enum OfferStatus
 {
     Pending,

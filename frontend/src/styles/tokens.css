@@ -1,0 +1,47 @@
+:root {
+
+  --av-cream: #FFF8EE;
+  --av-cream-alt: #FBF4E8;
+  --av-surface: #FFFFFF;
+  --av-aubergine: #47172F;
+  --av-aubergine-hover: #381124;
+  --av-aubergine-deep: #2B0D1D;
+  --av-aubergine-soft: #F6E9EE;
+  --av-coral: #D43B2C;
+  --av-coral-hover: #BC3123;
+  --av-coral-soft: #FDECE9;
+  --av-dark: #1E2733;
+  --av-dark-card: #1F2833;
+  --av-muted: #66707D;
+  --av-border: #EAE0D2;
+  --av-border-strong: #D9CBB9;
+  --av-amber: #E89B2D;
+  --av-amber-soft: #FDF2DD;
+  --av-success: #246A47;
+  --av-success-soft: #E8F5EE;
+  --av-danger: #B42318;
+  --av-danger-soft: #FEECEB;
+
+  --av-gradient-hero: linear-gradient(125deg, #2D182A 0%, #5B1E2E 48%, #BC3728 100%);
+  --av-gradient-card: linear-gradient(135deg, #47172F 0%, #CE3B2C 100%);
+  --av-gradient-dark: linear-gradient(135deg, #2A1121 0%, #4C1931 100%);
+  --av-gradient-coral-card: linear-gradient(135deg, #CF3B2C 0%, #E04A38 100%);
+
+  --av-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --av-font-serif: 'Fraunces', Georgia, 'Times New Roman', serif;
+
+  --av-radius-sm: 10px;
+  --av-radius-md: 16px;
+  --av-radius-lg: 22px;
+  --av-radius-pill: 9999px;
+  --av-shadow-sm: 0 2px 10px rgba(30, 39, 51, 0.05);
+  --av-shadow-md: 0 10px 28px rgba(30, 39, 51, 0.08);
+  --av-shadow-lg: 0 18px 44px rgba(45, 24, 42, 0.16);
+
+  --av-dur-btn: 150ms;
+  --av-dur-card: 210ms;
+  --av-dur-modal: 220ms;
+  --av-dur-step: 280ms;
+  --av-dur-reveal: 420ms;
+  --av-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}

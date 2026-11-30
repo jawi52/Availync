@@ -138,8 +138,6 @@ public sealed class AuthController(
             return Redirect($"{frontend}/auth/callback?status=google_email_not_verified");
         }
 
-        // Never silently link ordinary existing accounts. The configured admin
-        // allow-list is the only exception, allowing an explicitly provisioned admin to move to Google.
         var existingEmailUser = await users.FindByEmailAsync(email);
         bool isAllowlistedAdmin = string.Equals(
             email, configuration["AdminSeed:Email"]?.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -269,8 +267,90 @@ public sealed class AuthController(
         return Ok(new { message = "Logged out successfully." });
     }
 
-    // Email/password registration and recovery are intentionally disabled until email delivery is approved.
-    [HttpPost("register"), HttpPost("login"), HttpPost("confirm-email"), HttpPost("resend-confirmation")]
+    [HttpPost("register")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Register([FromBody] DevRegisterRequest? request)
+    {
+        if (!environment.IsDevelopment())
+        {
+            return StatusCode(StatusCodes.Status410Gone,
+                new { message = "Email-based authentication is disabled. Use Google sign-in." });
+        }
+
+        if (request is null || !request.AcceptTerms)
+            return BadRequest(new { error = "Please accept the terms before registering." });
+        if (string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Trim().Length > 100)
+            return BadRequest(new { error = "Display name is required (max 100 characters)." });
+        if (string.IsNullOrWhiteSpace(request.Email) || request.Email.Trim().Length > 256)
+            return BadRequest(new { error = "A valid email address is required." });
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 10)
+            return BadRequest(new { error = "Password must be at least 10 characters long." });
+        if (request.Password != request.ConfirmPassword)
+            return BadRequest(new { error = "Passwords do not match." });
+
+        var email = request.Email.Trim();
+        if (await users.FindByEmailAsync(email) is not null)
+            return Conflict(new { error = "An account with this email already exists." });
+
+        var user = new ApplicationUser
+        {
+            UserName = email,
+            Email = email,
+            EmailConfirmed = true,
+            DisplayName = request.DisplayName.Trim(),
+            IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow,
+            TermsAcceptedAtUtc = DateTime.UtcNow,
+        };
+
+        var created = await users.CreateAsync(user, request.Password);
+        if (!created.Succeeded)
+        {
+            return BadRequest(new { error = string.Join(" ", created.Errors.Select(e => e.Description)) });
+        }
+
+        await users.AddToRoleAsync(user, "Customer");
+        await signInManager.SignInAsync(user, isPersistent: false);
+
+        return StatusCode(StatusCodes.Status201Created, new
+        {
+            id = user.Id,
+            displayName = user.DisplayName,
+            email = user.Email,
+            message = "Account created and signed in."
+        });
+    }
+
+    [HttpPost("login")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Login([FromBody] DevLoginRequest? request)
+    {
+        if (!environment.IsDevelopment())
+        {
+            return StatusCode(StatusCodes.Status410Gone,
+                new { message = "Email-based authentication is disabled. Use Google sign-in." });
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
+            return BadRequest(new { error = "Email and password are required." });
+
+        var user = await users.FindByEmailAsync(request.Email.Trim());
+        if (user is null || !user.IsActive || !user.EmailConfirmed)
+            return Unauthorized(new { error = "Invalid email or password." });
+
+        var result = await signInManager.PasswordSignInAsync(
+            user,
+            request.Password,
+            isPersistent: request.RememberMe,
+            lockoutOnFailure: true);
+
+        if (!result.Succeeded)
+            return Unauthorized(new { error = result.IsLockedOut ? "Account temporarily locked. Try again later." : "Invalid email or password." });
+
+        return Ok(new { message = "Signed in successfully." });
+    }
+
+    [HttpPost("confirm-email"), HttpPost("resend-confirmation")]
     [AllowAnonymous]
     public IActionResult EmailAuthenticationDisabled() => StatusCode(StatusCodes.Status410Gone,
         new { message = "Email-based authentication is disabled. Use Google sign-in." });
@@ -284,4 +364,6 @@ public sealed class AuthController(
         !string.IsNullOrWhiteSpace(configuration["Authentication:Google:ClientSecret"]);
 
     public sealed record GoogleAuthRequest(bool AcceptTerms, string? ReturnOrigin = null);
+    public sealed record DevRegisterRequest(string DisplayName, string Email, string Password, string ConfirmPassword, bool AcceptTerms);
+    public sealed record DevLoginRequest(string Email, string Password, bool RememberMe = false);
 }

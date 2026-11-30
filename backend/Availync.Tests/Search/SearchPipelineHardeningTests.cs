@@ -11,7 +11,7 @@ public sealed class SearchPipelineHardeningTests
     [Fact]
     public void Provider_outside_own_service_radius_is_excluded_inside_customer_radius()
     {
-        // 0.045 degrees of latitude is approximately 5 km.
+
         var provider = P(1, latOffset: 0.045);
         provider.ServiceRadiusKm = 3;
 

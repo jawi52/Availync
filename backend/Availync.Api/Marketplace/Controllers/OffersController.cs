@@ -19,10 +19,6 @@ public class OffersController : ControllerBase
         _currentUser = currentUser ?? throw new ArgumentNullException(nameof(currentUser));
     }
 
-    /// <summary>
-    /// Creates an initial offer on an open service request.
-    /// Only the assigned provider can submit an initial offer.
-    /// </summary>
     [HttpPost("api/requests/{requestId:int}/offers")]
     public async Task<IActionResult> CreateOffer(int requestId, [FromBody] SubmitOfferApiRequest request, CancellationToken ct)
     {
@@ -86,10 +82,6 @@ public class OffersController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// Counters an existing pending offer.
-    /// Only the OTHER participant (not the offer creator) may counter.
-    /// </summary>
     [HttpPost("api/offers/{id:int}/counter")]
     public async Task<IActionResult> CounterOffer(int id, [FromBody] SubmitOfferApiRequest request, CancellationToken ct)
     {
@@ -157,11 +149,6 @@ public class OffersController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// Accepts a pending offer and transitions it into a booked Job atomically.
-    /// Strictly adheres to the Provider -> Request -> Offer lock hierarchy.
-    /// Returns 409 on double-booking or concurrent state conflict.
-    /// </summary>
     [HttpPost("api/offers/{id:int}/accept")]
     public async Task<IActionResult> AcceptOffer(int id, CancellationToken ct)
     {
@@ -204,10 +191,6 @@ public class OffersController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// Rejects a pending offer. If no other pending offer exists, the request reverts to Open.
-    /// Only the recipient of the offer may reject it.
-    /// </summary>
     [HttpPost("api/offers/{id:int}/reject")]
     public async Task<IActionResult> RejectOffer(int id, CancellationToken ct)
     {
@@ -240,10 +223,6 @@ public class OffersController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// Withdraws a pending offer. If withdrawn, the request reverts to Open.
-    /// Only the creator of the offer may withdraw it.
-    /// </summary>
     [HttpPost("api/offers/{id:int}/withdraw")]
     public async Task<IActionResult> WithdrawOffer(int id, CancellationToken ct)
     {

@@ -1,4 +1,3 @@
-
 using Availync.Core.Models;
 using Availync.Engine.Indexing.Autocomplete;
 
@@ -8,18 +7,14 @@ public sealed class ProviderServiceIndex : Availync.Core.Contracts.IServiceIndex
 {
     private readonly object _sync = new();
 
-    // Category -> providers offering that category.
     private readonly Dictionary<int, HashSet<int>> _providersByCategory = new();
 
-    // (Category, Skill) -> providers offering that skill in that category.
     private readonly Dictionary<(int CategoryId, int SkillId), HashSet<int>>
         _providersByCategoryAndSkill = new();
 
-    // Provider -> category -> skills.
     private readonly Dictionary<int, Dictionary<int, HashSet<int>>>
         _providerSnapshot = new();
 
-    // Shared autocomplete dictionary for service and skill names.
     private readonly TrieAutocomplete _autocomplete = new();
 
     public void InsertService(int categoryId, string categoryName)
@@ -94,7 +89,6 @@ public sealed class ProviderServiceIndex : Availync.Core.Contracts.IServiceIndex
                 _providerSnapshot[providerId] = categories;
             }
 
-            // Replace old memberships for this category.
             RemoveCategoryMembership(providerId, categoryId);
 
             categories[categoryId] = skills;
@@ -127,7 +121,6 @@ public sealed class ProviderServiceIndex : Availync.Core.Contracts.IServiceIndex
         }
     }
 
-    // Existing Core contract. Preserved for compatibility.
     public HashSet<int> GetCandidates(
         int categoryId,
         HashSet<int> requiredSkillIds)
@@ -136,7 +129,6 @@ public sealed class ProviderServiceIndex : Availync.Core.Contracts.IServiceIndex
             categoryId, requiredSkillIds).CandidateIds;
     }
 
-    // Extended Engine API with filtering diagnostics.
     public CandidateRetrievalResult GetCandidatesWithStageCounts(
         int categoryId,
         HashSet<int> requiredSkillIds)
@@ -160,7 +152,6 @@ public sealed class ProviderServiceIndex : Availync.Core.Contracts.IServiceIndex
                     stageCounts);
             }
 
-            // Begin with every provider indexed in this category.
             var candidateIds = _providersByCategory.TryGetValue(
                 categoryId, out var categoryProviders)
                 ? new HashSet<int>(categoryProviders)
@@ -169,7 +160,6 @@ public sealed class ProviderServiceIndex : Availync.Core.Contracts.IServiceIndex
             stageCounts.Add(
                 new StageCount("Category", candidateIds.Count));
 
-            // Resolve skill sets and process the smallest sets first.
             var skillSets = requiredSkillIds
                 .Select(skillId =>
                 {
@@ -194,8 +184,7 @@ public sealed class ProviderServiceIndex : Availync.Core.Contracts.IServiceIndex
 
                 if (candidateIds.Count == 0)
                 {
-                    // Remaining stages cannot increase the result.
-                    // Record them as zero so diagnostics remain complete.
+
                     foreach (var remaining in skillSets
                                  .Where(item => item.SkillId != skillSet.SkillId)
                                  .Where(item => !stageCounts.Any(

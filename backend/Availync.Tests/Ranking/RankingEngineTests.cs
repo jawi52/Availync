@@ -40,7 +40,6 @@ public class RankingEngineTests
         TopK = topK
     };
 
-    // 200 providers with fixed-seed random attributes, all within a few km of the customer.
     private static List<Provider> RandomProviders(int n, int seed)
     {
         var rnd = new Random(seed);
@@ -172,7 +171,7 @@ public class RankingEngineTests
 
     [Theory]
     [InlineData(PricingModel.Fixed, 500, 1000, BudgetStatus.WithinBudget)]
-    [InlineData(PricingModel.Fixed, 1000, 1000, BudgetStatus.WithinBudget)]   // equal to budget fits
+    [InlineData(PricingModel.Fixed, 1000, 1000, BudgetStatus.WithinBudget)]
     [InlineData(PricingModel.Fixed, 1500, 1000, BudgetStatus.OverBudget)]
     [InlineData(PricingModel.Starting, 500, 1000, BudgetStatus.PotentiallyWithinBudget)]
     [InlineData(PricingModel.Hourly, 500, 1000, BudgetStatus.PotentiallyWithinBudget)]

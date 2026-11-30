@@ -5,24 +5,6 @@ using Availync.Engine.Spatial;
 
 namespace Availync.Benchmarks.Baseline;
 
-/// <summary>
-/// Naive full-scan baseline search engine.
-/// Evaluates every candidate provider sequentially without indexed pruning or spatial hierarchies.
-/// 
-/// DSA / Architectural Highlights:
-/// - Baseline Control Group:
-///   Serves as the algorithmic ground truth to verify the indexed engine's correctness.
-/// - Exact Constraints:
-///   Implements identical logic for category, skills, Haversine dual-radius boundaries,
-///   weekly schedule rules, dated exceptions, active job overlaps, rating, experience, and budget.
-/// - Time Complexity:
-///   O(N * (S + R + E + J) + C log K) where:
-///   N = total providers scanned,
-///   S = skills count, R = rules count, E = exceptions count, J = booked jobs,
-///   C = surviving candidates, K = TopK.
-/// - Space Complexity:
-///   O(C) memory to hold intermediate matching candidates.
-/// </summary>
 public class NaiveBaselineSearch : IRankingEngine
 {
     public SearchResponse Search(SearchQuery query, IEnumerable<Provider> candidates)
@@ -46,21 +28,19 @@ public class NaiveBaselineSearch : IRankingEngine
 
         foreach (var p in candidateList)
         {
-            // 1. Category Constraint
+
             if (!p.Services.TryGetValue(query.CategoryId, out var service) || service == null)
             {
                 continue;
             }
             passedCategory++;
 
-            // 2. Skills Constraint (Provider must satisfy all requested skill IDs)
             if (query.RequiredSkillIds.Count > 0 && !query.RequiredSkillIds.IsSubsetOf(service.SkillIds))
             {
                 continue;
             }
             passedSkills++;
 
-            // 3. Spatial Constraint (Dual-radius Haversine check)
             double distance = ComputeHaversineDistance(
                 query.CustomerLatitude, query.CustomerLongitude,
                 p.Latitude, p.Longitude);
@@ -71,7 +51,6 @@ public class NaiveBaselineSearch : IRankingEngine
             }
             passedSpatial++;
 
-            // 4. Availability Constraint (Schedule, Exceptions, Booked Jobs)
             if (query.RequestedStartUtc.HasValue && query.RequestedEndUtc.HasValue)
             {
                 var startUtc = query.RequestedStartUtc.Value;
@@ -84,21 +63,18 @@ public class NaiveBaselineSearch : IRankingEngine
             }
             passedAvailability++;
 
-            // 5. Rating Constraint
             if (query.MinRating.HasValue && p.RatingAvg < query.MinRating.Value)
             {
                 continue;
             }
             passedRating++;
 
-            // 6. Experience Constraint
             if (query.MinExperienceYears.HasValue && (p.ClaimedExperienceYears ?? 0) < query.MinExperienceYears.Value)
             {
                 continue;
             }
             passedExperience++;
 
-            // 7. Budget Classification
             var (budgetStatus, isWithinBudgetFilter) = EvaluateBudget(service, query.Budget);
             if (!isWithinBudgetFilter)
             {
@@ -117,7 +93,6 @@ public class NaiveBaselineSearch : IRankingEngine
         stageCounts.Add(new StageCount("Experience", passedExperience));
         stageCounts.Add(new StageCount("Budget", passedBudget));
 
-        // 8. Deterministic Scoring & Top-K Ranking
         var rankedMatches = surviving
             .Select(s =>
             {
@@ -136,11 +111,10 @@ public class NaiveBaselineSearch : IRankingEngine
             })
             .OrderByDescending(m => m.RankingScore)
             .ThenBy(m => m.DistanceKm)
-            .ThenBy(m => m.ProviderId) // Deterministic tie-breaker
+            .ThenBy(m => m.ProviderId)
             .Take(Math.Max(1, query.TopK))
             .ToList();
 
-        // 9. Failure Diagnosis if no results found
         var diagnoses = GenerateDiagnoses(stageCounts, query);
 
         return new SearchResponse
@@ -151,31 +125,23 @@ public class NaiveBaselineSearch : IRankingEngine
         };
     }
 
-    /// <summary>
-    /// Computes straight-line great-circle distance between two geographic coordinates using the Haversine formula.
-    /// </summary>
     public static double ComputeHaversineDistance(double lat1, double lon1, double lat2, double lon2)
     {
         return HaversineDistance.CalculateKm(lat1, lon1, lat2, lon2);
     }
 
-    /// <summary>
-    /// Checks availability across booked jobs, dated exceptions, and weekly recurring rules.
-    /// </summary>
     public static bool IsProviderAvailable(Provider provider, DateTime startUtc, DateTime endUtc)
     {
         var requestedInterval = new TimeInterval(startUtc, endUtc);
 
-        // a. Check collisions with existing active bookings
         foreach (var job in provider.BookedJobs)
         {
             if (requestedInterval.Overlaps(job))
             {
-                return false; // Provider is already booked
+                return false;
             }
         }
 
-        // b. Check dated exceptions (UTC)
         foreach (var exc in provider.Exceptions)
         {
             var excInterval = new TimeInterval(exc.StartsAtUtc, exc.EndsAtUtc);
@@ -183,12 +149,11 @@ public class NaiveBaselineSearch : IRankingEngine
             {
                 if (!exc.IsAvailable)
                 {
-                    return false; // Unavailable exception (e.g. holiday) always takes precedence
+                    return false;
                 }
             }
         }
 
-        // Check if an available exception fully covers the requested window
         bool coveredByPositiveException = provider.Exceptions.Any(e =>
             e.IsAvailable && e.StartsAtUtc <= startUtc && e.EndsAtUtc >= endUtc);
 
@@ -197,11 +162,9 @@ public class NaiveBaselineSearch : IRankingEngine
             return true;
         }
 
-        // c. Check recurring weekly rules in Pakistan local time (UTC+5)
         var startLocal = startUtc.AddHours(5);
         var endLocal = endUtc.AddHours(5);
 
-        // Standard service slots are within the same calendar day
         int dayOfWeek = (int)startLocal.DayOfWeek;
         int startMin = startLocal.Hour * 60 + startLocal.Minute;
         int endMin = (endLocal.Date > startLocal.Date)
@@ -226,17 +189,14 @@ public class NaiveBaselineSearch : IRankingEngine
 
     private static double ComputeRankingScore(Provider p, double distanceKm, double maxRadiusKm, BudgetStatus budgetStatus)
     {
-        // 1. Rating component: up to 35 points
+
         double ratingScore = (p.RatingAvg / 5.0) * 35.0;
 
-        // 2. Completed jobs reliability: up to 25 points (logarithmic saturation at 50 jobs)
         double jobScore = Math.Min(p.CompletedJobs / 50.0, 1.0) * 25.0;
 
-        // 3. Proximity score: up to 25 points (closer gives higher score)
         double proximityFraction = maxRadiusKm > 0 ? Math.Max(0.0, 1.0 - (distanceKm / maxRadiusKm)) : 1.0;
         double proximityScore = proximityFraction * 25.0;
 
-        // 4. Budget score: up to 15 points
         double budgetScore = budgetStatus switch
         {
             BudgetStatus.WithinBudget => 15.0,

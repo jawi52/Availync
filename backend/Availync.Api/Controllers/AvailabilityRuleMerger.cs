@@ -2,7 +2,6 @@ using Availync.Data.Availability;
 
 namespace Availync.Api.Controllers;
 
-/// <summary>Validates and canonicalizes weekly windows before persistence.</summary>
 public static class AvailabilityRuleMerger
 {
     public static (IReadOnlyList<WeeklyRuleDto>? Rules, string? Error) ValidateAndMerge(
@@ -17,7 +16,6 @@ public static class AvailabilityRuleMerger
                 return (null, "Each rule must satisfy 0 <= startMinute < endMinute <= 1440.");
         }
 
-        // Sorting makes the merge O(n log n); touching intervals are joined because [a,b) U [b,c) = [a,c).
         var ordered = rules.OrderBy(r => r.DayOfWeek).ThenBy(r => r.StartMinute).ThenBy(r => r.EndMinute).ToArray();
         var merged = new List<WeeklyRuleDto>(ordered.Length);
         foreach (var rule in ordered)

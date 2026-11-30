@@ -21,7 +21,7 @@ public class RelaxationTests
     [Fact]
     public void Radius_suggestion_is_the_smallest_step_that_adds_a_provider()
     {
-        // 0.07 degrees is about 7.8 km and 0.1 degrees is about 11.1 km from the customer.
+
         var snapshot = BuildSnapshot(P(1, latOffset: 0.07), P(2, latOffset: 0.1));
         var query = Query();
         query.SearchRadiusKm = 5;
@@ -30,7 +30,7 @@ public class RelaxationTests
 
         var suggestion = Assert.Single(outcome.Suggestions);
         Assert.Equal(RelaxationKind.Radius, suggestion.Kind);
-        Assert.Equal(9, suggestion.Overrides!.SearchRadiusKm);   // 7 km is too small, 9 km reaches provider 1
+        Assert.Equal(9, suggestion.Overrides!.SearchRadiusKm);
         Assert.Equal(1, suggestion.ProviderCount);
         Assert.Equal("Increase the search radius from 5 km to 9 km: 1 provider.", suggestion.Description);
     }
@@ -62,7 +62,7 @@ public class RelaxationTests
 
         var suggestion = Assert.Single(outcome.Suggestions);
         Assert.Equal(RelaxationKind.Budget, suggestion.Kind);
-        Assert.Equal(1500m, suggestion.Overrides!.Budget);        // +50% is the first step that reaches 1500
+        Assert.Equal(1500m, suggestion.Overrides!.Budget);
         Assert.Equal(1, suggestion.ProviderCount);
         Assert.Equal("Increase the budget from PKR 1,000 to PKR 1,500 (+50%): 1 provider.", suggestion.Description);
     }
@@ -70,7 +70,7 @@ public class RelaxationTests
     [Fact]
     public void Only_requirements_the_customer_set_are_suggested()
     {
-        // No rating, budget or time window in the query, so only the radius can be relaxed.
+
         var snapshot = BuildSnapshot(P(1, latOffset: 0.1));
         var query = Query();
         query.SearchRadiusKm = 5;
@@ -89,7 +89,7 @@ public class RelaxationTests
         query.RequestedStartUtc = Start;
         query.RequestedEndUtc = Start.AddHours(2);
 
-        var outcome = Run(snapshot, query, fake: new FakeAvailability(1, 2)); // both providers are busy
+        var outcome = Run(snapshot, query, fake: new FakeAvailability(1, 2));
 
         var suggestion = Assert.Single(outcome.Suggestions);
         Assert.Equal(RelaxationKind.TimeWindow, suggestion.Kind);
@@ -113,13 +113,13 @@ public class RelaxationTests
         var outcome = Run(snapshot, query, fake: new FakeAvailability(1));
 
         Assert.Equal(before, QueryText(query));
-        Assert.NotNull(outcome.Diagnosis); // the search really did run and fail
+        Assert.NotNull(outcome.Diagnosis);
     }
 
     [Fact]
     public void No_suggestion_when_no_step_within_the_cap_helps()
     {
-        var snapshot = BuildSnapshot(P(1, latOffset: 1.0)); // about 111 km away, beyond the 30 km cap
+        var snapshot = BuildSnapshot(P(1, latOffset: 1.0));
         var query = Query();
         query.SearchRadiusKm = 5;
 
@@ -150,10 +150,10 @@ public class RelaxationTests
 
         var outcome = Run(snapshot, query, new SearchPipelineOptions { SuggestRelaxationsWhenHitsAtMost = 1 });
 
-        Assert.Single(outcome.Hits); // provider 2 is over budget
+        Assert.Single(outcome.Hits);
         var suggestion = Assert.Single(outcome.Suggestions);
         Assert.Equal(RelaxationKind.Budget, suggestion.Kind);
-        Assert.Equal(1200m, suggestion.Overrides!.Budget);   // +10% still gives 1, +20% adds provider 2
+        Assert.Equal(1200m, suggestion.Overrides!.Budget);
         Assert.Equal(2, suggestion.ProviderCount);
     }
 
@@ -177,7 +177,7 @@ public class RelaxationTests
         var finder = new RelaxationFinder((_, q) =>
         {
             calledWithRadius.Add(q.SearchRadiusKm);
-            return q.SearchRadiusKm >= 12 ? 5 : 0; // a fake counter: 12 km or more finds 5 providers
+            return q.SearchRadiusKm >= 12 ? 5 : 0;
         });
         var query = Query();
         query.SearchRadiusKm = 8;
@@ -187,7 +187,7 @@ public class RelaxationTests
         var suggestion = Assert.Single(suggestions);
         Assert.Equal(12, suggestion.Overrides!.SearchRadiusKm);
         Assert.Equal(5, suggestion.ProviderCount);
-        Assert.Equal(new[] { 8.0, 10.0, 12.0 }, calledWithRadius); // the original, then two steps, then it stops
+        Assert.Equal(new[] { 8.0, 10.0, 12.0 }, calledWithRadius);
     }
 
     [Fact]
@@ -211,7 +211,6 @@ public class RelaxationTests
 
         var copy = QueryOverrides.Apply(original, null);
 
-        // Reflection: if a property is ever added to SearchQuery and forgotten in the copy, this fails.
         foreach (var property in typeof(SearchQuery).GetProperties())
         {
             var a = property.GetValue(original);
@@ -241,7 +240,7 @@ public class RelaxationTests
         Assert.Equal(1500m, copy.Budget);
         Assert.Equal(original.MinExperienceYears, copy.MinExperienceYears);
         Assert.Equal(original.RequestedStartUtc, copy.RequestedStartUtc);
-        Assert.Equal(before, QueryText(original)); // the original is untouched
+        Assert.Equal(before, QueryText(original));
 
         var partial = QueryOverrides.Apply(original, new SearchOverrides(Budget: 2000m));
         Assert.Equal(original.SearchRadiusKm, partial.SearchRadiusKm);
@@ -258,6 +257,6 @@ public class RelaxationTests
         Assert.Null(copy.RequestedStartUtc);
         Assert.Null(copy.RequestedEndUtc);
         Assert.Equal(original.Budget, copy.Budget);
-        Assert.NotNull(original.RequestedStartUtc); // the original keeps its time window
+        Assert.NotNull(original.RequestedStartUtc);
     }
 }

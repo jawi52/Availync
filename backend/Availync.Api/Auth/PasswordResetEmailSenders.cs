@@ -18,10 +18,6 @@ public sealed class EmailOptions
     public string FromName { get; set; } = "Availync";
 }
 
-/// <summary>
-/// Development-only sender. Reset links are intentionally visible only in the console.
-/// Never register this implementation for a public deployment.
-/// </summary>
 public sealed class ConsoleAuthEmailSender(
     ILogger<ConsoleAuthEmailSender> logger) :
     IEmailSender,
@@ -54,10 +50,6 @@ public sealed class ConsoleAuthEmailSender(
     }
 }
 
-/// <summary>
-/// MailKit-backed sender shared by confirmation and password-reset workflows.
-/// Credentials are supplied only through configuration/user-secrets/environment variables.
-/// </summary>
 public sealed class SmtpAuthEmailSender(
     IOptions<EmailOptions> options) :
     IEmailSender,

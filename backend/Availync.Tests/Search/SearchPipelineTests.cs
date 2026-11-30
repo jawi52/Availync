@@ -13,8 +13,6 @@ public class SearchPipelineTests
     private const double CustLat = 31.5204, CustLon = 74.3587;
     private static readonly DateTime Start = new(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
 
-    // FAKE: Uzair's real IAvailabilityChecker is not merged yet. This one blocks the listed ids
-    // and counts how often it is asked. Replace with the real checker when it lands.
     private sealed class FakeAvailability : IAvailabilityChecker
     {
         private readonly HashSet<int> _unavailable;
@@ -29,7 +27,6 @@ public class SearchPipelineTests
         }
     }
 
-    // 0.01 degrees of latitude is about 1.1 km.
     private static Provider P(int id, int category = 1, double latOffset = 0.0, double rating = 4.0,
         int reviews = 10, int jobs = 10, int? years = 5, decimal price = 500m, int[]? skills = null)
     {
@@ -50,7 +47,6 @@ public class SearchPipelineTests
         return p;
     }
 
-    // Uses the REAL index and grid from Tajamul and Uzair.
     private static SearchSnapshot BuildSnapshot(params Provider[] providers)
     {
         var index = new ProviderServiceIndex();
@@ -64,9 +60,6 @@ public class SearchPipelineTests
         return new SearchSnapshot(index, grid, providers.ToDictionary(p => p.Id));
     }
 
-    // Each provider is built to fail exactly one stage:
-    //  1 passes everything   2 wrong skill     3 too far        4 unavailable
-    //  5 low rating          6 over budget     7 other category 8 too little experience
     private static (SearchSnapshot Snapshot, FakeAvailability Fake) Scenario() =>
         (BuildSnapshot(P(1), P(2, skills: new[] { 2 }), P(3, latOffset: 0.2), P(4), P(5, rating: 2.0),
                        P(6, price: 2000m), P(7, category: 2), P(8, years: 0)),
@@ -118,7 +111,7 @@ public class SearchPipelineTests
     {
         var (snapshot, fake) = Scenario();
         var query = Query();
-        query.RequiredSkillIds = new HashSet<int>(); // no skills asked for
+        query.RequiredSkillIds = new HashSet<int>();
 
         var outcome = new SearchPipeline(fake, new RankingEngine()).Search(snapshot, query);
 
@@ -184,7 +177,6 @@ public class SearchPipelineTests
         var (snapshot, firstFake) = Scenario();
         var (_, lastFake) = Scenario();
 
-        // Independent counts are switched off: they would add their own availability checks.
         new SearchPipeline(firstFake, new RankingEngine(),
             new SearchPipelineOptions { ComputeIndependentCounts = false }).Search(snapshot, FullQuery());
 
@@ -199,8 +191,8 @@ public class SearchPipelineTests
         };
         new SearchPipeline(lastFake, new RankingEngine(), availabilityLast).Search(snapshot, FullQuery());
 
-        Assert.Equal(5, firstFake.Calls); // everyone who passed Location
-        Assert.Equal(2, lastFake.Calls);  // only those who passed Budget, experience and rating
+        Assert.Equal(5, firstFake.Calls);
+        Assert.Equal(2, lastFake.Calls);
     }
     [Fact]
     public void Availability_is_not_asked_when_no_time_window_is_given()

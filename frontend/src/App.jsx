@@ -1,14 +1,318 @@
-﻿import { useEffect, useState } from 'react'
+import { useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext.jsx';
+import DashboardLayout from './layouts/DashboardLayout.jsx';
+import PublicLayout from './layouts/PublicLayout.jsx';
+import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
+import AdminUsersPage from './pages/AdminUsersPage.jsx';
+import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthActionsPage.jsx';
+import CustomerDashboardPage from './pages/CustomerDashboardPage.jsx';
+import CustomerOnboardingPage from './pages/CustomerOnboardingPage.jsx';
+import ExplorePage from './pages/ExplorePage.jsx';
+import LandingPage from './pages/LandingPage.jsx';
+import LoginPage from './pages/LoginPage.jsx';
+import ProviderAvailabilityPage from './pages/ProviderAvailabilityPage.jsx';
+import ProviderDashboardPage from './pages/ProviderDashboardPage.jsx';
+import { ProviderListingsPage, ProviderPortfolioPage } from './pages/ProviderManagePages.jsx';
+import ProviderOnboardingPage from './pages/ProviderOnboardingPage.jsx';
+import ProviderProfilePage from './pages/ProviderProfilePage.jsx';
+import RegisterPage from './pages/RegisterPage.jsx';
+import SearchResultsPage from './pages/SearchResultsPage.jsx';
+import TeamBuilderPage from './pages/TeamBuilderPage.jsx';
+import { LoadingState } from './components/StateBanner.jsx';
 
-export default function App() {
-  const [status, setStatus] = useState('Checking...')
+function RequireAuth({ children }) {
+  const { isAuthenticated, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="container py-5">
+        <LoadingState message="Checking session..." />
+      </div>
+    );
+  }
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+  return children;
+}
+
+function RequireAdmin({ children }) {
+  const { isAuthenticated, isAdmin, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="container py-5">
+        <LoadingState message="Checking admin session..." />
+      </div>
+    );
+  }
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+  if (!isAdmin) {
+    return <Navigate to="/customer/dashboard" replace />;
+  }
+  return children;
+}
+
+function AuthCallbackPage() {
+  const { refreshUser } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const status = searchParams.get('status');
 
   useEffect(() => {
-    fetch('/api/health/db')
-      .then((r) => r.json())
-      .then((d) => setStatus(d.database))
-      .catch(() => setStatus('API not reachable'))
-  }, [])
+    if (status !== 'success') {
+      navigate(`/login${status ? `?status=${encodeURIComponent(status)}` : ''}`, { replace: true });
+      return;
+    }
+    refreshUser().then((me) => {
+      if (!me) {
+        navigate('/login?status=google_auth_failed', { replace: true });
+        return;
+      }
+      const roles = me.roles || [];
+      if (roles.some((r) => r.toLowerCase() === 'admin')) {
+        navigate('/admin', { replace: true });
+      } else if (me.hasProviderProfile) {
+        navigate('/provider/dashboard', { replace: true });
+      } else {
+        navigate('/customer/dashboard', { replace: true });
+      }
+    });
+  }, [status, refreshUser, navigate]);
 
-  return <h1>Availync – Database: {status}</h1>
+  return (
+    <div className="container py-5">
+      <LoadingState message="Completing Google sign-in..." />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+
+          <Route
+            path="/"
+            element={
+              <PublicLayout>
+                <LandingPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/explore"
+            element={
+              <PublicLayout>
+                <ExplorePage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/search"
+            element={
+              <PublicLayout>
+                <SearchResultsPage />
+              </PublicLayout>
+            }
+          />
+          <Route path="/request/new" element={<CustomerOnboardingPage />} />
+          <Route
+            path="/team-builder"
+            element={
+              <PublicLayout>
+                <TeamBuilderPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/providers/:id"
+            element={
+              <PublicLayout>
+                <ProviderProfilePage />
+              </PublicLayout>
+            }
+          />
+
+          <Route
+            path="/login"
+            element={
+              <PublicLayout>
+                <LoginPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <PublicLayout>
+                <RegisterPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/auth/callback"
+            element={
+              <PublicLayout>
+                <AuthCallbackPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/forgot-password"
+            element={
+              <PublicLayout>
+                <ForgotPasswordPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/reset-password"
+            element={
+              <PublicLayout>
+                <ResetPasswordPage />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/verify-email"
+            element={
+              <PublicLayout>
+                <VerifyEmailPage />
+              </PublicLayout>
+            }
+          />
+
+          <Route path="/provider/onboarding" element={<ProviderOnboardingPage />} />
+
+          <Route
+            path="/customer/dashboard"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <CustomerDashboardPage initialTab="overview" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/customer/requests"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <CustomerDashboardPage initialTab="requests" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/customer/jobs"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <CustomerDashboardPage initialTab="jobs" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+
+          <Route
+            path="/provider/dashboard"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderDashboardPage initialTab="overview" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/requests"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderDashboardPage initialTab="requests" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/jobs"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderDashboardPage initialTab="jobs" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/availability"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderAvailabilityPage />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/listings"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderListingsPage />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/portfolio"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <ProviderPortfolioPage />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+
+          <Route
+            path="/admin"
+            element={
+              <RequireAdmin>
+                <DashboardLayout mode="admin">
+                  <AdminDashboardPage initialTab="overview" />
+                </DashboardLayout>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/users"
+            element={
+              <RequireAdmin>
+                <DashboardLayout mode="admin">
+                  <AdminUsersPage />
+                </DashboardLayout>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/reviews"
+            element={
+              <RequireAdmin>
+                <DashboardLayout mode="admin">
+                  <AdminDashboardPage initialTab="reviews" />
+                </DashboardLayout>
+              </RequireAdmin>
+            }
+          />
+
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  );
 }

@@ -1,20 +1,17 @@
-﻿namespace Availync.Core.Models;
+namespace Availync.Core.Models;
 
 public enum PricingModel { Fixed, Starting, Hourly, Quote }
 public enum BudgetStatus { WithinBudget, PotentiallyWithinBudget, QuoteRequired, OverBudget }
 public enum JobStatus { Accepted, InProgress, Completed, Cancelled }
 public enum RequestStatus { Open, Negotiating, Accepted, Cancelled }
 
-// Half-open interval [Start, End)
 public record TimeInterval(DateTime Start, DateTime End)
 {
     public bool Overlaps(TimeInterval other) => Start < other.End && other.Start < End;
 }
 
-// Weekly recurring rule in local Pakistan time (UTC+5), minutes since midnight (0..1440)
 public record WeeklyAvailabilityRule(int DayOfWeek, int StartMinute, int EndMinute);
 
-// One-off dated exception in UTC
 public record AvailabilityException(DateTime StartsAtUtc, DateTime EndsAtUtc, bool IsAvailable);
 
 public record ProviderServiceListing(
@@ -33,16 +30,14 @@ public class Provider
     public double Latitude { get; set; }
     public double Longitude { get; set; }
     public double ServiceRadiusKm { get; set; }
-    public int? ClaimedExperienceYears { get; set; } // Self-reported
-    public int CompletedJobs { get; set; }          // Real Availync completed jobs
-    public double RatingAvg { get; set; }           // Real average rating
+    public int? ClaimedExperienceYears { get; set; }
+    public int CompletedJobs { get; set; }
+    public double RatingAvg { get; set; }
     public int ReviewCount { get; set; }
     public int PortfolioCount { get; set; }
 
-    // Per-category service listings with skills and pricing
     public Dictionary<int, ProviderServiceListing> Services { get; set; } = new();
 
-    // Availability rules
     public List<WeeklyAvailabilityRule> WeeklyRules { get; set; } = new();
     public List<AvailabilityException> Exceptions { get; set; } = new();
     public List<TimeInterval> BookedJobs { get; set; } = new();

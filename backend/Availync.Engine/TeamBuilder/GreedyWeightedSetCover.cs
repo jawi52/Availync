@@ -2,12 +2,6 @@ using Availync.Core.Models;
 
 namespace Availync.Engine.TeamBuilder;
 
-/// <summary>
-/// Greedy weighted Set Cover over caller-supplied provider candidates.
-/// A provider's fixed package cost is the sum of its cheapest numeric listing
-/// estimates for all required categories it offers. Quote-only listings are
-/// not selectable because they have no numeric weight.
-/// </summary>
 public sealed class GreedyWeightedSetCover
 {
     private sealed record PricedListing(
@@ -45,8 +39,6 @@ public sealed class GreedyWeightedSetCover
         var selected = new List<SelectedTeamProvider>();
         decimal totalCost = 0m;
 
-        // Each successful iteration covers at least one new category,
-        // so the loop can run no more than |required categories| times.
         while (covered.Count < required.Length)
         {
             PricedProvider? best = null;
@@ -86,7 +78,6 @@ public sealed class GreedyWeightedSetCover
             foreach (var assignment in assignments)
                 covered.Add(assignment.CategoryId);
 
-            // Package cost is fixed for the selected provider, matching weighted Set Cover.
             selected.Add(new SelectedTeamProvider(
                 best.ProviderId,
                 best.PackageCost,
@@ -134,7 +125,6 @@ public sealed class GreedyWeightedSetCover
                     estimate,
                     listing.PriceModel);
 
-                // Duplicate listings are resolved deterministically to the cheapest estimate.
                 if (!listings.TryGetValue(listing.CategoryId, out var current) ||
                     priced.Cost < current.Cost ||
                     (priced.Cost == current.Cost &&
@@ -171,7 +161,7 @@ public sealed class GreedyWeightedSetCover
                 return true;
 
             case PricingModel.Hourly:
-                // No duration is available in v1, so report a one-hour estimate.
+
                 estimate = listing.PriceAmount.Value;
                 return true;
 
@@ -187,7 +177,7 @@ public sealed class GreedyWeightedSetCover
         PricedProvider current,
         int currentGain)
     {
-        // A free package has an infinite gain/cost ratio; break free-provider ties by gain then ID.
+
         bool candidateFree = candidate.PackageCost == 0m;
         bool currentFree = current.PackageCost == 0m;
 
