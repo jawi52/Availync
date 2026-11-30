@@ -1,9 +1,5 @@
 namespace Availync.Api.Controllers;
 
-/// <summary>
-/// Central UTC boundary conversion for API date-time values. Weekly rules are not converted here:
-/// their contract is already Pakistan-local minutes since midnight and the engine applies UTC+05:00.
-/// </summary>
 public static class AvailabilityTime
 {
     public static DateTime ToUtc(DateTimeOffset value)

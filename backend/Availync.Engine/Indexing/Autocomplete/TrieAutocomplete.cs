@@ -1,4 +1,3 @@
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -9,7 +8,6 @@ namespace Availync.Engine.Indexing.Autocomplete
     {
         private readonly TrieNode _root = new();
 
-        // Initial local services supported by Availync alrready in the arr
         private static readonly string[] InitialServices =
         {
             "AC Repair",

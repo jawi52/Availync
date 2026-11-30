@@ -15,7 +15,7 @@ public class DiagnosisTests
     [Fact]
     public void Empty_category_is_diagnosed_as_a_category_problem()
     {
-        var snapshot = BuildSnapshot(P(1, category: 2)); // nobody offers category 1
+        var snapshot = BuildSnapshot(P(1, category: 2));
 
         var outcome = Run(snapshot, Query());
 
@@ -57,7 +57,7 @@ public class DiagnosisTests
     {
         var snapshot = BuildSnapshot(P(1, skills: new[] { 2 }), P(2, skills: new[] { 2 }));
 
-        var outcome = Run(snapshot, Query()); // the query asks for skill 1
+        var outcome = Run(snapshot, Query());
 
         Assert.Equal(new[] { SearchConstraint.Skills }, outcome.Diagnosis!.LimitingConstraints);
         Assert.Equal("2 providers offer this category, but none offers all 1 skill(s) you asked for.",
@@ -84,7 +84,7 @@ public class DiagnosisTests
     [Fact]
     public void When_only_the_combination_fails_the_strictest_requirements_are_named()
     {
-        // Provider 1 fails only budget, 2 fails only rating, 3 fails only experience.
+
         var snapshot = BuildSnapshot(P(1, price: 2000m), P(2, rating: 2.0), P(3, years: 0));
         var query = Query();
         query.MinRating = 3.0;

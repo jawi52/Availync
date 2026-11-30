@@ -10,10 +10,7 @@ public static class MarketplaceServiceCollectionExtensions
     public static IServiceCollection AddMarketplaceServices(
         this IServiceCollection services)
     {
-        // The authentication module registers ICurrentUser.
-        // Do not register a second implementation here.
 
-        // Register the SQL connection factory abstraction.
         services.AddSingleton<ISqlConnectionFactory>(sp =>
         {
             var existing = sp.GetService<SqlConnectionFactory>();
@@ -43,7 +40,6 @@ public static class MarketplaceServiceCollectionExtensions
             IReviewsRepository,
             ReviewsRepository>();
 
-        // AddAvailyncAuth registers the real policy afterwards.
         services.AddAuthorization(options =>
         {
             if (options.GetPolicy("VerifiedActiveUser") == null)

@@ -10,11 +10,9 @@ public class SyntheticDataGeneratorTests
         const int count = 500;
         const int seed = 98765;
 
-        // Act: Generate twice with the exact same seed
         var dataset1 = SyntheticDataGenerator.Generate(count, seed);
         var dataset2 = SyntheticDataGenerator.Generate(count, seed);
 
-        // Assert: Every single property must be identical
         Assert.Equal(count, dataset1.Count);
         Assert.Equal(count, dataset2.Count);
 
@@ -58,7 +56,6 @@ public class SyntheticDataGeneratorTests
         var datasetA = SyntheticDataGenerator.Generate(100, seed: 111);
         var datasetB = SyntheticDataGenerator.Generate(100, seed: 222);
 
-        // Coordinate positions should differ across different seeds
         Assert.NotEqual(datasetA[0].Latitude, datasetB[0].Latitude);
         Assert.NotEqual(datasetA[0].Name, datasetB[0].Name);
     }
@@ -79,9 +76,9 @@ public class SyntheticDataGeneratorTests
 
         foreach (var p in providers)
         {
-            // Lahore latitude bounds: approx 31.2 to 31.7
+
             Assert.InRange(p.Latitude, 31.20, 31.70);
-            // Lahore longitude bounds: approx 74.0 to 74.55
+
             Assert.InRange(p.Longitude, 74.00, 74.55);
             Assert.InRange(p.ServiceRadiusKm, 5.0, 30.0);
         }
@@ -90,7 +87,7 @@ public class SyntheticDataGeneratorTests
     [Fact]
     public void Generate_ExhibitsSkewedCategoryDistribution()
     {
-        // High-demand categories (Electrician = 1, Plumber = 2, AC = 3) should dominate
+
         var providers = SyntheticDataGenerator.Generate(1_000, seed: 42);
 
         int topCategoriesCount = providers.Count(p =>
@@ -98,7 +95,6 @@ public class SyntheticDataGeneratorTests
 
         double topRatio = (double)topCategoriesCount / providers.Count;
 
-        // Top 3 categories should represent more than 50% of the market
         Assert.True(topRatio > 0.50, $"Top categories ratio was {topRatio:P1}, expected > 50%");
     }
 }

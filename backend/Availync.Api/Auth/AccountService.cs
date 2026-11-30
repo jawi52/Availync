@@ -36,11 +36,8 @@ public sealed class AccountService(
         if (!stamp.Succeeded)
             return stamp;
 
-        // Remove the provider immediately from the in-memory discovery snapshot.
         await indexRefresher.RefreshProviderAsync(userId);
 
-        // SignInManager can clear only the current response's cookie.
-        // Other devices are invalidated by the updated security stamp.
         var currentId = signInManager.Context.User
             .FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
 
@@ -73,7 +70,6 @@ public sealed class AccountService(
         if (!update.Succeeded)
             return update;
 
-        // A fresh stamp keeps cookies issued before deactivation invalid.
         var stamp = await users.UpdateSecurityStampAsync(user);
         if (stamp.Succeeded)
             await indexRefresher.RefreshProviderAsync(userId);

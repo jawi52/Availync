@@ -26,13 +26,12 @@ export function ProviderListingsPage() {
       setListings(Array.isArray(list) ? list : []);
       const catArr = Array.isArray(cats) ? cats : [];
       setCategories(catArr);
-      if (catArr.length > 0 && !categoryId) setCategoryId(String(catArr[0].id));
     } catch (err) {
       setError(err);
     } finally {
       setLoading(false);
     }
-  }, [categoryId]);
+  }, []);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -52,6 +51,10 @@ export function ProviderListingsPage() {
   const handleCreate = async (e) => {
     e.preventDefault();
     setError(null);
+    if (!categoryId) {
+      setError('Please select a service category.');
+      return;
+    }
     try {
       await providersApi.createListing({
         categoryId: Number(categoryId),

@@ -1,4 +1,3 @@
-
 using Dapper;
 
 namespace Availync.Data.Catalogue;
@@ -197,9 +196,6 @@ public sealed class ProviderCatalogueRepository(
                         "The new provider profile status could not be retrieved.");
             }
 
-            // Re-evaluate activation after every profile save as well. This keeps the
-            // documented rule consistent regardless of whether the profile, listing,
-            // or weekly schedule was the final onboarding step.
             const string synchronizeStatusSql = """
                 UPDATE dbo.ProviderProfiles
                 SET profile_status = CASE

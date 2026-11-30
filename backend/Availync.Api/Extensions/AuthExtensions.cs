@@ -1,4 +1,3 @@
-
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Availync.Api.Auth;
@@ -25,7 +24,6 @@ public static class AuthExtensions
         services.AddHttpContextAccessor();
         services.AddProblemDetails();
 
-        // Identity owns the application cookie and user/role persistence.
         services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
         {
             options.User.RequireUniqueEmail = true;
@@ -45,7 +43,6 @@ public static class AuthExtensions
         .AddEntityFrameworkStores<AvailyncIdentityDbContext>()
         .AddDefaultTokenProviders();
 
-        // Use cookies for browser-based authentication.
         services.ConfigureApplicationCookie(options =>
         {
             options.Cookie.Name = "availync.auth";
@@ -60,8 +57,7 @@ public static class AuthExtensions
             options.Cookie.SecurePolicy = environment.IsDevelopment()
                 ? CookieSecurePolicy.SameAsRequest
                 : CookieSecurePolicy.Always;
-            // SameSite=Lax supports localhost development; production cross-site
-            // deployments require HTTPS and SameSite=None for credentialed CORS.
+
             options.Cookie.SameSite = environment.IsDevelopment()
                 ? SameSiteMode.Lax
                 : SameSiteMode.None;
@@ -69,7 +65,6 @@ public static class AuthExtensions
             options.ExpireTimeSpan = TimeSpan.FromDays(7);
             options.SlidingExpiration = true;
 
-            // APIs should return status codes instead of login redirects.
             options.Events.OnRedirectToLogin = context =>
             {
                 context.Response.StatusCode =
@@ -87,8 +82,6 @@ public static class AuthExtensions
             };
         });
 
-        // Register Google OAuth only when both credentials are configured. The app can
-        // still start in an unconfigured environment and returns 503 from the login route.
         var googleClientId = configuration["Authentication:Google:ClientId"];
         var googleClientSecret = configuration["Authentication:Google:ClientSecret"];
         if (!string.IsNullOrWhiteSpace(googleClientId) &&
@@ -100,8 +93,7 @@ public static class AuthExtensions
                     options.ClientId = googleClientId;
                     options.ClientSecret = googleClientSecret;
                     options.SignInScheme = IdentityConstants.ExternalScheme;
-                    // GoogleOptions already requests openid, profile, and email scopes.
-                    // Google user-info v2 uses verified_email; OIDC user-info uses email_verified.
+
                     options.ClaimActions.MapJsonKey("google_verified_email_v2", "verified_email");
                     options.ClaimActions.MapJsonKey("google_email_verified", "email_verified");
                     options.ClaimActions.MapJsonKey("google_hosted_domain", "hd");
@@ -110,13 +102,11 @@ public static class AuthExtensions
                 });
         }
 
-        // Check security stamps periodically to invalidate old sessions.
         services.Configure<SecurityStampValidatorOptions>(options =>
         {
             options.ValidationInterval = TimeSpan.FromMinutes(1);
         });
 
-        // Require antiforgery validation for unsafe MVC requests.
         services.Configure<MvcOptions>(options =>
         {
             options.Filters.Add(
@@ -137,7 +127,6 @@ public static class AuthExtensions
                 : SameSiteMode.None;
         });
 
-        // Limit authentication endpoint requests by remote IP.
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode =
@@ -157,7 +146,6 @@ public static class AuthExtensions
                     }));
         });
 
-        // Authorization policies.
         services.AddAuthorization(options =>
         {
             options.AddPolicy(
@@ -183,7 +171,6 @@ public static class AuthExtensions
                         new ActiveProviderRequirement()));
         });
 
-        // Authorization handlers.
         services.AddScoped<
             IAuthorizationHandler,
             VerifiedActiveUserHandler>();
@@ -196,8 +183,6 @@ public static class AuthExtensions
             IAuthorizationHandler,
             ActiveProviderHandler>();
 
-        // Application services. Email delivery is intentionally not registered;
-        // Google OAuth is the active sign-up/sign-in path until email is commissioned.
         services.AddScoped<ICurrentUser, CurrentUser>();
         services.AddScoped<AccountService>();
         services.AddScoped<IProviderProfileRepository, ProviderProfileRepository>();

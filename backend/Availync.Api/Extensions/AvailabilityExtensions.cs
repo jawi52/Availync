@@ -11,7 +11,7 @@ public static class AvailabilityExtensions
     {
         services.AddScoped<IAvailabilityRepository, AvailabilityRepository>();
         services.AddScoped<AvailabilityChecker>();
-        // Keep the existing index refresher registration if another module has supplied the real one.
+
         services.TryAddScoped<IProviderIndexRefresher, NoOpProviderIndexRefresher>();
         return services;
     }

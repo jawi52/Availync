@@ -1,4 +1,3 @@
-
 using Availync.Core.Models;
 
 namespace Availync.Engine.Indexing;

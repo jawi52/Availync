@@ -1,4 +1,3 @@
-
 using Dapper;
 
 namespace Availync.Data.Catalogue;

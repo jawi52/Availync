@@ -1,4 +1,3 @@
-
 namespace Availync.Data.Catalogue;
 
 public interface ICatalogueNameRepository

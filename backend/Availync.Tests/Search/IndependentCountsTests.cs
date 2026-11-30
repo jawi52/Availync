@@ -24,12 +24,10 @@ public class IndependentCountsTests
 
         var outcome = new SearchPipeline(fake, new RankingEngine()).Search(snapshot, FullQuery());
 
-        // 7 providers are in the category and each constraint alone removes exactly one of them.
         Assert.Equal(
             "Category:7,Skills:6,Location:6,Availability:6,MinRating:6,MinExperience:6,Budget:6",
             IndependentText(outcome));
 
-        // The cumulative funnel for the same search keeps shrinking, which is the difference.
         Assert.Equal(
             "Category:7,Skills:6,Location:5,Availability:4,MinRating:3,MinExperience:2,Budget:1",
             FunnelText(outcome));
@@ -52,7 +50,7 @@ public class IndependentCountsTests
     [Fact]
     public void One_failing_constraint_shows_up_as_zero_in_both_views()
     {
-        // Three providers that only fail on budget.
+
         var snapshot = BuildSnapshot(P(1, price: 2000m), P(2, price: 2000m), P(3, price: 2000m));
         var query = Query();
         query.Budget = 1000m;
@@ -98,8 +96,8 @@ public class IndependentCountsTests
         new SearchPipeline(withoutFake, new RankingEngine(),
             new SearchPipelineOptions { ComputeIndependentCounts = false }).Search(snapshot, FullQuery());
 
-        Assert.Equal(5, withoutFake.Calls);       // only the 5 providers that passed Location
-        Assert.Equal(5 + 7, withFake.Calls);      // plus all 7 category providers
+        Assert.Equal(5, withoutFake.Calls);
+        Assert.Equal(5 + 7, withFake.Calls);
     }
 
     [Fact]

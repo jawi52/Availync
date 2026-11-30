@@ -39,7 +39,6 @@ public sealed class EngineHostTests
 
         loader.Active.Remove(7);
 
-        // Loader returns null when provider is no longer Active.
         await host.RefreshProviderAsync(7);
 
         Assert.False(

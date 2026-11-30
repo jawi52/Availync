@@ -12,7 +12,7 @@ public class ScoreCalculatorTests
     public void Default_weights_are_valid_and_sum_to_one()
     {
         var w = new RankingWeights();
-        w.Validate(); // must not throw
+        w.Validate();
         Assert.Equal(1.0, w.WeightSum, 9);
     }
 
@@ -34,7 +34,7 @@ public class ScoreCalculatorTests
 
         for (int i = 0; i < 2000; i++)
         {
-            // Deliberately includes nonsense: negatives and huge numbers.
+
             var s = _calc.Calculate(
                 extraSkills: rnd.Next(-5, 100),
                 distanceKm: rnd.NextDouble() * 200 - 20,
@@ -71,8 +71,8 @@ public class ScoreCalculatorTests
         Assert.Equal(1.0, _calc.DistanceScore(0, 10), 9);
         Assert.Equal(0.5, _calc.DistanceScore(5, 10), 9);
         Assert.Equal(0.0, _calc.DistanceScore(10, 10), 9);
-        Assert.Equal(0.0, _calc.DistanceScore(15, 10), 9);   // beyond the radius is clamped
-        Assert.Equal(0.0, _calc.DistanceScore(3, 0), 9);      // no divide by zero
+        Assert.Equal(0.0, _calc.DistanceScore(15, 10), 9);
+        Assert.Equal(0.0, _calc.DistanceScore(3, 0), 9);
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public class ScoreCalculatorTests
         Assert.Equal(0.0, _calc.CompletedJobsScore(0), 9);
         Assert.Equal(1.0, _calc.CompletedJobsScore(50), 9);
         Assert.Equal(1.0, _calc.CompletedJobsScore(500), 9);
-        // Early jobs matter more than later ones:
+
         double early = _calc.CompletedJobsScore(5) - _calc.CompletedJobsScore(0);
         double late = _calc.CompletedJobsScore(50) - _calc.CompletedJobsScore(45);
         Assert.True(early > late);
@@ -97,7 +97,7 @@ public class ScoreCalculatorTests
     [Fact]
     public void Ten_claimed_years_and_two_jobs_does_not_beat_four_years_and_thirty_eight_jobs()
     {
-        // Same distance, skills and budget for both. Only the trust signals differ.
+
         var experiencedButUnproven = _calc.Calculate(3, 2.3, 10, 5.0, 2, 2, 10, BudgetStatus.WithinBudget);
         var proven = _calc.Calculate(3, 2.3, 10, 4.7, 38, 38, 4, BudgetStatus.WithinBudget);
         Assert.True(proven.Total > experiencedButUnproven.Total);

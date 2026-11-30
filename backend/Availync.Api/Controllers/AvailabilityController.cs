@@ -32,7 +32,6 @@ public sealed class AvailabilityController : ControllerBase
         _checker = checker;
     }
 
-    // The provider id is always derived from the authenticated principal; clients cannot target another provider.
     private int ProviderUserId => _currentUser.RequireUserId();
 
     [HttpGet("rules")]

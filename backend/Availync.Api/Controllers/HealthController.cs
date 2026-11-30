@@ -1,4 +1,4 @@
-﻿using Availync.Data;
+using Availync.Data;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 

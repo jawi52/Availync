@@ -88,8 +88,6 @@ public sealed class ProviderProfileController(
                 model,
                 cancellationToken);
 
-            // The Provider role is informational; active-profile authorization is still
-            // independently enforced against the database by the Provider policy.
             var account = await users.FindByIdAsync(providerUserId.ToString());
             if (account is not null && !await users.IsInRoleAsync(account, "Provider"))
             {
@@ -99,7 +97,6 @@ public sealed class ProviderProfileController(
                         title: "The provider profile was saved, but role synchronization failed.");
             }
 
-            // Refresh only after the repository has committed its transaction.
             await indexRefresher.RefreshProviderAsync(providerUserId);
 
             return Ok(new

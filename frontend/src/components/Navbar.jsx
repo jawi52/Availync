@@ -24,6 +24,9 @@ export default function Navbar() {
           <Link to="/explore" className="fw-medium text-decoration-none" style={{ fontSize: '0.92rem' }}>
             Explore
           </Link>
+          <Link to="/team-builder" className="fw-medium text-decoration-none" style={{ fontSize: '0.92rem' }}>
+            Build a team
+          </Link>
           <Link to="/provider/onboarding" className="fw-medium text-decoration-none" style={{ fontSize: '0.92rem' }}>
             Join as a pro
           </Link>

@@ -20,7 +20,6 @@ public sealed class VerifiedActiveUserHandler(
         if (!int.TryParse(id, out int userId))
             return;
 
-        // The database row is authoritative; cookie claims can be stale.
         var user = await users.FindByIdAsync(userId.ToString());
 
         if (user is { IsActive: true, EmailConfirmed: true })
@@ -42,8 +41,6 @@ public sealed class LiveAdminHandler(
         if (!int.TryParse(id, out int userId))
             return;
 
-        // Re-query role membership so removed Admin access is not
-        // trusted just because an old cookie contains the role claim.
         var user = await users.FindByIdAsync(userId.ToString());
 
         if (user is { IsActive: true, EmailConfirmed: true }

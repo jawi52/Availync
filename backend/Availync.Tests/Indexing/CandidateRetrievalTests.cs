@@ -1,4 +1,3 @@
-
 using Availync.Engine.Indexing;
 using Xunit;
 

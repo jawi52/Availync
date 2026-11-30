@@ -1,7 +1,14 @@
 import { api, clearCsrfToken } from './apiClient.js';
 
+const BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
 export const authApi = {
   getMe: () => api.get('/api/auth/me'),
+  googleSignIn: (returnOrigin = window.location.origin) => {
+    window.location.assign(
+      `${BASE_URL}/api/auth/google/start?returnOrigin=${encodeURIComponent(returnOrigin)}`
+    );
+  },
   login: async (payload) => {
     const res = await api.post('/api/auth/login', payload);
     clearCsrfToken();

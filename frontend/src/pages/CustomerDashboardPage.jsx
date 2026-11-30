@@ -13,11 +13,9 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
 
-  // Counter offer inline state
   const [counterOfferId, setCounterOfferId] = useState(null);
   const [counterAmount, setCounterAmount] = useState('');
 
-  // Review modal/inline state
   const [reviewJobId, setReviewJobId] = useState(null);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
@@ -144,7 +142,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
 
       {!loading && !error && (
         <>
-          {/* 4 KPI Cards */}
+
           {initialTab === 'overview' && (
             <div className="row g-3 mb-4">
               <div className="col-6 col-lg-3">
@@ -186,7 +184,6 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
             </div>
           )}
 
-          {/* Middle 3-column grid */}
           {(initialTab === 'overview' || initialTab === 'requests') && (
             <div className="row g-3 mb-4">
               <div className="col-lg-4">
@@ -376,7 +373,6 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
             </div>
           )}
 
-          {/* Jobs List */}
           <div className="av-card p-4">
             <h2 className="h6 fw-bold mb-3">
               {initialTab === 'jobs' ? 'All jobs' : 'Upcoming & active jobs'}

@@ -16,7 +16,7 @@ public class StateMachineTests
     public void RequestStateMachine_AllowsValidTransitions(RequestStatus from, RequestStatus to)
     {
         Assert.True(RequestStateMachine.CanTransition(from, to));
-        RequestStateMachine.ValidateTransition(from, to); // Should not throw
+        RequestStateMachine.ValidateTransition(from, to);
     }
 
     [Theory]
@@ -39,11 +39,10 @@ public class StateMachineTests
     [Fact]
     public void JobStateMachine_AllowsFullHappyPath()
     {
-        // Accepted -> InProgress
+
         Assert.True(JobStateMachine.CanTransition(JobStatus.Accepted, JobStatus.InProgress));
         JobStateMachine.ValidateTransition(JobStatus.Accepted, JobStatus.InProgress);
 
-        // InProgress -> Completed
         Assert.True(JobStateMachine.CanTransition(JobStatus.InProgress, JobStatus.Completed));
         JobStateMachine.ValidateTransition(JobStatus.InProgress, JobStatus.Completed);
     }
@@ -58,10 +57,10 @@ public class StateMachineTests
     }
 
     [Theory]
-    [InlineData(JobStatus.Accepted, JobStatus.Completed)] // Cannot jump straight to completed
-    [InlineData(JobStatus.Completed, JobStatus.InProgress)] // Terminal
-    [InlineData(JobStatus.Completed, JobStatus.Cancelled)]  // Terminal
-    [InlineData(JobStatus.Cancelled, JobStatus.Accepted)]   // Terminal
+    [InlineData(JobStatus.Accepted, JobStatus.Completed)]
+    [InlineData(JobStatus.Completed, JobStatus.InProgress)]
+    [InlineData(JobStatus.Completed, JobStatus.Cancelled)]
+    [InlineData(JobStatus.Cancelled, JobStatus.Accepted)]
     public void JobStateMachine_RejectsIllegalTransitions(JobStatus from, JobStatus to)
     {
         Assert.False(JobStateMachine.CanTransition(from, to));

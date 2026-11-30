@@ -15,7 +15,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
     private readonly SqlConnectionFactory _connectionFactory;
     private readonly MarketplaceRepository _repo;
 
-    // Dedicated test IDs to isolate integration test data
     private const int CustomerId = 777101;
     private const int ProviderId = 777102;
     private const int ThirdPartyId = 777103;
@@ -48,7 +47,7 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
     [Fact]
     public async Task FullNegotiationAndJobLifecycle_SucceedsWithAuditHistory()
     {
-        // 1. Customer creates request
+
         var createReqCmd = new CreateRequestCommand(
             CustomerUserId: CustomerId,
             ProviderServiceId: _providerServiceId,
@@ -75,7 +74,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
         Assert.Empty(details.Offers);
         Assert.Null(details.Job);
 
-        // 2. Provider creates an initial offer
         var startUtc = DateTime.UtcNow.Date.AddDays(5).AddHours(10);
         var endUtc = startUtc.AddHours(2);
         var offerCmd = new CreateOfferCommand(
@@ -97,7 +95,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
         Assert.Equal(OfferStatus.Pending, details.Offers[0].Status);
         Assert.Equal(2500m, details.Offers[0].PriceAmount);
 
-        // 3. Customer counters the offer
         var counterCmd = new CounterOfferCommand(
             ParentOfferId: offerId1,
             OfferedByUserId: CustomerId,
@@ -120,7 +117,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
         Assert.Equal(offerId1, childOffer.ParentOfferId);
         Assert.Equal(2000m, childOffer.PriceAmount);
 
-        // 4. Provider accepts customer's counter-offer
         int jobId = await _repo.AcceptOfferAsync(offerId2, ProviderId);
         Assert.True(jobId > 0);
 
@@ -137,7 +133,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
         Assert.Equal("Accepted", details.Job.History[0].ToStatus);
         Assert.Null(details.Job.History[0].FromStatus);
 
-        // 5. Provider starts the job
         await _repo.StartJobAsync(jobId, ProviderId);
         details = await _repo.GetRequestDetailsAsync(requestId, CustomerId);
         Assert.NotNull(details?.Job);
@@ -146,7 +141,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
         Assert.Equal("InProgress", details.Job.History[1].ToStatus);
         Assert.Equal("Accepted", details.Job.History[1].FromStatus);
 
-        // 6. Provider completes the job
         await _repo.CompleteJobAsync(jobId, ProviderId);
         details = await _repo.GetRequestDetailsAsync(requestId, CustomerId);
         Assert.NotNull(details?.Job);
@@ -184,7 +178,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
             ScopeDescription: "Lock cylinder replacement"
         ));
 
-        // Customer rejects offer
         await _repo.RejectOfferAsync(offerId, CustomerId);
 
         var details = await _repo.GetRequestDetailsAsync(requestId, CustomerId);
@@ -221,7 +214,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
             ScopeDescription: "Tap washer replacement"
         ));
 
-        // Provider withdraws their own offer
         await _repo.WithdrawOfferAsync(offerId, ProviderId);
 
         var details = await _repo.GetRequestDetailsAsync(requestId, CustomerId);
@@ -258,7 +250,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
             ScopeDescription: "Burner and thermostat check"
         ));
 
-        // Customer cancels the request, rejecting provider's pending offer
         await _repo.CancelRequestAsync(requestId, CustomerId);
 
         var details = await _repo.GetRequestDetailsAsync(requestId, CustomerId);
@@ -297,7 +288,6 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
 
         int jobId = await _repo.AcceptOfferAsync(offerId, CustomerId);
 
-        // Customer cancels job with reason
         await _repo.CancelJobAsync(jobId, CustomerId, "Customer had an urgent family emergency");
 
         var details = await _repo.GetRequestDetailsAsync(requestId, CustomerId);
@@ -398,23 +388,18 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
             ScopeDescription: "Mount and balance ceiling fan"
         ));
 
-        // 1. Third party cannot view details
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             _repo.GetRequestDetailsAsync(requestId, ThirdPartyId));
 
-        // 2. Creator cannot accept own offer
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             _repo.AcceptOfferAsync(offerId, ProviderId));
 
-        // 3. Third party cannot accept offer
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             _repo.AcceptOfferAsync(offerId, ThirdPartyId));
 
-        // 4. Creator cannot reject own offer (must withdraw instead)
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             _repo.RejectOfferAsync(offerId, ProviderId));
 
-        // 5. Non-creator cannot withdraw someone else's offer
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             _repo.WithdrawOfferAsync(offerId, CustomerId));
     }
@@ -424,38 +409,34 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
         await using var conn = new SqlConnection(_connectionString);
         await conn.OpenAsync();
 
-        // 1. Users
         const string insertUsersSql = @"
             SET IDENTITY_INSERT AspNetUsers ON;
-            INSERT INTO AspNetUsers (Id, UserName, NormalizedUserName, Email, NormalizedEmail, EmailConfirmed, 
-                                     PasswordHash, SecurityStamp, ConcurrencyStamp, PhoneNumberConfirmed, 
+            INSERT INTO AspNetUsers (Id, UserName, NormalizedUserName, Email, NormalizedEmail, EmailConfirmed,
+                                     PasswordHash, SecurityStamp, ConcurrencyStamp, PhoneNumberConfirmed,
                                      TwoFactorEnabled, LockoutEnabled, AccessFailedCount, DisplayName, IsActive, CreatedAtUtc)
-            VALUES 
-                (@CId, 'cust777101', 'CUST777101', 'cust777101@test.availync', 'CUST777101@TEST.AVAILYNC', 1, 
+            VALUES
+                (@CId, 'cust777101', 'CUST777101', 'cust777101@test.availync', 'CUST777101@TEST.AVAILYNC', 1,
                  'hash', 'stamp1', 'stamp2', 0, 0, 0, 0, 'Test Customer 777', 1, SYSUTCDATETIME()),
-                (@PId, 'prov777102', 'PROV777102', 'prov777102@test.availync', 'PROV777102@TEST.AVAILYNC', 1, 
+                (@PId, 'prov777102', 'PROV777102', 'prov777102@test.availync', 'PROV777102@TEST.AVAILYNC', 1,
                  'hash', 'stamp3', 'stamp4', 0, 0, 0, 0, 'Test Provider 777', 1, SYSUTCDATETIME()),
-                (@TId, 'third777103', 'THIRD777103', 'third777103@test.availync', 'THIRD777103@TEST.AVAILYNC', 1, 
+                (@TId, 'third777103', 'THIRD777103', 'third777103@test.availync', 'THIRD777103@TEST.AVAILYNC', 1,
                  'hash', 'stamp5', 'stamp6', 0, 0, 0, 0, 'Test Third Party 777', 1, SYSUTCDATETIME());
             SET IDENTITY_INSERT AspNetUsers OFF;
         ";
         await conn.ExecuteAsync(insertUsersSql, new { CId = CustomerId, PId = ProviderId, TId = ThirdPartyId });
 
-        // 2. ProviderProfile
         const string insertProfileSql = @"
             INSERT INTO ProviderProfiles (user_id, bio, area_id, address_text, latitude, longitude, service_radius_km, claimed_experience_years, profile_status)
             VALUES (@PId, 'Professional electrician in Lahore', 1, 'Gulberg III', 31.5204, 74.3587, 10.0, 5, 'Active');
         ";
         await conn.ExecuteAsync(insertProfileSql, new { PId = ProviderId });
 
-        // Acceptance revalidates the live weekly schedule; test providers are available all week.
         await conn.ExecuteAsync(@"
             INSERT INTO ProviderAvailabilityRules (provider_user_id, day_of_week, start_minute, end_minute)
             SELECT @PId, days.DayOfWeek, 0, 1440
             FROM (VALUES (0),(1),(2),(3),(4),(5),(6)) AS days(DayOfWeek);",
             new { PId = ProviderId });
 
-        // 3. ProviderService
         const string insertServiceSql = @"
             INSERT INTO ProviderServices (provider_user_id, category_id, title, description, price_model, price_amount, is_active)
             VALUES (@PId, 1, 'Electrician Services', 'Complete electrical installations and repairs', 'Fixed', 2000.00, 1);

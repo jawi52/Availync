@@ -29,7 +29,6 @@ public sealed class ProviderPortfolioController(
         return Ok(items);
     }
 
-
     [HttpGet("{id:int}")]
     public async Task<IActionResult> GetItemById(int id, CancellationToken cancellationToken)
     {

@@ -7,8 +7,6 @@ public class TopKSelectorTests
 {
     private static readonly RankedCandidateComparer Cmp = new();
 
-    // Scores and distances come from tiny ranges on purpose, so MANY candidates tie
-    // and the tie-break rules are really exercised. Ids are unique, so the order is total.
     private static List<RankedCandidate> MakeRandom(int n, int seed)
     {
         var rnd = new Random(seed);
@@ -54,11 +52,11 @@ public class TopKSelectorTests
     [Fact]
     public void Tie_break_order_is_score_then_distance_then_jobs_then_id()
     {
-        var a = new RankedCandidate(5, 0.8, 2.0, 10); // best on score
-        var b = new RankedCandidate(4, 0.7, 1.0, 10); // same score as c, closer
+        var a = new RankedCandidate(5, 0.8, 2.0, 10);
+        var b = new RankedCandidate(4, 0.7, 1.0, 10);
         var c = new RankedCandidate(3, 0.7, 2.0, 50);
-        var d = new RankedCandidate(2, 0.7, 2.0, 20); // same as c but fewer jobs
-        var e = new RankedCandidate(1, 0.7, 2.0, 20); // same as d, lower id wins
+        var d = new RankedCandidate(2, 0.7, 2.0, 20);
+        var e = new RankedCandidate(1, 0.7, 2.0, 20);
 
         var result = Ids(TopKSelector.Select(new[] { d, e, c, b, a }, 5, Cmp));
         Assert.Equal(new List<int> { 5, 4, 3, 1, 2 }, result);
@@ -85,7 +83,7 @@ public class TopKSelectorTests
     [Fact]
     public void Works_on_plain_integers_largest_first()
     {
-        var best = Comparer<int>.Create((x, y) => y.CompareTo(x)); // bigger is better
+        var best = Comparer<int>.Create((x, y) => y.CompareTo(x));
         var result = TopKSelector.Select(new[] { 5, 1, 9, 3, 7 }, 3, best);
         Assert.Equal(new List<int> { 9, 7, 5 }, result);
     }

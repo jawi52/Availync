@@ -4,18 +4,6 @@ using Dapper;
 
 namespace Availync.Data.Loading;
 
-/// <summary>
-/// High-performance Dapper provider loader.
-/// Retrieves complete provider aggregates in a single database round-trip via QueryMultipleAsync,
-/// eliminating the N+1 query antipattern.
-/// 
-/// DSA / Architectural Notes:
-/// - Operation: Batch aggregate hydration.
-/// - Time Complexity: O(P + S + K + R + E + J) linear time across all fetched entities, where
-///   P = providers, S = services, K = skills, R = weekly rules, E = exceptions, J = active jobs.
-/// - Space Complexity: O(P + S + K + R + E + J) to store and index entities in memory.
-/// - Memory grouping: Uses hash-based lookups (ILookup) for O(1) expected child assignment per provider.
-/// </summary>
 public class ProviderLoader : IProviderLoader
 {
     private readonly ISqlConnectionFactory _connectionFactory;
@@ -29,7 +17,7 @@ public class ProviderLoader : IProviderLoader
     {
         const string sql = @"
             -- 1. Profiles & Stats
-            SELECT 
+            SELECT
                 pp.user_id                     AS Id,
                 u.DisplayName                  AS Name,
                 CAST(pp.latitude AS FLOAT)     AS Latitude,
@@ -53,7 +41,7 @@ public class ProviderLoader : IProviderLoader
               AND u.EmailConfirmed = 1;
 
             -- 2. Services & Skills
-            SELECT 
+            SELECT
                 ps.provider_service_id  AS ProviderServiceId,
                 ps.provider_user_id     AS ProviderUserId,
                 ps.category_id          AS CategoryId,
@@ -69,7 +57,7 @@ public class ProviderLoader : IProviderLoader
             WHERE ps.is_active = 1;
 
             -- 3. Weekly Availability Rules
-            SELECT 
+            SELECT
                 par.provider_user_id AS ProviderUserId,
                 par.day_of_week      AS DayOfWeek,
                 par.start_minute     AS StartMinute,
@@ -78,7 +66,7 @@ public class ProviderLoader : IProviderLoader
             JOIN ProviderProfiles pp ON pp.user_id = par.provider_user_id AND pp.profile_status = 'Active';
 
             -- 4. Availability Exceptions
-            SELECT 
+            SELECT
                 pae.provider_user_id AS ProviderUserId,
                 pae.starts_at_utc    AS StartsAtUtc,
                 pae.ends_at_utc      AS EndsAtUtc,
@@ -87,7 +75,7 @@ public class ProviderLoader : IProviderLoader
             JOIN ProviderProfiles pp ON pp.user_id = pae.provider_user_id AND pp.profile_status = 'Active';
 
             -- 5. Busy Intervals (Accepted or InProgress Jobs)
-            SELECT 
+            SELECT
                 ps.provider_user_id   AS ProviderUserId,
                 ro.proposed_start_utc AS StartUtc,
                 ro.proposed_end_utc   AS EndUtc
@@ -116,7 +104,7 @@ public class ProviderLoader : IProviderLoader
     {
         const string sql = @"
             -- 1. Profile & Stats
-            SELECT 
+            SELECT
                 pp.user_id                     AS Id,
                 u.DisplayName                  AS Name,
                 CAST(pp.latitude AS FLOAT)     AS Latitude,
@@ -142,7 +130,7 @@ public class ProviderLoader : IProviderLoader
               AND u.EmailConfirmed = 1;
 
             -- 2. Services & Skills
-            SELECT 
+            SELECT
                 ps.provider_service_id  AS ProviderServiceId,
                 ps.provider_user_id     AS ProviderUserId,
                 ps.category_id          AS CategoryId,
@@ -156,7 +144,7 @@ public class ProviderLoader : IProviderLoader
             WHERE ps.provider_user_id = @ProviderId AND ps.is_active = 1;
 
             -- 3. Weekly Availability Rules
-            SELECT 
+            SELECT
                 par.provider_user_id AS ProviderUserId,
                 par.day_of_week      AS DayOfWeek,
                 par.start_minute     AS StartMinute,
@@ -165,7 +153,7 @@ public class ProviderLoader : IProviderLoader
             WHERE par.provider_user_id = @ProviderId;
 
             -- 4. Availability Exceptions
-            SELECT 
+            SELECT
                 pae.provider_user_id AS ProviderUserId,
                 pae.starts_at_utc    AS StartsAtUtc,
                 pae.ends_at_utc      AS EndsAtUtc,
@@ -174,7 +162,7 @@ public class ProviderLoader : IProviderLoader
             WHERE pae.provider_user_id = @ProviderId;
 
             -- 5. Busy Intervals (Accepted or InProgress Jobs)
-            SELECT 
+            SELECT
                 ps.provider_user_id   AS ProviderUserId,
                 ro.proposed_start_utc AS StartUtc,
                 ro.proposed_end_utc   AS EndUtc
@@ -200,17 +188,15 @@ public class ProviderLoader : IProviderLoader
 
     private static List<Provider> AssembleProviders(SqlMapper.GridReader multi)
     {
-        // 1. Read Provider Profiles
+
         var profiles = multi.Read<RawProviderRow>().ToList();
         if (profiles.Count == 0)
         {
             return new List<Provider>();
         }
 
-        // 2. Read Services and aggregate their skills
         var rawServices = multi.Read<RawServiceRow>().ToList();
 
-        // Group skills by ProviderServiceId
         var servicesByProvider = rawServices
             .GroupBy(s => s.ProviderUserId)
             .ToDictionary(
@@ -244,12 +230,10 @@ public class ProviderLoader : IProviderLoader
                       .ToDictionary(l => l.CategoryId, l => l)
             );
 
-        // 3. Read Weekly Availability Rules
         var rawRules = multi.Read<RawRuleRow>().ToList();
         var rulesByProvider = rawRules
             .ToLookup(r => r.ProviderUserId, r => new WeeklyAvailabilityRule(r.DayOfWeek, r.StartMinute, r.EndMinute));
 
-        // 4. Read Availability Exceptions
         var rawExceptions = multi.Read<RawExceptionRow>().ToList();
         var exceptionsByProvider = rawExceptions
             .ToLookup(e => e.ProviderUserId, e => new AvailabilityException(
@@ -258,7 +242,6 @@ public class ProviderLoader : IProviderLoader
                 e.IsAvailable
             ));
 
-        // 5. Read Booked Jobs (Busy Intervals)
         var rawJobs = multi.Read<RawJobIntervalRow>().ToList();
         var jobsByProvider = rawJobs
             .ToLookup(j => j.ProviderUserId, j => new TimeInterval(
@@ -266,7 +249,6 @@ public class ProviderLoader : IProviderLoader
                 DateTime.SpecifyKind(j.EndUtc, DateTimeKind.Utc)
             ));
 
-        // Assemble aggregate root Provider objects
         var result = new List<Provider>(profiles.Count);
         foreach (var p in profiles)
         {

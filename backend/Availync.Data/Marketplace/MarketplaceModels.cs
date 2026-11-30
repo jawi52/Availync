@@ -28,7 +28,7 @@ public record CreateRequestCommand(
     string? AddressText,
     double Latitude,
     double Longitude,
-    string LocationSource, // 'GPS' or 'Area'
+    string LocationSource,
     DateTime? ScheduledStartUtc,
     DateTime? ScheduledEndUtc,
     decimal? BudgetMin,
@@ -132,7 +132,6 @@ public record PagedResult<T>(
     int Page,
     int PageSize
 );
-
 
 public sealed record JobListItemDto(
     int JobId,

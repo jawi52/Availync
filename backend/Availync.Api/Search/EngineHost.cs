@@ -9,10 +9,6 @@ using Availync.Engine.Spatial;
 
 namespace Availync.Api.Search;
 
-/// <summary>
-/// Owns the published search snapshot.
-/// A new complete snapshot is built before publication.
-/// </summary>
 public sealed class EngineHost : IHostedService, IProviderIndexRefresher
 {
     private readonly IProviderLoader _loader;

@@ -1,4 +1,3 @@
-
 using Availync.Engine.Indexing;
 using Xunit;
 
@@ -73,7 +72,6 @@ public class ProviderServiceIndexTests
 
         index.IndexProvider(1, 10, new[] { 1, 2 });
 
-        // Replace the provider's category 10 listing.
         index.IndexProvider(1, 10, new[] { 2, 3 });
 
         Assert.Empty(index.GetCandidates(

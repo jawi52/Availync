@@ -101,10 +101,9 @@ public sealed class AvailabilityCheckerTests
     public void RequestCrossingMidnight_CombinesAdjacentDailyRules()
     {
         var provider = ProviderWithRules(
-            new WeeklyAvailabilityRule(1, 23 * 60, 1440), // Monday 23:00–24:00 PKT
-            new WeeklyAvailabilityRule(2, 0, 2 * 60));    // Tuesday 00:00–02:00 PKT
+            new WeeklyAvailabilityRule(1, 23 * 60, 1440),
+            new WeeklyAvailabilityRule(2, 0, 2 * 60));
 
-        // Monday 18:00 UTC is Monday 23:00 PKT; 20:00 UTC is Tuesday 01:00 PKT.
         var result = _checker.CheckAvailability(provider, Utc(2026, 1, 5, 18, 0), Utc(2026, 1, 5, 20, 0));
 
         Assert.True(result.IsAvailable);
@@ -181,7 +180,6 @@ public sealed class AvailabilityCheckerTests
     {
         var provider = ProviderWithRules(new WeeklyAvailabilityRule(0, 9 * 60, 10 * 60));
 
-        // 2026-01-04 is Sunday; 04:00 UTC is 09:00 in Pakistan.
         var result = _checker.CheckAvailability(provider, Utc(2026, 1, 4, 4, 0), Utc(2026, 1, 4, 5, 0));
 
         Assert.True(result.IsAvailable);

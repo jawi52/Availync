@@ -1,4 +1,3 @@
-
 using Availync.Api.Dev;
 using Availync.Api.Extensions;
 using Availync.Api.Marketplace;
@@ -9,11 +8,9 @@ using Dapper;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Register MVC controllers (with antiforgery filter services) and OpenAPI.
 builder.Services.AddControllersWithViews();
 builder.Services.AddOpenApi();
 
-// Trust forwarded host/protocol only from explicitly configured reverse proxies.
 var trustedProxyAddresses = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>()
     ?? Array.Empty<string>();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -29,8 +26,6 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     }
 });
 
-// Never combine credentialed CORS with wildcard origins. Configure production
-// origins through Frontend:AllowedOrigins (environment variables supported).
 var allowedOrigins = builder.Configuration.GetSection("Frontend:AllowedOrigins").Get<string[]>()
     ?? (builder.Environment.IsDevelopment()
         ? new[] { "http://localhost:5173" }
@@ -53,7 +48,6 @@ builder.Services.AddCors(options => options.AddPolicy("Frontend", policy =>
         policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
 }));
 
-// Register the concrete SQL connection factory.
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 if (string.IsNullOrWhiteSpace(connectionString))
 {
@@ -63,29 +57,23 @@ if (string.IsNullOrWhiteSpace(connectionString))
 
 builder.Services.AddSingleton(new Availync.Data.SqlConnectionFactory(connectionString));
 
-// Identity database.
 builder.Services.AddDbContext<
     Availync.Identity.AvailyncIdentityDbContext>(
     options =>
         options.UseSqlServer(
             builder.Configuration.GetConnectionString("DefaultConnection")));
 
-// Register marketplace services.
 builder.Services.AddMarketplaceServices();
 
-// Register authentication and authorization.
 builder.Services.AddAvailyncAuth(
     builder.Configuration,
     builder.Environment);
 
-// Register the singleton search engine host and provider refresher.
 builder.Services.AddAvailyncEngineHost();
 
-// Register availability services.
 builder.Services.AddAvailyncAvailability();
 builder.Services.AddAvailyncCatalogue();
 
-// Register team builder.
 builder.Services.AddAvailyncTeamBuilder();
 
 var app = builder.Build();
@@ -95,9 +83,6 @@ if (await app.UseDemoSeederAsync(args))
     return;
 }
 
-// Reconcile legacy provider states on startup so profiles activated under the old
-// listing-only rule cannot remain publicly discoverable without weekly availability.
-// Suspended profiles are deliberately excluded from automatic reactivation.
 var activationConnectionFactory = app.Services.GetRequiredService<Availync.Data.SqlConnectionFactory>();
 await using (var activationConnection = activationConnectionFactory.Create())
 {
@@ -117,8 +102,6 @@ await using (var activationConnection = activationConnectionFactory.Create())
     await activationConnection.ExecuteAsync(reconcileProviderActivationSql);
 }
 
-// Configure the request pipeline. Forwarded headers must run before HTTPS redirection,
-// OAuth redirect URI generation, authentication, and host-sensitive middleware.
 app.UseForwardedHeaders();
 
 if (app.Environment.IsDevelopment())
@@ -143,7 +126,6 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-// Required for integration testing with WebApplicationFactory.
 app.Run();
 
 public partial class Program { }

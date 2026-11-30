@@ -28,7 +28,6 @@ export default function ProviderAvailabilityPage() {
   const [error, setError] = useState(null);
   const [saveMessage, setSaveMessage] = useState(null);
 
-  // New exception form
   const [showExForm, setShowExForm] = useState(false);
   const [exDate, setExDate] = useState('');
   const [exStart, setExStart] = useState('09:00');
@@ -165,7 +164,7 @@ export default function ProviderAvailabilityPage() {
 
       {!loading && (
         <div className="row g-4">
-          {/* Weekly Hours Card */}
+
           <div className="col-lg-7">
             <div className="av-card p-4">
               <h2 className="h6 fw-bold mb-3">Weekly hours</h2>
@@ -231,7 +230,6 @@ export default function ProviderAvailabilityPage() {
             </div>
           </div>
 
-          {/* Exceptions & Effective Preview */}
           <div className="col-lg-5 d-flex flex-column gap-4">
             <div className="av-card p-4">
               <h2 className="h6 fw-bold mb-3">Exceptions</h2>

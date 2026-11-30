@@ -3,19 +3,18 @@ using Availync.Engine.Indexing;
 
 namespace Availync.Engine.Search;
 
-/// <summary>Step sizes and caps for relaxation. Defaults follow the project guide.</summary>
 public sealed record RelaxationOptions
 {
     public double RadiusStepKm { get; init; } = 2.0;
     public double MaxRadiusKm { get; init; } = 30.0;
     public double RatingStep { get; init; } = 0.1;
     public double MinRatingFloor { get; init; } = 1.0;
-    public decimal BudgetStepFraction { get; init; } = 0.10m;        // +10% per step
-    public decimal MaxBudgetIncreaseFraction { get; init; } = 1.0m;  // never more than +100%
+    public decimal BudgetStepFraction { get; init; } = 0.10m;
+    public decimal MaxBudgetIncreaseFraction { get; init; } = 1.0m;
 
     public void Validate()
     {
-        // The minimum step sizes stop a tiny step from causing millions of trials.
+
         if (!double.IsFinite(RadiusStepKm) || RadiusStepKm < 0.1)
             throw new ArgumentException("RadiusStepKm must be at least 0.1.");
         if (!double.IsFinite(MaxRadiusKm) || MaxRadiusKm <= 0 || MaxRadiusKm > 200)
@@ -31,18 +30,6 @@ public sealed record RelaxationOptions
     }
 }
 
-/// <summary>
-/// Finds the smallest loosening of each requirement that gives MORE providers than the original
-/// search. It only SUGGESTS. It never applies anything and never changes the query it is given.
-///
-/// How: for each loosenable requirement, try one small step at a time with everything else
-/// unchanged. Loosening can only add providers, never remove them, so the first step that helps
-/// is the smallest step that helps. (Because the count only grows, binary search could find it
-/// with fewer trials; we use a plain loop because it is easier to explain.)
-///
-/// It gets a "count matches" function instead of the whole pipeline, so the stepping logic can be
-/// tested with a fake counter.
-/// </summary>
 public sealed class RelaxationFinder
 {
     private readonly Func<SearchSnapshot, SearchQuery, int> _countMatches;
@@ -57,10 +44,6 @@ public sealed class RelaxationFinder
         _options.Validate();
     }
 
-    /// <summary>
-    /// Returns zero or more suggestions in a fixed order: radius, minimum rating, budget, time window.
-    /// A requirement the customer did not set is never suggested. An invalid query gives no suggestions.
-    /// </summary>
     public IReadOnlyList<RelaxationSuggestion> Suggest(SearchSnapshot snapshot, SearchQuery query)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -86,7 +69,7 @@ public sealed class RelaxationFinder
     {
         for (int k = 1; ; k++)
         {
-            // Counting steps (k * step) avoids the drift of repeatedly adding a double.
+
             double radius = query.SearchRadiusKm + k * _options.RadiusStepKm;
             if (radius > _options.MaxRadiusKm + 1e-9) return null;
 
@@ -104,7 +87,7 @@ public sealed class RelaxationFinder
 
     private RelaxationSuggestion? TryMinRating(SearchSnapshot snapshot, SearchQuery query, int baseline)
     {
-        if (query.MinRating is not { } minRating) return null; // the customer set no minimum
+        if (query.MinRating is not { } minRating) return null;
 
         for (int k = 1; ; k++)
         {
@@ -125,7 +108,7 @@ public sealed class RelaxationFinder
 
     private RelaxationSuggestion? TryBudget(SearchSnapshot snapshot, SearchQuery query, int baseline)
     {
-        if (query.Budget is not { } budget || budget <= 0m) return null; // no budget, or nothing to scale
+        if (query.Budget is not { } budget || budget <= 0m) return null;
 
         for (int k = 1; ; k++)
         {
@@ -146,7 +129,6 @@ public sealed class RelaxationFinder
         }
     }
 
-    // Advice only: we cannot choose a new time for the customer, so Overrides stays null.
     private RelaxationSuggestion? TryTimeWindow(SearchSnapshot snapshot, SearchQuery query, int baseline)
     {
         if (query.RequestedStartUtc is null || query.RequestedEndUtc is null) return null;

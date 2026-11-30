@@ -4,11 +4,6 @@ using Microsoft.Data.SqlClient;
 
 namespace Availync.Data.Availability;
 
-/// <summary>
-/// SQL Server/Dapper persistence for a provider's own availability.
-/// Rule replacement locks the parent ProviderProfiles row before deleting/inserting so concurrent
-/// replacements for the same provider serialize, including when that provider currently has no rules.
-/// </summary>
 public sealed class AvailabilityRepository : IAvailabilityRepository
 {
     private readonly ISqlConnectionFactory _connectionFactory;
@@ -38,8 +33,7 @@ ORDER BY day_of_week, start_minute, end_minute;";
 
         try
         {
-            // HOLDLOCK protects the key/range for the transaction; UPDLOCK prevents competing writers
-            // from both passing the parent-row lock before either starts replacing child rows.
+
             var providerExists = await connection.ExecuteScalarAsync<int?>(new CommandDefinition(
                 "SELECT user_id FROM ProviderProfiles WITH (UPDLOCK, HOLDLOCK) WHERE user_id = @ProviderUserId;",
                 new { ProviderUserId = providerUserId }, transaction, cancellationToken: cancellationToken));
@@ -60,9 +54,6 @@ VALUES (@ProviderUserId, @DayOfWeek, @StartMinute, @EndMinute);";
                     transaction, cancellationToken: cancellationToken));
             }
 
-            // Keep provider activation aligned with the product rule: at least one active
-            // listing AND at least one weekly availability rule are required. Suspensions
-            // are never lifted by an availability edit.
             const string syncStatusSql = @"
 UPDATE dbo.ProviderProfiles
 SET profile_status = CASE
@@ -164,7 +155,7 @@ WHERE exception_id = @ExceptionId AND provider_user_id = @ProviderUserId;";
     {
         await using var connection = _connectionFactory.Create();
         await connection.OpenAsync(cancellationToken);
-        // A serializable read gives the preview one coherent view if a provider edits rules/exceptions concurrently.
+
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
 
         const string providerSql = "SELECT user_id FROM ProviderProfiles WITH (HOLDLOCK) WHERE user_id = @ProviderUserId;";
