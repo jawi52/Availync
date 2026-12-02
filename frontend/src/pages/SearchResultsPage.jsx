@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import StarRating from '../components/StarRating.jsx';
-import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
+import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { searchApi } from '../services/searchApi.js';
@@ -34,6 +34,7 @@ export default function SearchResultsPage() {
   const [searchOutcome, setSearchOutcome] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const skipNextAutoSearchRef = useRef(false);
 
   const cities = useMemo(() => getCities(), []);
   const cityAreas = useMemo(() => getAreasForCity(selectedCity), [selectedCity]);
@@ -121,6 +122,10 @@ export default function SearchResultsPage() {
 
   useEffect(() => {
     if (categoryId && activeLocation) {
+      if (skipNextAutoSearchRef.current) {
+        skipNextAutoSearchRef.current = false;
+        return undefined;
+      }
       const id = setTimeout(() => {
         runSearch();
       }, 0);
@@ -132,15 +137,83 @@ export default function SearchResultsPage() {
   const handleApplyRelaxation = async (suggestion) => {
     const query = buildQueryPayload();
     if (!query) return;
+
+    const ov = suggestion?.overrides || null;
+    const isTimeWindow =
+      suggestion?.kind === 'TimeWindow' || suggestion?.kind === 3;
+
+    if (
+      ov?.searchRadiusKm != null ||
+      ov?.budget != null ||
+      ov?.minRating != null ||
+      isTimeWindow
+    ) {
+      skipNextAutoSearchRef.current = true;
+    }
+
+    if (ov?.searchRadiusKm != null) setRadiusKm(String(ov.searchRadiusKm));
+    if (ov?.budget != null) setBudget(String(ov.budget));
+    if (ov?.minRating != null) setMinRating(String(ov.minRating));
+    if (isTimeWindow) {
+      setWhenDate('');
+      setWhenTime('');
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const accepted = {
-        searchRadiusKm: suggestion.newRadiusKm ?? suggestion.suggestedRadiusKm ?? null,
-        budget: suggestion.newBudget ?? suggestion.suggestedBudget ?? null,
-        minRating: suggestion.newMinRating ?? null,
-      };
-      const res = await searchApi.searchRelaxed(query, accepted);
+      if (ov && (ov.searchRadiusKm != null || ov.budget != null || ov.minRating != null)) {
+        const accepted = {
+          searchRadiusKm: ov.searchRadiusKm ?? null,
+          budget: ov.budget ?? null,
+          minRating: ov.minRating ?? null,
+        };
+        const res = await searchApi.searchRelaxed(query, accepted);
+        setSearchOutcome(res);
+      } else {
+        const nextQuery = {
+          ...query,
+          ...(isTimeWindow ? { requestedStartUtc: null, requestedEndUtc: null } : {}),
+        };
+        const res = await searchApi.search(nextQuery);
+        setSearchOutcome(res);
+      }
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleApplyConstraintFix = async (constraint) => {
+    const query = buildQueryPayload();
+    if (!query) return;
+
+    skipNextAutoSearchRef.current = true;
+    const nextQuery = { ...query };
+    if (constraint === 'Skills') {
+      setSelectedSkillIds([]);
+      nextQuery.requiredSkillIds = [];
+    } else if (constraint === 'Budget') {
+      setBudget('');
+      nextQuery.budget = null;
+    } else if (constraint === 'MinRating') {
+      setMinRating('');
+      nextQuery.minRating = null;
+    } else if (constraint === 'Availability') {
+      setWhenDate('');
+      setWhenTime('');
+      nextQuery.requestedStartUtc = null;
+      nextQuery.requestedEndUtc = null;
+    } else if (constraint === 'Location') {
+      setRadiusKm('30');
+      nextQuery.searchRadiusKm = 30;
+    }
+
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await searchApi.search(nextQuery);
       setSearchOutcome(res);
     } catch (err) {
       setError(err);
@@ -447,93 +520,132 @@ export default function SearchResultsPage() {
         </div>
       )}
 
-      {!loading && !error && Boolean(categoryId && activeLocation) && (results.length === 0 || funnel.length > 0) && (
+      {!loading && !error && Boolean(categoryId && activeLocation) && results.length > 0 && funnel.length > 0 && (
         <div className="av-card p-4">
-          <h2 className="h6 fw-bold mb-2">
-            {results.length === 0 ? 'Why not found?' : 'Search funnel breakdown'}
-          </h2>
-
-          {funnel.length > 0 && (
-            <div className="mb-3">
-              <div className="small text-muted mb-2">
-                {funnel.map((f, idx) => (
-                  <span key={f.stage}>
-                    {idx > 0 && ' → '}
-                    {f.stage} {f.candidatesPassed}
-                  </span>
-                ))}
-              </div>
-              <div className="d-flex flex-column gap-2">
-                {funnel.map((bar) => (
-                  <div
-                    key={bar.stage}
-                    style={{
-                      height: 8,
-                      width: `${Math.max(4, Math.round(((bar.candidatesPassed || 0) / maxFunnel) * 100))}%`,
-                      backgroundColor: 'var(--av-coral)',
-                      borderRadius: 'var(--av-radius-pill)',
-                    }}
-                    title={`${bar.stage}: ${bar.candidatesPassed}`}
-                  />
-                ))}
-              </div>
+          <h2 className="h6 fw-bold mb-2">Search funnel breakdown</h2>
+          <div className="mb-1">
+            <div className="small text-muted mb-2">
+              {funnel.map((f, idx) => (
+                <span key={f.stage}>
+                  {idx > 0 && ' → '}
+                  {f.stage} {f.candidatesPassed}
+                </span>
+              ))}
             </div>
-          )}
-
-          {(searchOutcome?.diagnosis?.explanation ||
-            searchOutcome?.diagnosis?.summary ||
-            searchOutcome?.diagnosis?.limitingRequirement) && (
-            <div
-              className="p-2 px-3 rounded-3 small mb-3 fw-medium"
-              style={{ backgroundColor: 'var(--av-cream-alt)', color: 'var(--av-dark)' }}
-            >
-              {searchOutcome.diagnosis.explanation ||
-                searchOutcome.diagnosis.summary ||
-                searchOutcome.diagnosis.limitingRequirement}
+            <div className="d-flex flex-column gap-2">
+              {funnel.map((bar) => (
+                <div
+                  key={bar.stage}
+                  style={{
+                    height: 8,
+                    width: `${Math.max(4, Math.round(((bar.candidatesPassed || 0) / maxFunnel) * 100))}%`,
+                    backgroundColor: 'var(--av-coral)',
+                    borderRadius: 'var(--av-radius-pill)',
+                  }}
+                  title={`${bar.stage}: ${bar.candidatesPassed}`}
+                />
+              ))}
             </div>
-          )}
+          </div>
+        </div>
+      )}
 
-          {results.length === 0 && minRating && (
-            <div className="mb-3">
-              <button
-                type="button"
-                onClick={() => setMinRating('')}
-                className="av-btn av-btn-outline av-btn-press btn-sm"
-              >
-                Show providers of any rating
-              </button>
-            </div>
-          )}
+      {!loading && !error && Boolean(categoryId && activeLocation) && searchOutcome && results.length === 0 && (
+        <div className="av-card p-4">
+          <h2 className="h6 fw-bold mb-2">Why no providers matched</h2>
 
-          {searchOutcome?.relaxationSuggestions?.length > 0 && (
-            <div>
-              <div className="d-flex flex-wrap gap-2 mb-2">
-                {searchOutcome.relaxationSuggestions.map((sug, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => handleApplyRelaxation(sug)}
-                    className="av-btn av-btn-outline av-btn-press btn-sm"
-                  >
-                    {sug.description || sug.label || 'Relax requirement'}
-                  </button>
-                ))}
-              </div>
-              <div className="small text-muted">Nothing changes until you click.</div>
-            </div>
-          )}
+          <div
+            className="p-3 rounded-3 small mb-3 fw-medium"
+            style={{ backgroundColor: 'var(--av-cream-alt)', color: 'var(--av-dark)' }}
+          >
+            {searchOutcome?.diagnosis?.explanation ||
+              searchOutcome?.diagnosis?.summary ||
+              'No providers matched all of your current filters.'}
+          </div>
 
-          {results.length === 0 && !searchOutcome?.relaxationSuggestions?.length && (
-            <EmptyState
-              title="No matching providers found"
-              description="Try widening your radius, adjusting your budget, or removing skill filters."
-              action={
-                <button type="button" onClick={handleReset} className="av-btn av-btn-aubergine av-btn-press">
-                  Reset filters
+          {(() => {
+            const constraintNames = (searchOutcome?.diagnosis?.limitingConstraints || []).map((c) => {
+              const map = ['Category', 'Skills', 'Location', 'Availability', 'MinRating', 'MinExperience', 'Budget'];
+              return typeof c === 'number' ? map[c] : c;
+            });
+            const suggestions = searchOutcome?.relaxationSuggestions || [];
+            const hasSkillsFix = constraintNames.includes('Skills') && selectedSkillIds.length > 0;
+            const hasBudgetFix = constraintNames.includes('Budget') && budget && !suggestions.some((s) => s.overrides?.budget != null);
+            const hasRatingFix = constraintNames.includes('MinRating') && minRating && !suggestions.some((s) => s.overrides?.minRating != null);
+            const hasTimeFix = constraintNames.includes('Availability') && whenDate && whenTime && !suggestions.some((s) => s.kind === 'TimeWindow' || s.kind === 3);
+            const hasRadiusFix = constraintNames.includes('Location') && Number(radiusKm) < 30 && !suggestions.some((s) => s.overrides?.searchRadiusKm != null);
+
+            if (suggestions.length === 0 && !hasSkillsFix && !hasBudgetFix && !hasRatingFix && !hasTimeFix && !hasRadiusFix) {
+              return (
+                <button type="button" onClick={handleReset} className="av-btn av-btn-aubergine av-btn-press btn-sm">
+                  Reset all filters
                 </button>
-              }
-            />
-          )}
+              );
+            }
+
+            return (
+              <div>
+                <div className="small text-muted mb-2">Click an option below to apply that change:</div>
+                <div className="d-flex flex-wrap gap-2">
+                  {suggestions.map((sug, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleApplyRelaxation(sug)}
+                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                    >
+                      Apply: {sug.description || sug.explanation || sug.label || 'Relax requirement'}
+                    </button>
+                  ))}
+                  {hasSkillsFix && (
+                    <button
+                      type="button"
+                      onClick={() => handleApplyConstraintFix('Skills')}
+                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                    >
+                      Apply: Remove skill filters
+                    </button>
+                  )}
+                  {hasBudgetFix && (
+                    <button
+                      type="button"
+                      onClick={() => handleApplyConstraintFix('Budget')}
+                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                    >
+                      Apply: Remove budget limit
+                    </button>
+                  )}
+                  {hasRatingFix && (
+                    <button
+                      type="button"
+                      onClick={() => handleApplyConstraintFix('MinRating')}
+                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                    >
+                      Apply: Show providers of any rating
+                    </button>
+                  )}
+                  {hasTimeFix && (
+                    <button
+                      type="button"
+                      onClick={() => handleApplyConstraintFix('Availability')}
+                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                    >
+                      Apply: Search any available time
+                    </button>
+                  )}
+                  {hasRadiusFix && (
+                    <button
+                      type="button"
+                      onClick={() => handleApplyConstraintFix('Location')}
+                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                    >
+                      Apply: Widen radius to 30 km
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
     </div>
