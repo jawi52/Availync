@@ -515,6 +515,14 @@ DELETE FROM Conversations
 WHERE customer_user_id IN (@CustomerId, @ProviderId, @OtherUserId)
    OR provider_user_id IN (@CustomerId, @ProviderId, @OtherUserId);
 
+DELETE FROM JobDestinationSnapshots
+WHERE request_id IN
+(
+    SELECT request_id
+    FROM ServiceRequests
+    WHERE customer_user_id IN (@CustomerId, @ProviderId, @OtherUserId)
+);
+
 DELETE FROM Jobs
 WHERE request_id IN
 (

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import AvailyncMap from '../components/AvailyncMap.jsx';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { availabilityApi } from '../services/availabilityApi.js';
+import { locationsApi } from '../services/locationsApi.js';
 import { marketplaceApi } from '../services/marketplaceApi.js';
 import { providersApi } from '../services/providersApi.js';
 import { DAYS_OF_WEEK, formatDateTimePkt, formatPkr } from '../utils/formatters.js';
@@ -21,6 +23,8 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const [offerReqId, setOfferReqId] = useState(null);
   const [offerPrice, setOfferPrice] = useState('');
   const [offerNotes, setOfferNotes] = useState('');
+  const [directionsData, setDirectionsData] = useState(null);
+  const [directionsLoadingId, setDirectionsLoadingId] = useState(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -84,6 +88,32 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
       await loadData();
     } catch (err) {
       setActionError(err);
+    }
+  };
+
+  const handleStartDirections = (jobId) => {
+    setActionError(null);
+    setDirectionsLoadingId(jobId);
+
+    const fetchRoute = async (originLat = null, originLng = null) => {
+      try {
+        const res = await locationsApi.getJobDirections(jobId, originLat, originLng);
+        setDirectionsData({ jobId, ...res });
+      } catch (err) {
+        setActionError(err);
+      } finally {
+        setDirectionsLoadingId(null);
+      }
+    };
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => fetchRoute(pos.coords.latitude, pos.coords.longitude),
+        () => fetchRoute(null, null),
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    } else {
+      fetchRoute(null, null);
     }
   };
 
@@ -360,6 +390,17 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                             Message
                           </Link>
                         )}
+                        {(j.status === 'Accepted' || j.status === 'InProgress') && (
+                          <button
+                            type="button"
+                            onClick={() => handleStartDirections(jid)}
+                            disabled={directionsLoadingId === jid}
+                            className="av-btn av-btn-outline btn-sm py-1 px-2"
+                            style={{ fontSize: '0.78rem' }}
+                          >
+                            {directionsLoadingId === jid ? 'Routing...' : 'Start Directions'}
+                          </button>
+                        )}
                         {j.status === 'Accepted' && (
                           <button
                             type="button"
@@ -387,6 +428,62 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
               </div>
             )}
           </div>
+
+          {directionsData && (
+            <div className="av-card p-4 mt-4">
+              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                <div>
+                  <h2 className="h6 fw-bold mb-1">Directions to Job #{directionsData.jobId}</h2>
+                  <div className="small text-muted">
+                    Destination: {directionsData.destinationAddress || directionsData.destinationLabel || 'Confirmed location'} &middot;{' '}
+                    <strong>{directionsData.distanceKm} km</strong> (~{directionsData.durationMinutes} min) &middot;{' '}
+                    <span className="av-badge av-badge-neutral">{directionsData.routingSource}</span>
+                  </div>
+                  {directionsData.originSource === 'ProviderProfileFallback' && (
+                    <div className="small text-warning mt-1">
+                      Using registered provider base location (browser GPS unavailable).
+                    </div>
+                  )}
+                </div>
+                <div className="d-flex gap-2">
+                  <a
+                    href={`https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${directionsData.originLatitude}%2C${directionsData.originLongitude}%3B${directionsData.destinationLatitude}%2C${directionsData.destinationLongitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="av-btn av-btn-outline btn-sm"
+                  >
+                    Open in OpenStreetMap
+                  </a>
+                  <button
+                    type="button"
+                    className="av-btn av-btn-ghost btn-sm"
+                    onClick={() => setDirectionsData(null)}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+              <AvailyncMap
+                center={{ lat: directionsData.destinationLatitude, lng: directionsData.destinationLongitude }}
+                zoom={12}
+                destinationPin={{
+                  lat: directionsData.destinationLatitude,
+                  lng: directionsData.destinationLongitude,
+                  label: directionsData.destinationAddress || directionsData.destinationLabel || 'Job destination',
+                }}
+                markers={[
+                  {
+                    id: 'origin',
+                    lat: directionsData.originLatitude,
+                    lng: directionsData.originLongitude,
+                    title: directionsData.originSource === 'BrowserGPS' ? 'Your GPS location' : 'Registered provider base',
+                  },
+                ]}
+                routeGeometry={directionsData.routeGeometry}
+                height={320}
+              />
+            </div>
+          )}
         </>
       )}
     </div>

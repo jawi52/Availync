@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ErrorBanner } from '../components/StateBanner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { authApi } from '../services/authApi.js';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -92,6 +93,20 @@ export default function LoginPage() {
             {loading ? 'Logging in...' : 'Log in'}
           </button>
         </form>
+
+        <div className="d-flex align-items-center gap-2 my-3 text-muted small">
+          <hr className="flex-grow-1 my-0" />
+          <span>or</span>
+          <hr className="flex-grow-1 my-0" />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => authApi.googleSignIn()}
+          className="av-btn av-btn-outline av-btn-press w-100 d-flex align-items-center justify-content-center gap-2"
+        >
+          <span>Continue with Google</span>
+        </button>
 
         <div className="text-center small text-muted mt-4">
           New to Availync?{' '}

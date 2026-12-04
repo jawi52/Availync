@@ -1189,6 +1189,14 @@ public class MarketplaceRepository : IMarketplaceRepository
                 VALUES (@RequestId, @OfferId, 'Accepted', SYSUTCDATETIME(), SYSUTCDATETIME());
                 DECLARE @JobId INT = SCOPE_IDENTITY();
 
+                -- 2b. Save immutable accepted-job destination snapshot
+                INSERT INTO JobDestinationSnapshots (
+                    job_id, request_id, location_label, address_text, latitude, longitude, location_source, confirmed_at_utc
+                )
+                SELECT @JobId, r.request_id, r.location_label, r.address_text, r.latitude, r.longitude, r.location_source, SYSUTCDATETIME()
+                FROM ServiceRequests r
+                WHERE r.request_id = @RequestId;
+
                 -- 3. Insert initial JobStatusHistory (append-only)
                 INSERT INTO JobStatusHistory (job_id, from_status, to_status, changed_by_user_id, changed_at_utc, note)
                 VALUES (@JobId, NULL, 'Accepted', @ActingUserId, SYSUTCDATETIME(), 'Offer accepted and job initiated');

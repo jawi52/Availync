@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import AvailyncMap from '../components/AvailyncMap.jsx';
 import StarRating from '../components/StarRating.jsx';
 import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
@@ -32,6 +33,7 @@ export default function SearchResultsPage() {
   const [whenTime, setWhenTime] = useState(() => searchParams.get('time') || '');
 
   const [searchOutcome, setSearchOutcome] = useState(null);
+  const [showMap, setShowMap] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const skipNextAutoSearchRef = useRef(false);
@@ -426,10 +428,49 @@ export default function SearchResultsPage() {
           <span className="fw-bold">Not sure who to pick?</span>{' '}
           <span className="text-muted">Compare ranked reasons and request an estimate from your top match.</span>
         </div>
-        <button type="button" onClick={runSearch} className="av-btn av-btn-aubergine av-btn-press btn-sm px-4">
-          Refresh matches
-        </button>
+        <div className="d-flex align-items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowMap((v) => !v)}
+            className="av-btn av-btn-outline av-btn-press btn-sm px-3"
+          >
+            {showMap ? 'Hide map' : 'Show map'}
+          </button>
+          <button type="button" onClick={runSearch} className="av-btn av-btn-aubergine av-btn-press btn-sm px-4">
+            Refresh matches
+          </button>
+        </div>
       </div>
+
+      {showMap && (
+        <div className="av-card p-3 mb-4">
+          <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <div className="small text-muted">
+              Click anywhere on the map to pin your exact service destination.
+            </div>
+            {activeLocation && (
+              <span className="av-badge av-badge-aubergine">Destination: {activeLocation.label}</span>
+            )}
+          </div>
+          <AvailyncMap
+            center={activeLocation || { lat: 31.5204, lng: 74.3587 }}
+            zoom={activeLocation ? 13 : 11}
+            destinationPin={activeLocation}
+            onSelectDestination={({ lat, lng }) =>
+              setCustomCoords({ lat, lng, label: `Pinned (${lat.toFixed(4)}, ${lng.toFixed(4)})` })
+            }
+            markers={results
+              .filter((h) => h.provider?.latitude != null && h.provider?.longitude != null)
+              .map((h) => ({
+                id: h.provider.id,
+                lat: h.provider.latitude,
+                lng: h.provider.longitude,
+                title: `${h.provider.name}${h.quotedPrice != null ? ` · ${formatPkr(h.quotedPrice)}` : ''}`,
+              }))}
+            height={340}
+          />
+        </div>
+      )}
 
       {loading && <LoadingState message="Searching ranked providers..." />}
       <ErrorBanner error={error} onRetry={runSearch} />
