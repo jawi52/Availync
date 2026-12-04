@@ -38,6 +38,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
 
   const adminMenu = [
     { group: 'MANAGE', label: 'Dashboard', to: '/admin' },
+    { group: 'MANAGE', label: 'Announcements', to: '/admin/announcements' },
     { group: 'MANAGE', label: 'Notifications', to: '/notifications', badge: unreadNotifications },
     { group: 'MANAGE', label: 'Users', to: '/admin/users' },
     { group: 'MANAGE', label: 'Reviews', to: '/admin/reviews' },

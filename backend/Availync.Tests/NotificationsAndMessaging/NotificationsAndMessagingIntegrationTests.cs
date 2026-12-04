@@ -334,6 +334,7 @@ public class NotificationsAndMessagingIntegrationTests : IAsyncLifetime
             DELETE FROM JobStatusHistory WHERE job_id IN (SELECT job_id FROM Jobs WHERE request_id IN (SELECT request_id FROM ServiceRequests WHERE customer_user_id IN (@CId, @PId, @TId, @AId)));
             ALTER TABLE JobStatusHistory ENABLE TRIGGER TR_JobStatusHistory_AppendOnly;
 
+            DELETE FROM JobDestinationSnapshots WHERE request_id IN (SELECT request_id FROM ServiceRequests WHERE customer_user_id IN (@CId, @PId, @TId, @AId));
             DELETE FROM Jobs WHERE request_id IN (SELECT request_id FROM ServiceRequests WHERE customer_user_id IN (@CId, @PId, @TId, @AId));
             DELETE FROM RequestOffers WHERE parent_offer_id IS NOT NULL AND (offered_by_user_id IN (@CId, @PId, @TId, @AId) OR resolved_by_user_id IN (@CId, @PId, @TId, @AId));
             DELETE FROM RequestOffers WHERE offered_by_user_id IN (@CId, @PId, @TId, @AId) OR resolved_by_user_id IN (@CId, @PId, @TId, @AId);
