@@ -1,16 +1,28 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
+import { CookieConsentProvider } from './context/CookieConsentContext.jsx';
 import { RealtimeProvider } from './context/RealtimeContext.jsx';
+import CookieConsentBanner from './components/CookieConsentBanner.jsx';
+import MotionController from './components/MotionController.jsx';
 import DashboardLayout from './layouts/DashboardLayout.jsx';
 import PublicLayout from './layouts/PublicLayout.jsx';
+import AdminAnnouncementsPage from './pages/AdminAnnouncementsPage.jsx';
 import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
 import AdminUsersPage from './pages/AdminUsersPage.jsx';
 import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthActionsPage.jsx';
 import CustomerDashboardPage from './pages/CustomerDashboardPage.jsx';
 import CustomerOnboardingPage from './pages/CustomerOnboardingPage.jsx';
+import {
+  ForbiddenPage,
+  NotFoundPage,
+  OfflinePage,
+  ServerErrorPage,
+  ServiceUnavailablePage,
+} from './pages/ErrorPages.jsx';
 import ExplorePage from './pages/ExplorePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
+import LegalPages from './pages/LegalPages.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import MessagesPage from './pages/MessagesPage.jsx';
 import NotificationsPage from './pages/NotificationsPage.jsx';
@@ -99,10 +111,13 @@ function ActiveDashboardShell({ children }) {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <RealtimeProvider>
-        <BrowserRouter>
-          <Routes>
+    <CookieConsentProvider>
+      <AuthProvider>
+        <RealtimeProvider>
+          <BrowserRouter>
+            <MotionController />
+            <CookieConsentBanner />
+            <Routes>
 
           <Route
             path="/"
@@ -351,10 +366,44 @@ export default function App() {
             }
           />
 
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route
+            path="/admin/announcements"
+            element={
+              <RequireAdmin>
+                <DashboardLayout mode="admin">
+                  <AdminAnnouncementsPage />
+                </DashboardLayout>
+              </RequireAdmin>
+            }
+          />
+
+          <Route
+            path="/legal"
+            element={
+              <PublicLayout>
+                <LegalPages />
+              </PublicLayout>
+            }
+          />
+          <Route
+            path="/legal/:slug"
+            element={
+              <PublicLayout>
+                <LegalPages />
+              </PublicLayout>
+            }
+          />
+
+          <Route path="/403" element={<PublicLayout><ForbiddenPage /></PublicLayout>} />
+          <Route path="/500" element={<PublicLayout><ServerErrorPage /></PublicLayout>} />
+          <Route path="/503" element={<PublicLayout><ServiceUnavailablePage /></PublicLayout>} />
+          <Route path="/offline" element={<PublicLayout><OfflinePage /></PublicLayout>} />
+
+          <Route path="*" element={<PublicLayout><NotFoundPage /></PublicLayout>} />
         </Routes>
       </BrowserRouter>
       </RealtimeProvider>
     </AuthProvider>
+    </CookieConsentProvider>
   );
 }

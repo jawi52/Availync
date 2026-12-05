@@ -32,6 +32,7 @@ export default function MessagesPage() {
   const [showReport, setShowReport] = useState(false);
   const [reportReason, setReportReason] = useState('');
   const [reportMsg, setReportMsg] = useState(null);
+  const [convFilter, setConvFilter] = useState('');
 
   const messagesEndRef = useRef(null);
 
@@ -238,214 +239,343 @@ export default function MessagesPage() {
     return conv.customerUserId === user?.id ? conv.providerName : conv.customerName;
   };
 
+  const filteredConversations = conversations.filter((c) => {
+    if (!convFilter.trim()) return true;
+    const q = convFilter.toLowerCase();
+    const other = (getOtherParticipant(c) || '').toLowerCase();
+    const svc = (c.serviceTitle || '').toLowerCase();
+    return other.includes(q) || svc.includes(q);
+  });
+
   return (
-    <div>
-      <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+    <div className="av-page-enter">
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <div>
-          <h1 className="h3 fw-bold mb-1">Messages</h1>
-          <p className="text-muted small mb-0">
-            Coordinate arrival, access, and service details. Conversations clear automatically when a job completes.
-          </p>
+          <h1 className="av-serif-heading h2 mb-0" style={{ color: 'var(--av-dark)' }}>
+            Messages
+          </h1>
         </div>
+        <span className="small text-muted">
+          Chats clear automatically once a job is completed
+        </span>
       </div>
 
       <ErrorBanner error={error} onRetry={loadConversations} />
 
-      <div className="row g-3">
-        <div className={`col-12 col-lg-4 ${activeConversationId ? 'd-none d-lg-block' : ''}`}>
-          <div className="av-card p-3" style={{ minHeight: 460 }}>
-            <h2 className="h6 fw-bold mb-3">Active conversations</h2>
-
-            {loadingList ? (
-              <LoadingState message="Loading conversations..." />
-            ) : conversations.length === 0 ? (
-              <EmptyState
-                title="No active chats"
-                description="Conversations open automatically when a provider submits an offer on a service request."
-              />
-            ) : (
-              <div className="d-flex flex-column gap-2">
-                {conversations.map((c) => {
-                  const otherName = getOtherParticipant(c);
-                  const isSelected = c.conversationId === activeConversationId;
-                  return (
-                    <button
-                      key={c.conversationId}
-                      type="button"
-                      onClick={() => navigate(`/messages/${c.conversationId}`)}
-                      className="text-start border rounded-3 p-3 w-100"
-                      style={{
-                        backgroundColor: isSelected ? 'var(--av-aubergine-soft)' : 'var(--av-surface)',
-                        borderColor: isSelected ? 'var(--av-aubergine)' : 'var(--av-border)',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
-                        <div className="d-flex align-items-center gap-2">
-                          <span className="av-avatar" style={{ width: 30, height: 30, fontSize: '0.75rem' }}>
-                            {getInitials(otherName)}
-                          </span>
-                          <strong style={{ fontSize: '0.92rem' }}>{otherName}</strong>
-                        </div>
-                        {c.unreadCount > 0 && (
-                          <span className="av-badge av-badge-coral">{c.unreadCount}</span>
-                        )}
-                      </div>
-                      <div className="small text-muted mb-1">
-                        {c.serviceTitle} · {c.jobId ? `Job #${c.jobId}` : `Request #${c.requestId}`}
-                      </div>
-                      <div className="d-flex align-items-center justify-content-between gap-2">
-                        <span className="small text-truncate text-muted" style={{ maxWidth: 190 }}>
-                          {c.lastMessagePreview || 'No messages yet'}
-                        </span>
-                        <span className="text-muted" style={{ fontSize: '0.74rem' }}>
-                          {formatDateTimePkt(c.lastMessageAtUtc || c.updatedAtUtc)}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+      {/* Unified Split-Pane Messaging Shell */}
+      <div
+        className="bg-white border rounded-4 overflow-hidden d-flex"
+        style={{
+          borderColor: 'var(--av-border-strong)',
+          boxShadow: 'var(--av-shadow-md)',
+          height: 'calc(100vh - 185px)',
+          minHeight: 540,
+        }}
+      >
+        {/* Left Pane: Thread List */}
+        <aside
+          className={`d-flex flex-column border-end ${
+            activeConversationId ? 'd-none d-lg-flex' : 'd-flex w-100'
+          }`}
+          style={{
+            width: '100%',
+            maxWidth: '100%',
+            flexBasis: '340px',
+            flexShrink: 0,
+            backgroundColor: '#F8FBF9',
+            borderColor: 'var(--av-border)',
+          }}
+        >
+          <div className="p-3 border-bottom" style={{ borderColor: 'var(--av-border)' }}>
+            <div className="d-flex align-items-center justify-content-between mb-2">
+              <span className="fw-bold small text-uppercase" style={{ letterSpacing: '0.06em', color: 'var(--av-muted)', fontSize: '0.7rem' }}>
+                Inbox
+              </span>
+              <span
+                className="badge rounded-pill px-2"
+                style={{ backgroundColor: 'var(--av-aubergine-soft)', color: 'var(--av-aubergine)', fontSize: '0.72rem' }}
+              >
+                {conversations.length}
+              </span>
+            </div>
+            <input
+              type="search"
+              className="av-input av-input-pill py-1 bg-white"
+              style={{ fontSize: '0.84rem', height: 36 }}
+              placeholder="Search chats..."
+              value={convFilter}
+              onChange={(e) => setConvFilter(e.target.value)}
+              aria-label="Filter conversations"
+            />
           </div>
-        </div>
 
-        <div className={`col-12 col-lg-8 ${!activeConversationId ? 'd-none d-lg-block' : ''}`}>
-          <div className="av-card p-3 d-flex flex-column" style={{ minHeight: 520, maxHeight: '75vh' }}>
-            {!activeConversationId ? (
-              <div className="m-auto text-center p-4">
+          <div className="flex-grow-1 overflow-auto p-2 d-flex flex-column gap-1">
+            {loadingList ? (
+              <div className="p-3">
+                <LoadingState message="Loading chats..." />
+              </div>
+            ) : filteredConversations.length === 0 ? (
+              <div className="p-3 my-auto">
                 <EmptyState
-                  title="Select a conversation"
-                  description="Choose an active conversation from the left to view messages and coordinate service details."
+                  title={conversations.length === 0 ? 'No active chats' : 'No matching chats'}
+                  description={
+                    conversations.length === 0
+                      ? 'Chats open automatically when an offer is sent on a request.'
+                      : 'Try another search term.'
+                  }
                 />
               </div>
             ) : (
-              <>
-                <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-2 border-bottom">
-                  <div className="d-flex align-items-center gap-2">
-                    <Link
-                      to="/messages"
-                      className="av-btn av-btn-outline py-1 px-2 d-lg-none"
-                      style={{ fontSize: '0.82rem' }}
-                    >
-                      Back
-                    </Link>
-                    <div>
-                      <strong className="d-block">{getOtherParticipant(selectedConv)}</strong>
-                      {selectedConv && (
-                        <span className="small text-muted">
-                          {selectedConv.serviceTitle} ·{' '}
-                          {selectedConv.jobId
-                            ? `Job #${selectedConv.jobId} (${selectedConv.jobStatus})`
-                            : `Request #${selectedConv.requestId} (${selectedConv.requestStatus})`}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+              filteredConversations.map((c) => {
+                const otherName = getOtherParticipant(c);
+                const isSelected = c.conversationId === activeConversationId;
+                return (
                   <button
+                    key={c.conversationId}
                     type="button"
-                    className="av-btn av-btn-outline py-1 px-2"
-                    style={{ fontSize: '0.8rem' }}
-                    onClick={() => setShowReport((v) => !v)}
+                    onClick={() => navigate(`/messages/${c.conversationId}`)}
+                    className="text-start border-0 rounded-3 p-3 w-100 d-flex align-items-start gap-3"
+                    style={{
+                      backgroundColor: isSelected ? 'var(--av-aubergine-soft)' : 'transparent',
+                      cursor: 'pointer',
+                      transition: 'background-color 140ms ease',
+                    }}
                   >
-                    Report
-                  </button>
-                </div>
+                    <span
+                      className="av-avatar flex-shrink-0"
+                      style={{
+                        width: 40,
+                        height: 40,
+                        fontSize: '0.84rem',
+                        backgroundColor: isSelected ? 'var(--av-aubergine)' : '#2B5B4D',
+                      }}
+                    >
+                      {getInitials(otherName)}
+                    </span>
 
-                <div
-                  className="px-3 py-2 mb-2 rounded-3 small"
-                  style={{ backgroundColor: 'var(--av-cream-alt)', color: 'var(--av-muted)' }}
-                >
-                  Use chat for arrival, access, and service coordination. Price and schedule offers must be sent through the request&apos;s Offer controls.
-                </div>
+                    <div className="flex-grow-1 min-w-0">
+                      <div className="d-flex align-items-center justify-content-between gap-2">
+                        <strong
+                          className="text-truncate"
+                          style={{
+                            fontSize: '0.9rem',
+                            color: isSelected ? 'var(--av-aubergine)' : 'var(--av-dark)',
+                          }}
+                        >
+                          {otherName}
+                        </strong>
+                        <span className="text-muted flex-shrink-0" style={{ fontSize: '0.7rem' }}>
+                          {formatDateTimePkt(c.lastMessageAtUtc || c.updatedAtUtc).split(',')[0]}
+                        </span>
+                      </div>
 
-                {reportMsg && (
-                  <div className="alert alert-success py-2 px-3 small mb-2">{reportMsg}</div>
-                )}
+                      <div className="text-truncate mb-1" style={{ fontSize: '0.74rem', color: 'var(--av-aubergine)' }}>
+                        {c.serviceTitle}
+                      </div>
 
-                {showReport && (
-                  <form onSubmit={handleReport} className="p-2 mb-2 border rounded-3 bg-light">
-                    <label className="form-label small fw-semibold mb-1">Report conversation</label>
-                    <div className="d-flex gap-2">
-                      <input
-                        type="text"
-                        className="av-input"
-                        placeholder="Describe the issue (max 500 chars)..."
-                        maxLength={500}
-                        value={reportReason}
-                        onChange={(e) => setReportReason(e.target.value)}
-                        required
-                      />
-                      <button type="submit" className="av-btn av-btn-aubergine px-3">
-                        Submit
-                      </button>
+                      <div className="d-flex align-items-center justify-content-between gap-2">
+                        <span className="small text-truncate text-muted" style={{ fontSize: '0.78rem' }}>
+                          {c.lastMessagePreview || 'No messages yet'}
+                        </span>
+                        {c.unreadCount > 0 && (
+                          <span
+                            className="rounded-pill px-2 fw-bold flex-shrink-0"
+                            style={{
+                              backgroundColor: 'var(--av-coral)',
+                              color: '#ffffff',
+                              fontSize: '0.68rem',
+                              lineHeight: 1.5,
+                            }}
+                          >
+                            {c.unreadCount}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </form>
-                )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
 
-                <ErrorBanner error={chatError} onRetry={() => loadThread(activeConversationId)} />
+        {/* Right Pane: Active Thread */}
+        <section
+          className={`flex-grow-1 flex-column bg-white min-w-0 ${
+            !activeConversationId ? 'd-none d-lg-flex' : 'd-flex'
+          }`}
+        >
+          {!activeConversationId ? (
+            <div className="m-auto text-center p-5" style={{ maxWidth: 380 }}>
+              <div
+                className="rounded-circle d-inline-flex align-items-center justify-content-center mb-3"
+                style={{
+                  width: 56,
+                  height: 56,
+                  backgroundColor: 'var(--av-aubergine-soft)',
+                  color: 'var(--av-aubergine)',
+                }}
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+              </div>
+              <h2 className="h6 fw-bold mb-1" style={{ color: 'var(--av-dark)' }}>
+                Select a conversation
+              </h2>
+              <p className="small text-muted mb-0">
+                Pick a thread on the left to coordinate arrival, access, and service details.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Thread Top Bar */}
+              <div
+                className="px-4 py-3 border-bottom d-flex align-items-center justify-content-between gap-2 bg-white"
+                style={{ borderColor: 'var(--av-border)' }}
+              >
+                <div className="d-flex align-items-center gap-3 min-w-0">
+                  <Link
+                    to="/messages"
+                    className="av-btn av-btn-outline py-1 px-2 d-lg-none"
+                    style={{ fontSize: '0.8rem' }}
+                  >
+                    Back
+                  </Link>
+                  <span className="av-avatar flex-shrink-0" style={{ width: 38, height: 38, fontSize: '0.82rem' }}>
+                    {getInitials(getOtherParticipant(selectedConv))}
+                  </span>
+                  <div className="min-w-0">
+                    <strong className="d-block text-truncate" style={{ color: 'var(--av-dark)', fontSize: '0.95rem' }}>
+                      {getOtherParticipant(selectedConv)}
+                    </strong>
+                    {selectedConv && (
+                      <div className="d-flex align-items-center gap-2 small text-muted" style={{ fontSize: '0.76rem' }}>
+                        <span className="text-truncate">{selectedConv.serviceTitle}</span>
+                        <span>&middot;</span>
+                        <span className="av-tag av-tag-aubergine py-0 px-2" style={{ fontSize: '0.68rem' }}>
+                          {selectedConv.jobId
+                            ? `Job #${selectedConv.jobId} · ${selectedConv.jobStatus}`
+                            : `Request #${selectedConv.requestId} · ${selectedConv.requestStatus}`}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
 
-                {clearedNotice ? (
-                  <div className="m-auto text-center p-4">
-                    <div className="av-badge av-badge-success mb-2">Job Completed</div>
-                    <h3 className="h6 fw-bold mb-1">Conversation Cleared</h3>
-                    <p className="small text-muted mb-0">{clearedNotice}</p>
+                <button
+                  type="button"
+                  className="av-btn av-btn-ghost btn-sm px-2 text-muted"
+                  style={{ fontSize: '0.8rem' }}
+                  onClick={() => setShowReport((v) => !v)}
+                >
+                  Report
+                </button>
+              </div>
+
+              {reportMsg && (
+                <div className="alert alert-success py-2 px-4 rounded-0 border-0 small mb-0">{reportMsg}</div>
+              )}
+
+              {showReport && (
+                <form
+                  onSubmit={handleReport}
+                  className="px-4 py-2 border-bottom bg-light"
+                  style={{ borderColor: 'var(--av-border)' }}
+                >
+                  <div className="d-flex gap-2 align-items-center">
+                    <input
+                      type="text"
+                      className="av-input py-1"
+                      placeholder="Describe the issue (max 500 chars)..."
+                      maxLength={500}
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      required
+                    />
+                    <button type="submit" className="av-btn av-btn-aubergine btn-sm px-3">
+                      Submit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowReport(false)}
+                      className="av-btn av-btn-ghost btn-sm px-2"
+                    >
+                      Cancel
+                    </button>
                   </div>
-                ) : loadingMessages ? (
-                  <div className="m-auto">
-                    <LoadingState message="Loading messages..." />
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex-grow-1 overflow-auto pe-1 mb-3 d-flex flex-column gap-2">
-                      {messages.length === 0 ? (
-                        <div className="m-auto text-center text-muted small py-4">
-                          No messages yet. Say hello to coordinate your service.
-                        </div>
-                      ) : (
-                        messages.map((m) => {
-                          const isMine = m.senderUserId === user?.id;
-                          return (
+                </form>
+              )}
+
+              <ErrorBanner error={chatError} onRetry={() => loadThread(activeConversationId)} />
+
+              {clearedNotice ? (
+                <div className="m-auto text-center p-4">
+                  <div className="av-badge av-badge-success mb-2">Job Completed</div>
+                  <h3 className="h6 fw-bold mb-1">Conversation Cleared</h3>
+                  <p className="small text-muted mb-0">{clearedNotice}</p>
+                </div>
+              ) : loadingMessages ? (
+                <div className="m-auto">
+                  <LoadingState message="Loading messages..." />
+                </div>
+              ) : (
+                <>
+                  {/* Messages Canvas */}
+                  <div
+                    className="flex-grow-1 overflow-auto p-4 d-flex flex-column gap-2"
+                    style={{ backgroundColor: '#F6FAF8' }}
+                  >
+                    {messages.length === 0 ? (
+                      <div className="m-auto text-center text-muted small py-4">
+                        No messages yet. Say hello to coordinate your service.
+                      </div>
+                    ) : (
+                      messages.map((m) => {
+                        const isMine = m.senderUserId === user?.id;
+                        return (
+                          <div
+                            key={m.messageId}
+                            className={`d-flex flex-column ${isMine ? 'align-items-end' : 'align-items-start'}`}
+                          >
                             <div
-                              key={m.messageId}
-                              className={`d-flex flex-column ${isMine ? 'align-items-end' : 'align-items-start'}`}
+                              className="px-3 py-2"
+                              style={{
+                                maxWidth: '72%',
+                                borderRadius: isMine ? '18px 18px 4px 18px' : '18px 18px 18px 4px',
+                                backgroundColor: isMine ? 'var(--av-aubergine)' : '#ffffff',
+                                color: isMine ? '#ffffff' : 'var(--av-dark)',
+                                border: isMine ? 'none' : '1px solid var(--av-border)',
+                                boxShadow: '0 1px 4px rgba(23, 58, 48, 0.05)',
+                              }}
                             >
-                              <div
-                                className="px-3 py-2 rounded-3"
-                                style={{
-                                  maxWidth: '78%',
-                                  backgroundColor: isMine ? 'var(--av-aubergine)' : 'var(--av-cream-alt)',
-                                  color: isMine ? '#ffffff' : 'var(--av-dark)',
-                                  border: isMine ? 'none' : '1px solid var(--av-border)',
-                                }}
-                              >
-                                <div className="small fw-semibold mb-1" style={{ opacity: 0.85, fontSize: '0.75rem' }}>
-                                  {isMine ? 'You' : m.senderName}
-                                </div>
-                                <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: '0.92rem' }}>
-                                  {m.messageContent}
-                                </div>
-                              </div>
-                              <div className="text-muted mt-1" style={{ fontSize: '0.72rem' }}>
-                                {formatDateTimePkt(m.createdAtUtc)}
-                                {isMine && (
-                                  <span className="ms-2">
-                                    {m.readAtUtc ? '· Read' : m.deliveredAtUtc ? '· Delivered' : '· Sent'}
-                                  </span>
-                                )}
+                              <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: '0.9rem', lineHeight: 1.45 }}>
+                                {m.messageContent}
                               </div>
                             </div>
-                          );
-                        })
-                      )}
-                      <div ref={messagesEndRef} />
-                    </div>
+                            <div className="text-muted mt-1 px-1" style={{ fontSize: '0.68rem' }}>
+                              {formatDateTimePkt(m.createdAtUtc)}
+                              {isMine && (
+                                <span className="ms-1 fw-semibold" style={{ color: m.readAtUtc ? 'var(--av-coral)' : undefined }}>
+                                  {m.readAtUtc ? '· Read' : m.deliveredAtUtc ? '· Delivered' : '· Sent'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                    <div ref={messagesEndRef} />
+                  </div>
 
-                    <form onSubmit={handleSend} className="d-flex gap-2 pt-2 border-top">
+                  {/* Pill Composer */}
+                  <div className="p-3 border-top bg-white" style={{ borderColor: 'var(--av-border)' }}>
+                    <form onSubmit={handleSend} className="d-flex align-items-center gap-2">
                       <input
                         type="text"
-                        className="av-input flex-grow-1"
-                        placeholder="Type a message..."
+                        className="av-input av-input-pill flex-grow-1"
+                        style={{ backgroundColor: '#F8FBF9' }}
+                        placeholder="Write a message to coordinate arrival or details..."
                         maxLength={2000}
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
@@ -454,18 +584,23 @@ export default function MessagesPage() {
                       />
                       <button
                         type="submit"
-                        className="av-btn av-btn-aubergine av-btn-press px-4"
+                        className="av-btn av-btn-aubergine av-btn-press px-4 d-inline-flex align-items-center gap-2"
+                        style={{ height: 42 }}
                         disabled={sending || !draft.trim() || Boolean(clearedNotice)}
                       >
-                        {sending ? 'Sending...' : 'Send'}
+                        <span>{sending ? 'Sending...' : 'Send'}</span>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <line x1="22" y1="2" x2="11" y2="13" />
+                          <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                        </svg>
                       </button>
                     </form>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        </div>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </section>
       </div>
     </div>
   );

@@ -137,7 +137,9 @@ export default function TeamBuilderPage() {
         <span className="text-uppercase fw-bold small" style={{ color: 'var(--av-coral)', letterSpacing: '0.08em' }}>
           MULTI-SERVICE PROJECTS
         </span>
-        <h1 className="h2 fw-bold mt-1 mb-2">Build your project team</h1>
+        <h1 className="av-serif-heading h2 mt-1 mb-2" style={{ color: 'var(--av-dark)' }}>
+          Build your project team
+        </h1>
         <p className="text-muted mb-0">
           Combine multiple services for a bigger job and let Availync assemble a local provider team within your area and budget.
         </p>
@@ -205,7 +207,7 @@ export default function TeamBuilderPage() {
             </label>
             <select
               id="tb-radius"
-              className="av-select av-input-pill"
+              className="form-select av-select av-select-pill"
               value={radiusKm}
               onChange={(e) => setRadiusKm(e.target.value)}
             >
@@ -271,19 +273,23 @@ export default function TeamBuilderPage() {
       {loading && <LoadingState message="Finding the best provider combination..." />}
 
       {!loading && result && (
-        <div className="av-card-lg p-4 p-md-5">
-          <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+        <div className="av-card overflow-hidden">
+          <div className="av-card-gradient p-4 d-flex flex-wrap align-items-center justify-content-between gap-3" style={{ borderRadius: 0 }}>
             <div>
-              <h2 className="h4 fw-bold mb-1">Suggested team</h2>
-              <p className="text-muted small mb-0">{result.explanation}</p>
+              <div className="small opacity-75">
+                {result.team?.length || 0} {result.team?.length === 1 ? 'specialist' : 'specialists'} matched
+              </div>
+              <h2 className="av-serif-heading h4 mb-1 mt-1 text-white">Suggested team</h2>
+              <p className="small mb-0 opacity-75">{result.explanation}</p>
             </div>
             <div className="text-end">
-              <div className="small text-muted">Estimated total</div>
-              <div className="h4 fw-bold mb-0" style={{ color: 'var(--av-aubergine)' }}>
+              <div className="small opacity-75">Estimated total</div>
+              <div className="h3 fw-bold mb-0 text-white">
                 {formatPkr(result.totalEstimatedCost)}
               </div>
             </div>
           </div>
+          <div className="p-4 p-md-5">
 
           {result.uncovered?.length > 0 && (
             <div className="alert alert-warning small">
@@ -331,6 +337,7 @@ export default function TeamBuilderPage() {
               No providers matched the selected categories within this radius. Try widening the radius or adjusting the budget.
             </p>
           )}
+          </div>
         </div>
       )}
     </div>

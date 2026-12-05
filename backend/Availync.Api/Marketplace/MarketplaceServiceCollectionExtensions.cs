@@ -1,5 +1,6 @@
 using Availync.Api.Services;
 using Availync.Data;
+using Availync.Data.Locations;
 using Availync.Data.Marketplace;
 using Availync.Data.Messaging;
 using Availync.Data.Notifications;
@@ -46,6 +47,16 @@ public static class MarketplaceServiceCollectionExtensions
         services.AddSingleton<
             IMessageRateLimiter,
             SlidingWindowMessageRateLimiter>();
+
+        services.AddScoped<
+            IAdminAnnouncementRepository,
+            AdminAnnouncementRepository>();
+
+        services.AddScoped<
+            ILocationRepository,
+            LocationRepository>();
+
+        services.AddHttpClient<IRoutingService, OsrmRoutingService>();
 
         services.AddHostedService<NotificationOutboxWorker>();
 

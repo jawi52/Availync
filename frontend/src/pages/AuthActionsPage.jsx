@@ -25,8 +25,8 @@ export function ForgotPasswordPage() {
 
   return (
     <div className="container py-5 av-page-enter" style={{ maxWidth: 460 }}>
-      <div className="av-card-lg p-4 p-md-5">
-        <h1 className="h3 fw-bold mb-2">Reset your password</h1>
+      <div className="av-card-lg p-4 p-md-5 av-page-enter">
+        <h1 className="av-serif-heading h2 mb-2" style={{ color: 'var(--av-dark)' }}>Reset your password</h1>
         <p className="text-muted small mb-4">Enter your email address and we will send reset instructions.</p>
 
         {message ? (
@@ -96,8 +96,8 @@ export function ResetPasswordPage() {
 
   return (
     <div className="container py-5 av-page-enter" style={{ maxWidth: 460 }}>
-      <div className="av-card-lg p-4 p-md-5">
-        <h1 className="h3 fw-bold mb-3">Choose a new password</h1>
+      <div className="av-card-lg p-4 p-md-5 av-page-enter">
+        <h1 className="av-serif-heading h2 mb-3" style={{ color: 'var(--av-dark)' }}>Choose a new password</h1>
         {done ? (
           <div>
             <p className="small text-success fw-semibold">Password reset successfully.</p>
@@ -160,8 +160,8 @@ export function VerifyEmailPage() {
 
   return (
     <div className="container py-5 av-page-enter" style={{ maxWidth: 460 }}>
-      <div className="av-card-lg p-4 p-md-5 text-center">
-        <h1 className="h4 fw-bold mb-2">Email Verification</h1>
+      <div className="av-card-lg p-4 p-md-5 text-center av-page-enter">
+        <h1 className="av-serif-heading h3 mb-2" style={{ color: 'var(--av-dark)' }}>Email Verification</h1>
         <p className={`small mb-4 ${status === 'error' ? 'text-danger' : 'text-muted'}`}>{message}</p>
         <Link to="/login" className="av-btn av-btn-aubergine av-btn-press">
           Continue to Log in

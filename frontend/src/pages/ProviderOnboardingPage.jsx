@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import BrandLogo from '../components/BrandLogo.jsx';
 import { ErrorBanner } from '../components/StateBanner.jsx';
 import LocationSelector from '../components/LocationSelector.jsx';
 import {
@@ -248,45 +249,76 @@ export default function ProviderOnboardingPage() {
     .map((s) => s.name);
 
   return (
-    <div className="min-vh-100 d-flex flex-column" style={{ backgroundColor: 'var(--av-cream)' }}>
-
+    <div className="min-vh-100 d-flex flex-column" style={{ backgroundColor: 'var(--av-cream-alt)' }}>
       <header className="bg-white border-bottom py-3" style={{ borderColor: 'var(--av-border)' }}>
-        <div className="container d-flex align-items-center justify-content-between gap-3">
-          <div className="d-flex align-items-center gap-4">
-            <Link to="/" className="av-brand-wordmark">
-              Availync
+        <div className="container d-flex flex-wrap align-items-center justify-content-between gap-3">
+          <div className="d-flex align-items-center" style={{ flex: '1 1 0' }}>
+            <Link to="/" className="text-decoration-none">
+              <BrandLogo />
             </Link>
-
-            <div className="d-flex flex-column">
-              <div className="d-flex align-items-center">
-                {STEPS.map((s, idx) => (
-                  <div key={s.num} className="d-flex align-items-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (s.num < step) setStep(s.num);
-                      }}
-                      className={`av-stepper-dot p-0 ${
-                        step === s.num ? 'is-active' : step > s.num ? 'is-done' : ''
-                      }`}
-                      style={{ cursor: s.num < step ? 'pointer' : 'default' }}
-                      aria-label={`Step ${s.num}: ${s.label}`}
-                    />
-                    {idx < STEPS.length - 1 && (
-                      <div className={`av-stepper-line ${step > s.num ? 'is-done' : ''}`} />
-                    )}
-                  </div>
-                ))}
-              </div>
-              <div className="small fw-semibold mt-1" style={{ color: 'var(--av-dark)' }}>
-                {step}: {STEPS[step - 1].label}
-              </div>
-            </div>
           </div>
 
-          <Link to="/" className="small fw-semibold text-muted">
-            Exit
-          </Link>
+          <nav aria-label="Onboarding progress" className="d-flex align-items-center justify-content-center gap-2 gap-md-3">
+            {STEPS.map((s, idx) => {
+              const isDone = step > s.num;
+              const isActive = step === s.num;
+              return (
+                <div key={s.num} className="d-flex align-items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isDone) {
+                        setValidationError(null);
+                        setStep(s.num);
+                      }
+                    }}
+                    disabled={!isDone}
+                    className={`d-inline-flex align-items-center gap-2 border-0 bg-transparent p-0 ${
+                      isDone ? 'cursor-pointer' : ''
+                    }`}
+                    style={{ cursor: isDone ? 'pointer' : 'default' }}
+                    aria-current={isActive ? 'step' : undefined}
+                  >
+                    <span
+                      className={`av-stepper-dot d-inline-flex align-items-center justify-content-center ${
+                        isActive ? 'is-active' : isDone ? 'is-done' : ''
+                      }`}
+                      style={{ width: 22, height: 22, fontSize: '0.72rem', fontWeight: 700 }}
+                    >
+                      {isDone ? (
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      ) : (
+                        <span style={{ color: isActive ? 'var(--av-aubergine)' : 'var(--av-muted)' }}>
+                          {s.num}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`small d-none d-md-inline ${
+                        isActive ? 'fw-bold text-dark' : isDone ? 'fw-semibold text-dark' : 'text-muted'
+                      }`}
+                    >
+                      {s.label}
+                    </span>
+                  </button>
+                  {idx < STEPS.length - 1 && (
+                    <div
+                      className={`av-stepper-line ${isDone ? 'is-done' : ''}`}
+                      style={{ width: 'clamp(44px, 6vw, 88px)', height: '2.5px' }}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+
+          <div className="d-flex align-items-center justify-content-end" style={{ flex: '1 1 0' }}>
+            <Link to="/" className="av-btn av-btn-ghost btn-sm px-3 text-decoration-none">
+              Exit
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -309,15 +341,31 @@ export default function ProviderOnboardingPage() {
             </div>
           </div>
         ) : (
-          <div className="row g-4 align-items-start">
-
-            <div className="col-lg-8">
-              <form onSubmit={handleSubmit} className="av-card-lg p-4 p-md-5 av-step-enter" key={step}>
-                <h1 className="av-serif-heading h2 mb-3">{selectedCategoryName}</h1>
+          <div className="row g-4 align-items-stretch">
+            <div className="col-lg-8 d-flex">
+              <form
+                onSubmit={handleSubmit}
+                className="bg-white border rounded-4 p-4 p-md-5 av-step-enter w-100 d-flex flex-column"
+                style={{ borderColor: 'var(--av-border)', boxShadow: 'var(--av-shadow-sm)' }}
+                key={step}
+              >
+                <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+                  <span className="av-tag av-tag-aubergine">
+                    Step {step} of {STEPS.length}
+                  </span>
+                  {categoryId && (
+                    <span className="small fw-semibold text-muted">{selectedCategoryName}</span>
+                  )}
+                </div>
 
                 {step === 1 && (
-                  <div className="d-flex flex-column gap-3">
-                    <h2 className="h5 fw-bold mb-1">1. Your location*</h2>
+                  <div className="d-flex flex-column gap-3 mt-2">
+                    <div>
+                      <h1 className="av-serif-heading h2 mb-1">Where do you work?</h1>
+                      <p className="text-muted small mb-0">
+                        Set your base city, area, and service radius so nearby customers can find you.
+                      </p>
+                    </div>
 
                     <LocationSelector
                       city={selectedCity}
@@ -416,7 +464,7 @@ export default function ProviderOnboardingPage() {
                       </label>
                       <select
                         id="onb-cat"
-                        className="av-select av-input-pill"
+                        className="form-select av-select av-select-pill"
                         value={categoryId}
                         onChange={(e) => {
                           setCategoryId(e.target.value);
@@ -566,15 +614,23 @@ export default function ProviderOnboardingPage() {
 
                 <ErrorBanner error={validationError} />
 
-                <div className="d-flex align-items-center gap-3 mt-4 pt-2">
-                  {step > 1 && (
+                <div
+                  className="d-flex align-items-center justify-content-between mt-auto pt-4 border-top"
+                  style={{ borderColor: 'var(--av-border)' }}
+                >
+                  {step > 1 ? (
                     <button
                       type="button"
-                      onClick={() => setStep((s) => s - 1)}
+                      onClick={() => {
+                        setValidationError(null);
+                        setStep((s) => s - 1);
+                      }}
                       className="av-btn av-btn-ghost av-btn-press"
                     >
                       Back
                     </button>
+                  ) : (
+                    <span />
                   )}
 
                   {step < 3 ? (
@@ -583,7 +639,7 @@ export default function ProviderOnboardingPage() {
                       onClick={handleNext}
                       className="av-btn av-btn-aubergine av-btn-press px-4"
                     >
-                      Next
+                      Continue
                     </button>
                   ) : (
                     <button
@@ -602,54 +658,80 @@ export default function ProviderOnboardingPage() {
               </form>
             </div>
 
-            <div className="col-lg-4">
-              <div className="av-card-lg overflow-hidden position-sticky" style={{ top: 24 }}>
+            <div className="col-lg-4 d-flex">
+              <aside
+                className="av-card overflow-hidden bg-white w-100 d-flex flex-column"
+                style={{ borderColor: 'var(--av-border)' }}
+              >
                 <div
-                  className="av-card-gradient p-4 d-flex align-items-end"
-                  style={{ minHeight: 150, borderRadius: 0 }}
+                  className="av-card-gradient p-4 d-flex flex-column justify-content-end"
+                  style={{ minHeight: 120, borderRadius: 0 }}
                 >
-                  <div className="fw-bold small" style={{ color: 'rgba(255,255,255,0.9)' }}>
-                    {selectedCategoryName} &middot; Live preview
+                  <div className="small opacity-75">Live preview</div>
+                  <div className="av-serif-heading h5 mb-0 mt-1 text-white">
+                    {selectedCategoryName}
                   </div>
                 </div>
 
-                <div className="p-4">
-                  <div className="fw-bold mb-3">Details for your profile</div>
-
+                <div className="p-4 d-flex flex-column flex-grow-1">
                   <div className="d-flex flex-column gap-3 small">
-                    <div>
-                      <div className="fw-bold text-dark">
-                        {selectedAreaName}
-                        {addressText ? ` · ${addressText}` : ''}
+                    <div className="d-flex align-items-start justify-content-between gap-2">
+                      <div>
+                        <div className="text-muted">Location (up to {serviceRadiusKm || 10} km)</div>
+                        <div className="fw-semibold text-dark">
+                          {selectedAreaName}
+                          {addressText ? ` · ${addressText}` : ''}
+                        </div>
                       </div>
-                      <div className="text-muted">Location (up to {serviceRadiusKm || 10} km)</div>
+                      {step > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setStep(1)}
+                          className="btn btn-link btn-sm p-0 text-decoration-none fw-semibold"
+                          style={{ color: 'var(--av-aubergine)' }}
+                        >
+                          Edit
+                        </button>
+                      )}
                     </div>
 
-                    <div>
-                      <div className="fw-bold text-dark">
-                        {selectedSkillNames.length > 0
-                          ? selectedSkillNames.join(', ')
-                          : 'Select skills in step 2'}
+                    <div className="d-flex align-items-start justify-content-between gap-2 pt-2 border-top" style={{ borderColor: 'var(--av-border)' }}>
+                      <div>
+                        <div className="text-muted">Skills</div>
+                        <div className="fw-semibold text-dark">
+                          {selectedSkillNames.length > 0
+                            ? selectedSkillNames.join(', ')
+                            : 'Select skills in step 2'}
+                        </div>
                       </div>
-                      <div className="text-muted">Skills</div>
+                      {step > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setStep(2)}
+                          className="btn btn-link btn-sm p-0 text-decoration-none fw-semibold"
+                          style={{ color: 'var(--av-aubergine)' }}
+                        >
+                          Edit
+                        </button>
+                      )}
                     </div>
 
-                    <div>
-                      <div className="fw-bold text-dark">
+                    <div className="pt-2 border-top" style={{ borderColor: 'var(--av-border)' }}>
+                      <div className="text-muted">Date and time</div>
+                      <div className="fw-semibold text-dark">
                         {preferredDays.length} days/week &middot; {startTime} – {endTime} PKT
                       </div>
-                      <div className="text-muted">Date and time</div>
                     </div>
 
-                    <div>
-                      <div className="fw-bold text-dark">
+                    <div className="pt-2 border-top" style={{ borderColor: 'var(--av-border)' }}>
+                      <div className="text-muted">Starting budget</div>
+                      <div className="fw-semibold text-dark">
                         {basePrice ? formatPkr(basePrice) : 'Quote required'}
                       </div>
-                      <div className="text-muted">Starting budget</div>
                     </div>
                   </div>
                 </div>
-              </div>
+              </aside>
             </div>
           </div>
         )}

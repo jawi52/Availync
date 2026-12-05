@@ -166,23 +166,55 @@ export default function ProviderProfilePage() {
 
   return (
     <div className="container py-4 py-md-5 av-page-enter">
-      <div className="row g-4">
+      <div className="mb-3">
+        <Link to="/search" className="small fw-semibold text-decoration-none" style={{ color: 'var(--av-aubergine)' }}>
+          &larr; Back to search results
+        </Link>
+      </div>
 
+      <div className="row g-4 align-items-start">
         <div className="col-lg-8">
-          <div className="d-flex align-items-center gap-3 mb-3">
-            <div className="av-avatar" style={{ width: 78, height: 78, fontSize: '1.6rem' }}>
-              {getInitials(displayName)}
-            </div>
-            <div>
-              <h1 className="h2 fw-bold mb-1">{displayName}</h1>
-              <div className="mb-1">
-                <StarRating rating={ratingAvg} count={reviewCount} />
+          {/* Clean Profile Hero Card */}
+          <div className="av-card p-4 mb-4">
+            <div className="d-flex flex-wrap align-items-center gap-3">
+              <div
+                className="av-avatar flex-shrink-0"
+                style={{
+                  width: 76,
+                  height: 76,
+                  fontSize: '1.55rem',
+                  background: 'var(--av-gradient-card)',
+                  boxShadow: '0 6px 16px rgba(31, 75, 63, 0.16)',
+                }}
+              >
+                {getInitials(displayName)}
               </div>
-              <div className="d-flex flex-wrap gap-3 small fw-semibold" style={{ color: 'var(--av-aubergine)' }}>
-                <span>{provider.profileStatus || 'Active'} profile</span>
-                {provider.claimedExperienceYears != null && (
-                  <span>Claimed experience: {provider.claimedExperienceYears} yrs (reported by provider)</span>
-                )}
+              <div className="flex-grow-1 min-w-0">
+                <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
+                  <h1 className="av-serif-heading h2 mb-0" style={{ color: 'var(--av-dark)' }}>
+                    {displayName}
+                  </h1>
+                  <span className="av-tag av-tag-success" style={{ fontSize: '0.72rem' }}>
+                    {provider.profileStatus || 'Active'}
+                  </span>
+                </div>
+                <div className="mb-2">
+                  <StarRating rating={ratingAvg} count={reviewCount} />
+                </div>
+                <div className="d-flex flex-wrap gap-2 small">
+                  <span className="av-tag av-tag-cream">
+                    {provider.completedJobs ?? 0} jobs completed
+                  </span>
+                  <span className="av-tag av-tag-cream">
+                    {provider.areaName || 'Pakistan'}
+                    {provider.serviceRadiusKm ? ` (${provider.serviceRadiusKm} km)` : ''}
+                  </span>
+                  {provider.claimedExperienceYears != null && (
+                    <span className="av-tag av-tag-cream">
+                      {provider.claimedExperienceYears} yrs experience
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -267,9 +299,18 @@ export default function ProviderProfilePage() {
                 <div className="row g-3">
                   {portfolio.map((item, idx) => (
                     <div key={item.portfolioItemId || item.id || idx} className="col-md-6">
-                      <div className="av-card p-3 h-100">
-                        <div className="fw-bold small mb-1">{item.title}</div>
-                        {item.description && <p className="small text-muted mb-0">{item.description}</p>}
+                      <div className="av-card overflow-hidden h-100 d-flex flex-column">
+                        {item.imageUrl && (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.title || 'Portfolio work'}
+                            style={{ width: '100%', height: 170, objectFit: 'cover' }}
+                          />
+                        )}
+                        <div className="p-3">
+                          <div className="fw-bold small mb-1">{item.title}</div>
+                          {item.description && <p className="small text-muted mb-0">{item.description}</p>}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -305,9 +346,13 @@ export default function ProviderProfilePage() {
         </div>
 
         <div className="col-lg-4">
-          <div className="av-card-lg p-4 position-sticky" style={{ top: 88 }}>
-            <h2 className="h5 fw-bold mb-3">Request an estimate</h2>
+          <div className="av-card overflow-hidden position-sticky" style={{ top: 88 }}>
+            <div className="av-card-gradient p-4" style={{ borderRadius: 0 }}>
+              <div className="small opacity-75">Free quotes &middot; Direct booking</div>
+              <h2 className="av-serif-heading h5 mb-0 mt-1 text-white">Request an estimate</h2>
+            </div>
 
+            <div className="p-4">
             <form onSubmit={handleRequestSubmit} className="d-flex flex-column gap-3">
               <div>
                 <label htmlFor="req-service" className="form-label small fw-semibold mb-1">
@@ -315,7 +360,7 @@ export default function ProviderProfilePage() {
                 </label>
                 <select
                   id="req-service"
-                  className="av-select av-input-rounded"
+                  className="form-select av-select av-input-rounded"
                   value={selectedServiceId}
                   onChange={(e) => setSelectedServiceId(e.target.value)}
                 >
@@ -450,6 +495,7 @@ export default function ProviderProfilePage() {
               style={{ backgroundColor: 'var(--av-cream-alt)' }}
             >
               Reviews come only from completed Availync jobs.
+            </div>
             </div>
           </div>
         </div>

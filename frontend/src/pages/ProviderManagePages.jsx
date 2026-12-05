@@ -83,8 +83,8 @@ export function ProviderListingsPage() {
   };
 
   return (
-    <div>
-      <h1 className="h3 fw-bold mb-1">Service listings</h1>
+    <div className="av-page-enter">
+      <h1 className="av-serif-heading h2 mb-1" style={{ color: 'var(--av-dark)' }}>Service listings</h1>
       <p className="text-muted small mb-4">Manage the categories, skills, and starting prices you offer.</p>
 
       <ErrorBanner error={error} onRetry={load} />
@@ -244,8 +244,8 @@ export function ProviderPortfolioPage() {
   };
 
   return (
-    <div>
-      <h1 className="h3 fw-bold mb-1">Portfolio</h1>
+    <div className="av-page-enter">
+      <h1 className="av-serif-heading h2 mb-1" style={{ color: 'var(--av-dark)' }}>Portfolio</h1>
       <p className="text-muted small mb-4">Showcase past work. Items are marked as provider-submitted.</p>
 
       <ErrorBanner error={error} onRetry={load} />

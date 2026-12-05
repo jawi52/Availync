@@ -188,10 +188,12 @@ export default function NotificationsPage() {
   const hasMore = items.length < totalCount;
 
   return (
-    <div>
+    <div className="av-page-enter">
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
         <div>
-          <h1 className="h3 fw-bold mb-1">Notifications</h1>
+          <h1 className="av-serif-heading h2 mb-1" style={{ color: 'var(--av-dark)' }}>
+            Notifications
+          </h1>
           <p className="text-muted small mb-0">
             Real-time updates for your requests, offers, jobs, messages, and account activity.
           </p>
@@ -199,7 +201,7 @@ export default function NotificationsPage() {
         <button
           type="button"
           onClick={handleMarkAllRead}
-          className="av-btn av-btn-outline av-btn-press px-3 py-2"
+          className="av-btn av-btn-outline av-btn-press btn-sm px-3 py-2"
           disabled={items.every((i) => i.isRead)}
         >
           Mark all as read
@@ -210,17 +212,17 @@ export default function NotificationsPage() {
         <div className="d-flex align-items-center gap-2">
           <button
             type="button"
-            className={`av-btn py-1 px-3 ${!unreadOnly ? 'av-btn-aubergine' : 'av-btn-outline'}`}
+            className={`av-btn btn-sm py-1 px-3 ${!unreadOnly ? 'av-btn-aubergine' : 'av-btn-outline'}`}
             onClick={() => {
               setPage(1);
               setUnreadOnly(false);
             }}
           >
-            All
+            All ({totalCount})
           </button>
           <button
             type="button"
-            className={`av-btn py-1 px-3 ${unreadOnly ? 'av-btn-aubergine' : 'av-btn-outline'}`}
+            className={`av-btn btn-sm py-1 px-3 ${unreadOnly ? 'av-btn-aubergine' : 'av-btn-outline'}`}
             onClick={() => {
               setPage(1);
               setUnreadOnly(true);
@@ -231,8 +233,8 @@ export default function NotificationsPage() {
         </div>
 
         <select
-          className="av-input"
-          style={{ width: 'auto', minWidth: 200 }}
+          className="form-select form-select-sm av-select"
+          style={{ width: 'auto', minWidth: 210 }}
           value={eventTypeFilter}
           onChange={(e) => {
             setPage(1);

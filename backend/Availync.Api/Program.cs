@@ -106,6 +106,12 @@ await using (var activationConnection = activationConnectionFactory.Create())
     await NotificationMessagingSchemaInitializer.EnsureCreatedAsync(activationConnection);
 }
 
+using (var scope = app.Services.CreateScope())
+{
+    var locationRepo = scope.ServiceProvider.GetRequiredService<Availync.Data.Locations.ILocationRepository>();
+    await locationRepo.EnsureBaselineSeedAsync();
+}
+
 app.UseForwardedHeaders();
 
 if (app.Environment.IsDevelopment())

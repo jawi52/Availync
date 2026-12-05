@@ -551,5 +551,521 @@ public static class DemoSeeder
                 Console.WriteLine($"[DemoSeeder] Seeded completed jobs and 1-5 star reviews for {unreviewedServices.Count} providers.");
             }
         }
+
+        await SeedComprehensiveShowcaseAsync(connection, demoPassword);
+    }
+
+    private static async Task SeedComprehensiveShowcaseAsync(IDbConnection connection, string demoPassword)
+    {
+        var hasher = new PasswordHasher<object>();
+        var hashedPassword = hasher.HashPassword(new object(), demoPassword);
+
+        // Ensure known credentials for easy manual testing of customer & provider accounts
+        await connection.ExecuteAsync(@"
+            UPDATE AspNetUsers
+            SET PasswordHash = @PasswordHash, EmailConfirmed = 1, IsActive = 1
+            WHERE UserName IN ('demo_customer_1', 'demo_customer_2', 'demo_provider_1', 'demo_provider_2', 'demo_provider_3');",
+            new { PasswordHash = hashedPassword });
+
+        // 1. Seed multi-tier providers: New (0 jobs), Mid (3-5 jobs), Veteran (8-12 jobs)
+        var tierCount = await connection.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM AspNetUsers WHERE UserName LIKE 'demo_tier_%'");
+
+        if (tierCount == 0)
+        {
+            var hubs = new (string City, string Area, double Lat, double Lng)[]
+            {
+                ("Lahore", "Gulberg", 31.5180, 74.3510),
+                ("Lahore", "Johar Town", 31.4697, 74.2728),
+                ("Lahore", "DHA", 31.4750, 74.4050),
+                ("Karachi", "Clifton", 24.8138, 67.0299),
+                ("Karachi", "PECHS", 24.8719, 67.0598),
+                ("Islamabad", "F-7", 33.7215, 73.0561),
+                ("Islamabad", "G-9", 33.6938, 73.0338),
+                ("Rawalpindi", "Saddar", 33.5973, 73.0525),
+                ("Faisalabad", "D Ground", 31.4114, 73.1072),
+                ("Multan", "Cantt", 30.1930, 71.4480),
+            };
+
+            var categories = new (int CatId, string RoleLabel, string Title, string PriceModel, decimal BasePrice, int[] Skills)[]
+            {
+                (1, "Electrician", "Complete Electrical & UPS Service", "Fixed", 1500m, new[] { 1, 2, 3 }),
+                (2, "Plumber", "Sanitary, Geyser & Pipe Repair", "Fixed", 1200m, new[] { 6, 7, 8 }),
+                (3, "AC & Appliance Tech", "Inverter AC & Fridge Repair", "Fixed", 2000m, new[] { 11, 12, 13 }),
+                (4, "Carpenter", "Custom Woodwork & Door Repair", "Starting", 1800m, new[] { 17, 18, 19 }),
+                (5, "Mechanic", "Mobile Auto Tune-Up & Diagnostics", "Fixed", 2200m, new[] { 21, 22, 23 }),
+                (6, "Computer Repair", "Laptop Hardware & OS Recovery", "Fixed", 1200m, new[] { 25, 26, 27 }),
+                (7, "Tutor", "O/A Level & FSc Home Tuition", "Hourly", 1000m, new[] { 30, 31, 32 }),
+                (8, "Designer", "Brand Identity & Interior Layout", "Starting", 4000m, new[] { 34, 35, 36 }),
+                (9, "Tiler", "Marble & Ceramic Tile Fitting", "Starting", 2500m, new[] { 37, 38, 39 }),
+                (10, "Painter", "Interior & Exterior Wall Painting", "Starting", 3000m, new[] { 40, 41, 42 }),
+            };
+
+            var names = new[] { "Hamza", "Bilal", "Saad", "Zain", "Hassan", "Umer", "Taha", "Farhan", "Kamran", "Noman", "Imran", "Salman", "Arslan", "Rizwan", "Waqas" };
+            var customerIds = (await connection.QueryAsync<int>(
+                "SELECT TOP 10 Id FROM AspNetUsers WHERE UserName LIKE 'demo_customer_%' ORDER BY Id")).ToList();
+
+            var sql = new System.Text.StringBuilder();
+            var parameters = new DynamicParameters();
+            parameters.Add("PasswordHash", hashedPassword);
+            int batch = 0;
+            int idx = 0;
+
+            async Task FlushTierAsync()
+            {
+                if (batch == 0) return;
+                await connection.ExecuteAsync(sql.ToString(), parameters, commandTimeout: 120);
+                sql.Clear();
+                parameters = new DynamicParameters();
+                parameters.Add("PasswordHash", hashedPassword);
+                batch = 0;
+            }
+
+            // 3 tiers per (hub x category) = 300 varied providers:
+            // tier 0 = New (0 jobs), tier 1 = Mid (3 jobs/reviews), tier 2 = Veteran (6 jobs/reviews)
+            foreach (var hub in hubs)
+            {
+                foreach (var cat in categories)
+                {
+                    for (int tier = 0; tier < 3; tier++)
+                    {
+                        idx++;
+                        var p = $"t{batch}";
+                        var username = $"demo_tier_{idx}";
+                        var tierTag = tier == 0 ? "New Pro" : tier == 1 ? "Verified" : "Senior Pro";
+                        var displayName = $"{names[(idx - 1) % names.Length]} {cat.RoleLabel} ({tierTag})";
+                        var exp = tier == 0 ? 1 : tier == 1 ? 4 + (idx % 4) : 9 + (idx % 7);
+                        var price = cat.BasePrice + (tier * 400m) + ((idx % 3) * 200m);
+
+                        parameters.Add($"{p}_un", username);
+                        parameters.Add($"{p}_em", $"{username}@availync.local");
+                        parameters.Add($"{p}_dn", displayName);
+                        parameters.Add($"{p}_bio", tier == 0
+                            ? $"Newly joined {cat.RoleLabel} in {hub.Area}, {hub.City}. Ready for first local bookings."
+                            : $"Experienced {cat.RoleLabel} serving {hub.Area}, {hub.City} with {exp} years of hands-on work.");
+                        parameters.Add($"{p}_exp", exp);
+                        parameters.Add($"{p}_addr", $"{hub.Area}, {hub.City}");
+                        parameters.Add($"{p}_lat", hub.Lat + (((idx % 5) - 2) * 0.002));
+                        parameters.Add($"{p}_lng", hub.Lng + (((idx % 5) - 2) * 0.002));
+                        parameters.Add($"{p}_cat", cat.CatId);
+                        parameters.Add($"{p}_title", $"{cat.Title} - {hub.Area}");
+                        parameters.Add($"{p}_pm", cat.PriceModel);
+                        parameters.Add($"{p}_price", price);
+
+                        sql.Append($@"
+                            DECLARE @{p}_uid INT, @{p}_sid INT;
+                            INSERT INTO AspNetUsers (UserName, NormalizedUserName, Email, NormalizedEmail, EmailConfirmed, PasswordHash, SecurityStamp, ConcurrencyStamp, PhoneNumberConfirmed, TwoFactorEnabled, LockoutEnabled, AccessFailedCount, DisplayName, IsActive, CreatedAtUtc)
+                            VALUES (@{p}_un, UPPER(@{p}_un), @{p}_em, UPPER(@{p}_em), 1, @PasswordHash, NEWID(), NEWID(), 0, 0, 0, 0, @{p}_dn, 1, SYSUTCDATETIME());
+                            SET @{p}_uid = SCOPE_IDENTITY();
+                            INSERT INTO ProviderProfiles (user_id, bio, claimed_experience_years, area_id, address_text, latitude, longitude, service_radius_km, profile_status)
+                            VALUES (@{p}_uid, @{p}_bio, @{p}_exp, NULL, @{p}_addr, @{p}_lat, @{p}_lng, 25.0, 'Active');
+                            INSERT INTO ProviderServices (provider_user_id, category_id, title, price_model, price_amount, is_active)
+                            VALUES (@{p}_uid, @{p}_cat, @{p}_title, @{p}_pm, @{p}_price, 1);
+                            SET @{p}_sid = SCOPE_IDENTITY();
+                            INSERT INTO ProviderAvailabilityRules (provider_user_id, day_of_week, start_minute, end_minute)
+                            VALUES (@{p}_uid,1,540,1200),(@{p}_uid,2,540,1200),(@{p}_uid,3,540,1200),(@{p}_uid,4,540,1200),(@{p}_uid,5,540,1200),(@{p}_uid,6,540,1200);
+                        ");
+                        foreach (var sk in cat.Skills)
+                        {
+                            sql.Append($"INSERT INTO ProviderServiceSkills (provider_service_id, skill_id) VALUES (@{p}_sid, {sk});");
+                        }
+
+                        int jobCount = tier == 0 ? 0 : tier == 1 ? 3 : 6;
+                        if (jobCount > 0 && customerIds.Count > 0)
+                        {
+                            var reviewTexts = new[]
+                            {
+                                "Punctual, polite, and solved the issue cleanly on the first visit.",
+                                "Great value for the PKR quote. Would hire again.",
+                                "Clean work and explained everything clearly before starting.",
+                                "Solid job overall, arrived slightly late but finished well.",
+                                "Very reliable and brought all proper tools."
+                            };
+                            var ratings = new[] { 5, 5, 4, 5, 4, 3 };
+                            for (int j = 0; j < jobCount; j++)
+                            {
+                                var cid = customerIds[(idx + j) % customerIds.Count];
+                                var rat = ratings[(idx + j) % ratings.Length];
+                                var cmt = reviewTexts[(idx + j) % reviewTexts.Length];
+                                sql.Append($@"
+                                    DECLARE @{p}_rid_{j} INT, @{p}_oid_{j} INT, @{p}_jid_{j} INT;
+                                    INSERT INTO ServiceRequests (customer_user_id, provider_service_id, description, location_label, address_text, latitude, longitude, location_source, status)
+                                    VALUES ({cid}, @{p}_sid, 'Completed service request', @{p}_addr, @{p}_addr, @{p}_lat, @{p}_lng, 'Area', 'Accepted');
+                                    SET @{p}_rid_{j} = SCOPE_IDENTITY();
+                                    INSERT INTO RequestOffers (request_id, offered_by_user_id, price_amount, proposed_start_utc, proposed_end_utc, scope_description, status, resolved_by_user_id, resolved_at_utc)
+                                    VALUES (@{p}_rid_{j}, @{p}_uid, @{p}_price, DATEADD(DAY, -{j + 4}, SYSUTCDATETIME()), DATEADD(HOUR, 2, DATEADD(DAY, -{j + 4}, SYSUTCDATETIME())), 'Completed work', 'Accepted', {cid}, DATEADD(DAY, -{j + 4}, SYSUTCDATETIME()));
+                                    SET @{p}_oid_{j} = SCOPE_IDENTITY();
+                                    INSERT INTO Jobs (request_id, accepted_offer_id, status, started_at_utc, completed_at_utc)
+                                    VALUES (@{p}_rid_{j}, @{p}_oid_{j}, 'Completed', DATEADD(DAY, -{j + 3}, SYSUTCDATETIME()), DATEADD(DAY, -{j + 2}, SYSUTCDATETIME()));
+                                    SET @{p}_jid_{j} = SCOPE_IDENTITY();
+                                    INSERT INTO Reviews (job_id, rating, comment, visibility)
+                                    VALUES (@{p}_jid_{j}, {rat}, N'{cmt}', 'Visible');
+                                ");
+                            }
+                        }
+
+                        batch++;
+                        if (batch >= 15)
+                        {
+                            await FlushTierAsync();
+                        }
+                    }
+                }
+            }
+
+            await FlushTierAsync();
+            Console.WriteLine($"[DemoSeeder] Created {idx} multi-tier demo providers (New 0-job, Mid, and Veteran).");
+        }
+
+        // 2. Ensure every demo provider has at least 2 portfolio items
+        var noPortfolioProviders = (await connection.QueryAsync<(int UserId, int CategoryId, string Area)>(@"
+            SELECT pp.user_id AS UserId,
+                   ISNULL(MIN(ps.category_id), 1) AS CategoryId,
+                   ISNULL(pp.address_text, 'Pakistan') AS Area
+            FROM ProviderProfiles pp
+            JOIN AspNetUsers u ON u.Id = pp.user_id
+            LEFT JOIN ProviderServices ps ON ps.provider_user_id = pp.user_id
+            WHERE u.UserName LIKE 'demo_%'
+              AND NOT EXISTS (SELECT 1 FROM PortfolioItems pi WHERE pi.provider_user_id = pp.user_id)
+            GROUP BY pp.user_id, pp.address_text;")).ToList();
+
+        if (noPortfolioProviders.Count > 0)
+        {
+            var catPortfolio = new Dictionary<int, (string Img, string T1, string D1, string T2, string D2)>
+            {
+                [1] = ("/images/explore/electrician.jpg", "Main Distribution Board Upgrade", "Replaced breaker panel and balanced load across phases.", "UPS & Inverter Installation", "Clean battery wiring and automatic changeover setup."),
+                [2] = ("/images/explore/plumber.jpg", "Bathroom Mixer & Pipe Overhaul", "Replaced concealed valves and fixed pressure drop.", "Water Tank & Motor Setup", "Installed float valve and sealed roof supply lines."),
+                [3] = ("/images/explore/ac-technician.jpg", "Split Inverter AC Deep Service", "Chemical coil wash, drain flush, and R410A pressure check.", "Refrigerator Compressor Fix", "Replaced relay and restored optimal cooling."),
+                [4] = ("/images/explore/carpenter.jpg", "Custom Wardrobe & Door Fitting", "Precision hinges, soft-close channels, and polish.", "Kitchen Cabinet Refurbishment", "Aligned shutters and replaced moisture-damaged panels."),
+                [5] = ("/images/explore/mechanic.jpg", "Engine Tune-Up & Scanner Check", "Spark plugs, throttle cleaning, and OBD diagnostics.", "Brake Pad & Suspension Service", "Replaced front pads and inspected bushings."),
+                [6] = ("/images/explore/computer-repair.jpg", "Laptop SSD & Thermal Paste Service", "Upgraded NVMe storage and cleaned cooling fan.", "Office Wi-Fi & Router Setup", "Configured dual-band mesh coverage with zero dead zones."),
+                [7] = ("/images/explore/tutor.jpg", "O-Level Math Past Paper Bootcamp", "Structured 6-week exam prep with weekly mock tests.", "FSc Physics Concept Coaching", "Visual problem-solving sessions and formula sheets."),
+                [8] = ("/images/explore/designer.jpg", "Modern Brand Identity Package", "Logo, color system, and social templates for local business.", "Responsive Web UI Prototype", "Clean mobile-first screens ready for handoff."),
+                [9] = ("/images/explore/tiler.jpg", "Porcelain Floor Tile Installation", "Laser-leveled 24x24 tiles with waterproof epoxy grout.", "Bathroom Wall Cladding", "Clean mitered corners and sealed shower slope."),
+                [10] = ("/images/explore/painter.jpg", "Living Room Matte Finish Repaint", "Two coats of washable emulsion after full putty prep.", "Exterior Weather-Shield Coat", "Crack filling and weatherproof facade coating."),
+            };
+
+            var pSql = new System.Text.StringBuilder();
+            var pParams = new DynamicParameters();
+            int pBatch = 0;
+
+            async Task FlushPortfolioAsync()
+            {
+                if (pBatch == 0) return;
+                await connection.ExecuteAsync(pSql.ToString(), pParams, commandTimeout: 120);
+                pSql.Clear();
+                pParams = new DynamicParameters();
+                pBatch = 0;
+            }
+
+            foreach (var prov in noPortfolioProviders)
+            {
+                var info = catPortfolio.GetValueOrDefault(prov.CategoryId, catPortfolio[1]);
+                var k = $"pf{pBatch}";
+                pParams.Add($"{k}_uid", prov.UserId);
+                pParams.Add($"{k}_t1", info.T1);
+                pParams.Add($"{k}_d1", $"{info.D1} ({prov.Area})");
+                pParams.Add($"{k}_t2", info.T2);
+                pParams.Add($"{k}_d2", $"{info.D2} ({prov.Area})");
+                pParams.Add($"{k}_img", info.Img);
+
+                pSql.Append($@"
+                    INSERT INTO PortfolioItems (provider_user_id, title, description, media_url)
+                    VALUES (@{k}_uid, @{k}_t1, @{k}_d1, @{k}_img),
+                           (@{k}_uid, @{k}_t2, @{k}_d2, @{k}_img);
+                ");
+                pBatch++;
+                if (pBatch >= 40)
+                {
+                    await FlushPortfolioAsync();
+                }
+            }
+
+            await FlushPortfolioAsync();
+            Console.WriteLine($"[DemoSeeder] Added 2 portfolio items each for {noPortfolioProviders.Count} providers.");
+        }
+
+        // 3. Seed active chat threads & messages for demo_customer_1 <-> demo_provider_1 & demo_provider_2
+        var cust1Id = await connection.ExecuteScalarAsync<int?>(
+            "SELECT Id FROM AspNetUsers WHERE UserName = 'demo_customer_1'");
+        var prov1 = await connection.QuerySingleOrDefaultAsync<(int UserId, int ServiceId, string Addr, double Lat, double Lng)?>(@"
+            SELECT TOP 1 pp.user_id AS UserId, ps.provider_service_id AS ServiceId,
+                   ISNULL(pp.address_text, 'Johar Town, Lahore') AS Addr,
+                   ISNULL(pp.latitude, 31.4697) AS Lat,
+                   ISNULL(pp.longitude, 74.2728) AS Lng
+            FROM ProviderProfiles pp
+            JOIN AspNetUsers u ON u.Id = pp.user_id
+            JOIN ProviderServices ps ON ps.provider_user_id = pp.user_id
+            WHERE u.UserName = 'demo_provider_1'");
+        var prov2 = await connection.QuerySingleOrDefaultAsync<(int UserId, int ServiceId, string Addr, double Lat, double Lng)?>(@"
+            SELECT TOP 1 pp.user_id AS UserId, ps.provider_service_id AS ServiceId,
+                   ISNULL(pp.address_text, 'Gulberg, Lahore') AS Addr,
+                   ISNULL(pp.latitude, 31.5180) AS Lat,
+                   ISNULL(pp.longitude, 74.3510) AS Lng
+            FROM ProviderProfiles pp
+            JOIN AspNetUsers u ON u.Id = pp.user_id
+            JOIN ProviderServices ps ON ps.provider_user_id = pp.user_id
+            WHERE u.UserName = 'demo_provider_2'");
+
+        if (cust1Id.HasValue && prov1.HasValue)
+        {
+            var existingChatCount = await connection.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM Conversations WHERE customer_user_id = @CustId AND status = 'Active'",
+                new { CustId = cust1Id.Value });
+
+            if (existingChatCount == 0)
+            {
+                var pairs = new List<(int UserId, int ServiceId, string Addr, double Lat, double Lng, string Desc, decimal Price, string M1, string M2, string M3)>
+                {
+                    (prov1.Value.UserId, prov1.Value.ServiceId, prov1.Value.Addr, prov1.Value.Lat, prov1.Value.Lng,
+                     "Inverter UPS wiring & main breaker inspection", 2500m,
+                     "Assalam-o-Alaikum! My UPS changeover switch trips whenever WAPDA returns. Are you available tomorrow afternoon?",
+                     "Wa-Alaikum-Assalam! Yes, I can inspect the distribution board tomorrow between 2 PM and 5 PM. Sent an offer for PKR 2,500.",
+                     "Perfect, please bring a 32A breaker just in case it needs replacement."),
+                };
+                if (prov2.HasValue)
+                {
+                    pairs.Add((prov2.Value.UserId, prov2.Value.ServiceId, prov2.Value.Addr, prov2.Value.Lat, prov2.Value.Lng,
+                     "Bedroom ceiling fan dimmer & socket replacement", 2000m,
+                     "Hi! Need two power sockets and a fan dimmer replaced in Gulberg.",
+                     "Sure, I have availability this evening at 6 PM. Let me know if that works for you!",
+                     "6 PM works great—see you then."));
+                }
+
+                foreach (var item in pairs)
+                {
+                    var reqId = await connection.ExecuteScalarAsync<int>(@"
+                        INSERT INTO ServiceRequests (customer_user_id, provider_service_id, description, location_label, address_text, latitude, longitude, location_source, status)
+                        VALUES (@Cid, @Sid, @Desc, @Addr, @Addr, @Lat, @Lng, 'Area', 'Negotiating');
+                        SELECT CAST(SCOPE_IDENTITY() AS int);",
+                        new { Cid = cust1Id.Value, Sid = item.ServiceId, Desc = item.Desc, Addr = item.Addr, Lat = item.Lat, Lng = item.Lng });
+
+                    await connection.ExecuteAsync(@"
+                        INSERT INTO RequestOffers (request_id, offered_by_user_id, price_amount, proposed_start_utc, proposed_end_utc, scope_description, status)
+                        VALUES (@Rid, @Pid, @Price, DATEADD(DAY, 1, SYSUTCDATETIME()), DATEADD(HOUR, 2, DATEADD(DAY, 1, SYSUTCDATETIME())), @Desc, 'Pending');",
+                        new { Rid = reqId, Pid = item.UserId, Price = item.Price, Desc = item.Desc });
+
+                    var convId = await connection.ExecuteScalarAsync<int>(@"
+                        INSERT INTO Conversations (request_id, customer_user_id, provider_user_id, status, created_at_utc, updated_at_utc)
+                        VALUES (@Rid, @Cid, @Pid, 'Active', SYSUTCDATETIME(), SYSUTCDATETIME());
+                        SELECT CAST(SCOPE_IDENTITY() AS int);",
+                        new { Rid = reqId, Cid = cust1Id.Value, Pid = item.UserId });
+
+                    await connection.ExecuteAsync(@"
+                        INSERT INTO Messages (conversation_id, sender_user_id, message_content, created_at_utc)
+                        VALUES (@ConvId, @Cid, @M1, DATEADD(MINUTE, -20, SYSUTCDATETIME())),
+                               (@ConvId, @Pid, @M2, DATEADD(MINUTE, -12, SYSUTCDATETIME())),
+                               (@ConvId, @Cid, @M3, DATEADD(MINUTE, -5, SYSUTCDATETIME()));",
+                        new { ConvId = convId, Cid = cust1Id.Value, Pid = item.UserId, M1 = item.M1, M2 = item.M2, M3 = item.M3 });
+                }
+                Console.WriteLine("[DemoSeeder] Seeded active chat conversations and messages for demo_customer_1 and demo_provider_1/2.");
+            }
+        }
+
+        // 4. Seed a long-tenure veteran customer (demo_veteran_customer@availync.local) with 12-month history,
+        //    completed jobs across categories, reviews, active/upcoming jobs, and negotiating requests.
+        var vetCustId = await connection.ExecuteScalarAsync<int?>(
+            "SELECT Id FROM AspNetUsers WHERE UserName = 'demo_veteran_customer'");
+
+        if (!vetCustId.HasValue)
+        {
+            vetCustId = await connection.ExecuteScalarAsync<int>(@"
+                INSERT INTO AspNetUsers (UserName, NormalizedUserName, Email, NormalizedEmail, EmailConfirmed,
+                                         PasswordHash, SecurityStamp, ConcurrencyStamp, PhoneNumberConfirmed,
+                                         TwoFactorEnabled, LockoutEnabled, AccessFailedCount, DisplayName, IsActive, CreatedAtUtc)
+                VALUES ('demo_veteran_customer', 'DEMO_VETERAN_CUSTOMER',
+                        'demo_veteran_customer@availync.local', 'DEMO_VETERAN_CUSTOMER@AVAILYNC.LOCAL', 1,
+                        @PasswordHash, NEWID(), NEWID(), 0, 0, 0, 0,
+                        'Tariq Mahmood (Veteran Customer)', 1, DATEADD(MONTH, -14, SYSUTCDATETIME()));
+                SELECT CAST(SCOPE_IDENTITY() AS int);",
+                new { PasswordHash = hashedPassword });
+        }
+        else
+        {
+            await connection.ExecuteAsync(@"
+                UPDATE AspNetUsers
+                SET PasswordHash = @PasswordHash, EmailConfirmed = 1, IsActive = 1
+                WHERE Id = @Id;",
+                new { PasswordHash = hashedPassword, Id = vetCustId.Value });
+        }
+
+        var vetJobCount = await connection.ExecuteScalarAsync<int>(@"
+            SELECT COUNT(*)
+            FROM Jobs j
+            JOIN ServiceRequests sr ON sr.request_id = j.request_id
+            WHERE sr.customer_user_id = @CustId;",
+            new { CustId = vetCustId.Value });
+
+        if (vetJobCount < 15)
+        {
+            var sampleServices = (await connection.QueryAsync<(int ServiceId, int ProviderUserId, int CategoryId, decimal Price, string Addr, double Lat, double Lng)>(@"
+                SELECT TOP 12
+                       ps.provider_service_id AS ServiceId,
+                       ps.provider_user_id AS ProviderUserId,
+                       ps.category_id AS CategoryId,
+                       ISNULL(ps.price_amount, 2500) AS Price,
+                       ISNULL(pp.address_text, 'Gulberg, Lahore') AS Addr,
+                       ISNULL(pp.latitude, 31.5180) AS Lat,
+                       ISNULL(pp.longitude, 74.3510) AS Lng
+                FROM ProviderServices ps
+                JOIN ProviderProfiles pp ON pp.user_id = ps.provider_user_id
+                ORDER BY ps.category_id, ps.provider_service_id;")).ToList();
+
+            if (sampleServices.Count > 0)
+            {
+                var completedTasks = new[]
+                {
+                    ("Main distribution board & breaker upgrade", 4800m, 11, 18, 5, "Very clean wiring work and explained the breaker load properly."),
+                    ("Kitchen sink drain pipe & mixer replacement", 3200m, 11, 5, 5, "Arrived on time and fixed the leak permanently."),
+                    ("Inverter AC gas refill & outdoor coil wash", 5500m, 10, 21, 5, "Cooling is back to factory level. Polite and thorough."),
+                    ("Bedroom wardrobe hinge & drawer rail repair", 2900m, 10, 4, 4, "Solid carpentry work, neat finish."),
+                    ("UPS changeover switch & battery terminal fix", 2400m, 9, 19, 5, "Quick diagnosis and fair PKR pricing."),
+                    ("Car AC compressor service & cabin filter", 6500m, 9, 7, 4, "Good service, AC cools fast in Lahore heat."),
+                    ("Laptop SSD upgrade & thermal paste service", 3500m, 8, 22, 5, "Laptop runs silent and much faster now."),
+                    ("Bathroom geyser thermostat & valve fix", 2800m, 8, 8, 5, "Solved the pilot light issue on the first visit."),
+                    ("Living room ceiling fan & dimmer installation", 2200m, 7, 20, 4, "Clean installation with zero wall marks."),
+                    ("Split AC indoor unit deep jet cleaning", 3800m, 7, 6, 5, "No mess left behind, great pressure wash."),
+                    ("Office Wi-Fi mesh & Cat6 cabling setup", 7200m, 6, 24, 5, "Full coverage across all floors now."),
+                    ("Main gate lock & door closer alignment", 2600m, 6, 9, 4, "Doors close smoothly without slamming."),
+                    ("Motorized water pump capacitor replacement", 2100m, 5, 19, 5, "Honest pricing and fast turnaround."),
+                    ("LED recessed ceiling lights (8 fixtures)", 4200m, 5, 3, 5, "Very neat cutouts and balanced lighting."),
+                    ("Fridge relay & evaporator fan replacement", 4600m, 4, 21, 4, "Fixed cooling within an hour."),
+                    ("Home brake pad inspection & oil change", 5200m, 4, 5, 5, "Convenient doorstep checkup."),
+                    ("Overhead water tank cleaning & float valve", 3400m, 3, 18, 5, "Tank was spotless afterward."),
+                    ("Study desk assembly & wall shelving", 3900m, 3, 4, 5, "Sturdy brackets and level shelves."),
+                    ("Surge protector & earthing rod check", 5900m, 2, 20, 5, "Professional testing equipment used."),
+                    ("AC PCB board repair & sensor calibration", 7500m, 2, 6, 4, "Saved us from buying a new unit."),
+                    ("Kitchen exhaust hood motor servicing", 3100m, 1, 16, 5, "Much quieter now."),
+                    ("Full house electrical safety audit", 6200m, 1, 3, 0, ""),
+                    ("Bathroom concealed flush tank repair", 3700m, 0, 12, 0, ""),
+                    ("Drawing room chandelier mounting", 4500m, 0, 5, 0, "")
+                };
+
+                for (int i = 0; i < completedTasks.Length; i++)
+                {
+                    var (desc, price, monthsAgo, daysAgo, rating, comment) = completedTasks[i];
+                    var svc = sampleServices[i % sampleServices.Count];
+
+                    var reqId = await connection.ExecuteScalarAsync<int>(@"
+                        INSERT INTO ServiceRequests (customer_user_id, provider_service_id, description, location_label, address_text, latitude, longitude, location_source, status)
+                        VALUES (@Cid, @Sid, @Desc, @Addr, @Addr, @Lat, @Lng, 'Area', 'Accepted');
+                        SELECT CAST(SCOPE_IDENTITY() AS int);",
+                        new { Cid = vetCustId.Value, Sid = svc.ServiceId, Desc = desc, Addr = svc.Addr, Lat = svc.Lat, Lng = svc.Lng });
+
+                    var offerId = await connection.ExecuteScalarAsync<int>(@"
+                        INSERT INTO RequestOffers (request_id, offered_by_user_id, price_amount, proposed_start_utc, proposed_end_utc, scope_description, status, resolved_by_user_id, resolved_at_utc)
+                        VALUES (@Rid, @Pid, @Price,
+                                DATEADD(MONTH, -@M, DATEADD(DAY, -(@D + 1), SYSUTCDATETIME())),
+                                DATEADD(HOUR, 2, DATEADD(MONTH, -@M, DATEADD(DAY, -(@D + 1), SYSUTCDATETIME()))),
+                                @Desc, 'Accepted', @Cid,
+                                DATEADD(MONTH, -@M, DATEADD(DAY, -(@D + 1), SYSUTCDATETIME())));
+                        SELECT CAST(SCOPE_IDENTITY() AS int);",
+                        new { Rid = reqId, Pid = svc.ProviderUserId, Price = price, Desc = desc, Cid = vetCustId.Value, M = monthsAgo, D = daysAgo });
+
+                    var jobId = await connection.ExecuteScalarAsync<int>(@"
+                        INSERT INTO Jobs (request_id, accepted_offer_id, status, started_at_utc, completed_at_utc)
+                        VALUES (@Rid, @Oid, 'Completed',
+                                DATEADD(MONTH, -@M, DATEADD(DAY, -@D, SYSUTCDATETIME())),
+                                DATEADD(HOUR, 2, DATEADD(MONTH, -@M, DATEADD(DAY, -@D, SYSUTCDATETIME()))));
+                        SELECT CAST(SCOPE_IDENTITY() AS int);",
+                        new { Rid = reqId, Oid = offerId, M = monthsAgo, D = daysAgo });
+
+                    if (rating > 0)
+                    {
+                        await connection.ExecuteAsync(@"
+                            INSERT INTO Reviews (job_id, rating, comment, visibility)
+                            VALUES (@Jid, @Rating, @Comment, 'Visible');",
+                            new { Jid = jobId, Rating = rating, Comment = comment });
+                    }
+                }
+
+                // 2 active / upcoming jobs
+                var activeStatuses = new[] { ("InProgress", "Living room inverter & battery bank rewiring", 6800m, 0), ("Accepted", "Roof water tank pressure pump installation", 4200m, 1) };
+                for (int a = 0; a < activeStatuses.Length; a++)
+                {
+                    var (st, desc, price, daysAhead) = activeStatuses[a];
+                    var svc = sampleServices[a % sampleServices.Count];
+                    var reqId = await connection.ExecuteScalarAsync<int>(@"
+                        INSERT INTO ServiceRequests (customer_user_id, provider_service_id, description, location_label, address_text, latitude, longitude, location_source, status)
+                        VALUES (@Cid, @Sid, @Desc, @Addr, @Addr, @Lat, @Lng, 'Area', 'Accepted');
+                        SELECT CAST(SCOPE_IDENTITY() AS int);",
+                        new { Cid = vetCustId.Value, Sid = svc.ServiceId, Desc = desc, Addr = svc.Addr, Lat = svc.Lat, Lng = svc.Lng });
+
+                    var offerId = await connection.ExecuteScalarAsync<int>(@"
+                        INSERT INTO RequestOffers (request_id, offered_by_user_id, price_amount, proposed_start_utc, proposed_end_utc, scope_description, status, resolved_by_user_id, resolved_at_utc)
+                        VALUES (@Rid, @Pid, @Price, DATEADD(DAY, @D, SYSUTCDATETIME()), DATEADD(HOUR, 2, DATEADD(DAY, @D, SYSUTCDATETIME())), @Desc, 'Accepted', @Cid, SYSUTCDATETIME());
+                        SELECT CAST(SCOPE_IDENTITY() AS int);",
+                        new { Rid = reqId, Pid = svc.ProviderUserId, Price = price, Desc = desc, Cid = vetCustId.Value, D = daysAhead });
+
+                    await connection.ExecuteAsync(@"
+                        INSERT INTO Jobs (request_id, accepted_offer_id, status, started_at_utc)
+                        VALUES (@Rid, @Oid, @Status, CASE WHEN @Status = 'InProgress' THEN SYSUTCDATETIME() ELSE NULL END);",
+                        new { Rid = reqId, Oid = offerId, Status = st });
+                }
+
+                Console.WriteLine("[DemoSeeder] Seeded veteran customer jobs & reviews for demo_veteran_customer@availync.local.");
+            }
+        }
+
+        // Ensure 3 open / negotiating requests with pending offers & active chats exist for demo_veteran_customer
+        var vetOpenReqCount = await connection.ExecuteScalarAsync<int>(@"
+            SELECT COUNT(*) FROM ServiceRequests
+            WHERE customer_user_id = @CustId AND status IN ('Open', 'Negotiating');",
+            new { CustId = vetCustId.Value });
+
+        if (vetOpenReqCount < 2)
+        {
+            var openServices = (await connection.QueryAsync<(int ServiceId, int ProviderUserId, string Addr, double Lat, double Lng)>(@"
+                SELECT TOP 5
+                       ps.provider_service_id AS ServiceId,
+                       ps.provider_user_id AS ProviderUserId,
+                       ISNULL(pp.address_text, 'Gulberg, Lahore') AS Addr,
+                       ISNULL(pp.latitude, 31.5180) AS Lat,
+                       ISNULL(pp.longitude, 74.3510) AS Lng
+                FROM ProviderServices ps
+                JOIN ProviderProfiles pp ON pp.user_id = ps.provider_user_id
+                ORDER BY ps.category_id, ps.provider_service_id;")).ToList();
+
+            if (openServices.Count > 0)
+            {
+                var openReqs = new[]
+                {
+                    ("Negotiating", "Smart thermostat & 2-ton AC servicing", 4500m, "Pending"),
+                    ("Negotiating", "Kitchen cabinet soft-close hinge replacement", 3200m, "Pending"),
+                    ("Open", "Outdoor security floodlight installation", 2800m, "Pending")
+                };
+                for (int r = 0; r < openReqs.Length; r++)
+                {
+                    var (reqStatus, desc, price, offerStatus) = openReqs[r];
+                    var svc = openServices[(r + 2) % openServices.Count];
+                    var reqId = await connection.ExecuteScalarAsync<int>(@"
+                        INSERT INTO ServiceRequests (customer_user_id, provider_service_id, description, location_label, address_text, latitude, longitude, location_source, status)
+                        VALUES (@Cid, @Sid, @Desc, @Addr, @Addr, @Lat, @Lng, 'Area', @Status);
+                        SELECT CAST(SCOPE_IDENTITY() AS int);",
+                        new { Cid = vetCustId.Value, Sid = svc.ServiceId, Desc = desc, Addr = svc.Addr, Lat = svc.Lat, Lng = svc.Lng, Status = reqStatus });
+
+                    await connection.ExecuteAsync(@"
+                        INSERT INTO RequestOffers (request_id, offered_by_user_id, price_amount, proposed_start_utc, proposed_end_utc, scope_description, status)
+                        VALUES (@Rid, @Pid, @Price, DATEADD(DAY, 2, SYSUTCDATETIME()), DATEADD(HOUR, 2, DATEADD(DAY, 2, SYSUTCDATETIME())), @Desc, @OfferStatus);",
+                        new { Rid = reqId, Pid = svc.ProviderUserId, Price = price, Desc = desc, OfferStatus = offerStatus });
+
+                    if (reqStatus == "Negotiating")
+                    {
+                        var convId = await connection.ExecuteScalarAsync<int>(@"
+                            INSERT INTO Conversations (request_id, customer_user_id, provider_user_id, status, created_at_utc, updated_at_utc)
+                            VALUES (@Rid, @Cid, @Pid, 'Active', SYSUTCDATETIME(), SYSUTCDATETIME());
+                            SELECT CAST(SCOPE_IDENTITY() AS int);",
+                            new { Rid = reqId, Cid = vetCustId.Value, Pid = svc.ProviderUserId });
+
+                        await connection.ExecuteAsync(@"
+                            INSERT INTO Messages (conversation_id, sender_user_id, message_content, created_at_utc)
+                            VALUES (@ConvId, @Cid, 'Hi, is this price inclusive of standard parts?', DATEADD(MINUTE, -30, SYSUTCDATETIME())),
+                                   (@ConvId, @Pid, 'Yes, labor and basic fittings are included. Ready whenever you confirm!', DATEADD(MINUTE, -15, SYSUTCDATETIME()));",
+                            new { ConvId = convId, Cid = vetCustId.Value, Pid = svc.ProviderUserId });
+                    }
+                }
+                Console.WriteLine("[DemoSeeder] Seeded open/negotiating requests & active chats for demo_veteran_customer@availync.local.");
+            }
+        }
     }
 }

@@ -1,0 +1,10 @@
+services:
+  osrm-pakistan:
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    container_name: availync-osrm-pakistan
+    ports:
+      - "5050:5000"
+    volumes:
+      - ./osrm-data:/data
+    command: osrm-routed --algorithm mld /data/pakistan-latest.osrm
+    restart: unless-stopped

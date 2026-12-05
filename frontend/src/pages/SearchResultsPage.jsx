@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import AvailyncMap from '../components/AvailyncMap.jsx';
 import StarRating from '../components/StarRating.jsx';
 import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
@@ -30,6 +31,9 @@ export default function SearchResultsPage() {
   const [radiusKm, setRadiusKm] = useState(() => searchParams.get('radiusKm') || '10');
   const [whenDate, setWhenDate] = useState(() => searchParams.get('date') || '');
   const [whenTime, setWhenTime] = useState(() => searchParams.get('time') || '');
+  const [otherSkillOpen, setOtherSkillOpen] = useState(false);
+  const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [sortBy, setSortBy] = useState('rank');
 
   const [searchOutcome, setSearchOutcome] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -251,301 +255,640 @@ export default function SearchResultsPage() {
     setCustomCoords(null);
     setSelectedCity('');
     setSelectedArea('');
+    setOtherSkillOpen(false);
     setSearchOutcome(null);
     setSearchParams({});
   };
 
-  const activeCategoryName =
-    categories.find((c) => Number(c.id) === Number(categoryId))?.name || '';
-  const results = searchOutcome?.results || [];
+  const rawResults = useMemo(() => searchOutcome?.results || [], [searchOutcome]);
+  const results = useMemo(() => {
+    if (sortBy === 'rank') return rawResults;
+    const copy = [...rawResults];
+    if (sortBy === 'rating') {
+      copy.sort((a, b) => (b.provider?.rating || 0) - (a.provider?.rating || 0));
+    } else if (sortBy === 'distance') {
+      copy.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
+    } else if (sortBy === 'price') {
+      copy.sort((a, b) => (a.quotedPrice ?? 9999999) - (b.quotedPrice ?? 9999999));
+    }
+    return copy;
+  }, [rawResults, sortBy]);
   const funnel = Array.isArray(searchOutcome?.stageFunnel) ? searchOutcome.stageFunnel : [];
   const maxFunnel =
     funnel.length > 0 ? Math.max(...funnel.map((f) => f.candidatesPassed || 0), 1) : 1;
 
   return (
-    <div className="container py-4 av-page-enter" style={{ maxWidth: 960 }}>
-      <h1 className="h2 fw-bold mb-3">
-        {activeCategoryName
-          ? `Best ${activeCategoryName} pros${activeLocation ? ` near ${activeLocation.label}` : ''}`
-          : 'Find a trusted professional'}
-      </h1>
-
-      <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
-        <select
-          className="av-filter-pill"
-          aria-label="Service category"
-          value={categoryId}
-          onChange={(e) => {
-            const nextVal = e.target.value ? Number(e.target.value) : '';
-            setCategoryId(nextVal);
-            setSelectedSkillIds([]);
-            if (!nextVal) {
-              setSkills([]);
-              setSearchOutcome(null);
-            }
-          }}
-        >
-          <option value="">Select service category</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-
-        <select
-          className="av-filter-pill"
-          aria-label="City"
-          value={selectedCity}
-          onChange={(e) => {
-            setCustomCoords(null);
-            setSelectedCity(e.target.value);
-            setSelectedArea('');
-          }}
-        >
-          <option value="">Select city</option>
-          {cities.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-
-        <select
-          className="av-filter-pill"
-          aria-label="Area"
-          value={customCoords ? 'gps' : selectedArea}
-          disabled={!selectedCity && !customCoords}
-          onChange={(e) => {
-            if (e.target.value === 'gps') return;
-            setCustomCoords(null);
-            setSelectedArea(e.target.value);
-          }}
-        >
-          {customCoords && <option value="gps">{customCoords.label}</option>}
-          <option value="">{selectedCity ? `Select area in ${selectedCity}` : 'Select city first'}</option>
-          {cityAreas.map((a) => (
-            <option key={`${selectedCity}-${a.name}`} value={a.name}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="button"
-          onClick={handleUseGps}
-          className="av-filter-pill av-btn-press"
-          title="Use GPS coordinates anywhere in Pakistan"
-        >
-          Use my location
-        </button>
-
-        <input
-          type="number"
-          min="0"
-          step="500"
-          placeholder="Budget (PKR)"
-          className="av-filter-pill"
-          style={{ width: 135 }}
-          value={budget}
-          onChange={(e) => setBudget(e.target.value)}
-          aria-label="Maximum budget in PKR"
-        />
-
-        <select
-          className="av-filter-pill"
-          aria-label="Minimum rating"
-          value={minRating}
-          onChange={(e) => setMinRating(e.target.value)}
-        >
-          <option value="">Rating: any</option>
-          <option value="4.5">4.5+ stars</option>
-          <option value="4">4.0+ stars</option>
-          <option value="3.5">3.5+ stars</option>
-        </select>
-
-        <select
-          className="av-filter-pill"
-          aria-label="Search radius"
-          value={radiusKm}
-          onChange={(e) => setRadiusKm(e.target.value)}
-        >
-          <option value="5">Radius: 5 km</option>
-          <option value="10">Radius: 10 km</option>
-          <option value="20">Radius: 20 km</option>
-          <option value="50">Radius: 50 km</option>
-        </select>
-
-        <button
-          type="button"
-          onClick={handleReset}
-          className="btn btn-link text-decoration-none fw-semibold small"
-          style={{ color: 'var(--av-coral)' }}
-        >
-          Reset
-        </button>
-      </div>
-
-      <div className="d-flex flex-wrap align-items-center gap-2 mb-4">
-        <input
-          type="date"
-          className="av-filter-pill"
-          value={whenDate}
-          onChange={(e) => setWhenDate(e.target.value)}
-          aria-label="Preferred date"
-        />
-        <input
-          type="time"
-          className="av-filter-pill"
-          value={whenTime}
-          onChange={(e) => setWhenTime(e.target.value)}
-          aria-label="Preferred time"
-        />
-        {skills.slice(0, 6).map((sk) => {
-          const active = selectedSkillIds.includes(sk.id);
-          return (
-            <button
-              key={sk.id}
-              type="button"
-              onClick={() =>
-                setSelectedSkillIds((prev) =>
-                  prev.includes(sk.id) ? prev.filter((id) => id !== sk.id) : [...prev, sk.id]
-                )
-              }
-              className={`av-tag border ${active ? 'av-tag-aubergine' : 'bg-white text-dark'}`}
-              style={{ cursor: 'pointer' }}
-            >
-              {sk.name}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="av-card p-3 px-4 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
+    <div className="container-xl py-4 av-page-enter" style={{ maxWidth: 1320 }}>
+      {/* Compact Header */}
+      <div className="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
         <div>
-          <span className="fw-bold">Not sure who to pick?</span>{' '}
-          <span className="text-muted">Compare ranked reasons and request an estimate from your top match.</span>
+          <h1 className="av-serif-heading h2 mb-1" style={{ color: 'var(--av-dark)' }}>
+            Discover verified local pros
+          </h1>
+          <p className="text-muted small mb-0">
+            Filter by service, location, availability, and PKR budget to see ranked professionals below.
+          </p>
         </div>
-        <button type="button" onClick={runSearch} className="av-btn av-btn-aubergine av-btn-press btn-sm px-4">
-          Refresh matches
-        </button>
       </div>
 
-      {loading && <LoadingState message="Searching ranked providers..." />}
-      <ErrorBanner error={error} onRetry={runSearch} />
+      <div>
+        {/* Modern Compact Filter Bar (No visible labels, self-explanatory fields) */}
+        <div
+          className="av-card p-3 mb-4"
+          style={{
+            borderRadius: 'var(--av-radius-lg)',
+            boxShadow: 'var(--av-shadow-md)',
+            borderColor: 'var(--av-border)',
+          }}
+        >
+          <div className="row g-2 align-items-center">
+            <div className="col-12 col-sm-6 col-lg-3">
+              <label htmlFor="filter-category" className="visually-hidden">
+                Service
+              </label>
+              <select
+                id="filter-category"
+                className="form-select av-select"
+                style={{ height: 42, fontSize: '0.88rem' }}
+                aria-label="Service category"
+                title="Service category"
+                value={categoryId}
+                onChange={(e) => {
+                  const nextVal = e.target.value ? Number(e.target.value) : '';
+                  setCategoryId(nextVal);
+                  setSelectedSkillIds([]);
+                  setOtherSkillOpen(false);
+                  if (!nextVal) {
+                    setSkills([]);
+                    setSearchOutcome(null);
+                  }
+                }}
+              >
+                <option value="">Select service...</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-      {!loading && !error && (!categoryId || !activeLocation) && (
-        <div className="av-card p-4 p-md-5 text-center mb-4">
-          <h2 className="h5 fw-bold mb-2">Select your service and location</h2>
-          <p className="text-muted small mb-3">
-            Choose a service category, city, and area above — or use our step-by-step guided request flow.
-          </p>
-          <Link to="/request/new" className="av-btn av-btn-aubergine av-btn-press">
-            Start guided request &rarr;
-          </Link>
-        </div>
-      )}
+            <div className="col-6 col-sm-3 col-lg-2">
+              <label htmlFor="filter-city" className="visually-hidden">
+                City
+              </label>
+              <select
+                id="filter-city"
+                className="form-select av-select"
+                style={{ height: 42, fontSize: '0.88rem' }}
+                aria-label="City"
+                title="City"
+                value={selectedCity}
+                onChange={(e) => {
+                  setCustomCoords(null);
+                  setSelectedCity(e.target.value);
+                  setSelectedArea('');
+                }}
+              >
+                <option value="">Select city...</option>
+                {cities.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-      {!loading && !error && results.length > 0 && (
-        <div className="d-flex flex-column gap-3 mb-4">
-          {results.map((hit) => {
-            const p = hit.provider;
-            if (!p) return null;
-            return (
-              <div key={p.id} className="av-card av-hover-card p-4">
-                <div className="d-flex flex-column flex-md-row gap-3">
-                  <div className="av-avatar" style={{ width: 64, height: 64, fontSize: '1.25rem' }}>
-                    {getInitials(p.name)}
-                  </div>
+            <div className="col-6 col-sm-3 col-lg-3">
+              <label htmlFor="filter-area" className="visually-hidden">
+                Area
+              </label>
+              <select
+                id="filter-area"
+                className="form-select av-select"
+                style={{ height: 42, fontSize: '0.88rem' }}
+                aria-label="Area"
+                title="Area"
+                value={customCoords ? 'gps' : selectedArea}
+                disabled={!selectedCity && !customCoords}
+                onChange={(e) => {
+                  if (e.target.value === 'gps') return;
+                  setCustomCoords(null);
+                  setSelectedArea(e.target.value);
+                }}
+              >
+                {customCoords && <option value="gps">{customCoords.label}</option>}
+                <option value="">{selectedCity ? `Area in ${selectedCity}...` : 'Select area (pick city first)'}</option>
+                {cityAreas.map((a) => (
+                  <option key={`${selectedCity}-${a.name}`} value={a.name}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-                  <div className="flex-grow-1">
-                    <div className="d-flex flex-wrap align-items-start justify-content-between gap-2">
-                      <div>
-                        <Link
-                          to={`/providers/${p.id}`}
-                          className="h5 fw-bold text-decoration-none mb-1 d-inline-block"
-                          style={{ color: 'var(--av-dark)' }}
-                        >
-                          {p.name}
-                        </Link>
-                        <div className="mb-2">
-                          <StarRating rating={p.rating} count={p.reviewCount} />
-                        </div>
-                      </div>
-                      <Link to={`/providers/${p.id}`} className="av-btn av-btn-aubergine av-btn-press btn-sm px-4">
-                        View profile
-                      </Link>
-                    </div>
+            <div className="col-12 col-lg-4 position-relative">
+              <div className="d-flex gap-2">
+                <button
+                  id="filter-gps"
+                  type="button"
+                  onClick={handleUseGps}
+                  className="av-btn av-btn-outline av-btn-press flex-fill px-3 text-nowrap"
+                  style={{ height: 42, fontSize: '0.82rem' }}
+                  title="Use GPS coordinates anywhere in Pakistan"
+                >
+                  Use my location
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMapModalOpen((prev) => !prev)}
+                  className="av-btn av-btn-aubergine av-btn-press flex-fill px-3 text-nowrap"
+                  style={{ height: 42, fontSize: '0.82rem' }}
+                  aria-expanded={mapModalOpen}
+                  title="Pick a location from the interactive map"
+                >
+                  Select from map
+                </button>
+              </div>
 
-                    <div className="d-flex flex-wrap gap-2 mb-2">
-                      {hit.budgetStatus && (
-                        <span
-                          className={`av-tag ${
-                            hit.budgetStatus === 'WithinBudget' ? 'av-tag-aubergine' : 'av-tag-amber'
-                          }`}
-                        >
-                          {hit.budgetStatus === 'WithinBudget'
-                            ? 'Within budget'
-                            : hit.budgetStatus === 'PotentiallyWithinBudget' || hit.budgetStatus === 'SlightlyAbove'
-                              ? 'May fit budget'
-                              : hit.budgetStatus}
-                        </span>
-                      )}
-                      {hit.quotedPrice != null && (
-                        <span className="av-tag av-tag-cream">From {formatPkr(hit.quotedPrice)}</span>
-                      )}
-                      {hit.isRelaxed && (
-                        <span className="av-tag av-tag-amber">Relaxed match</span>
-                      )}
-                    </div>
-
-                    <div className="small text-muted mb-2">
-                      {p.completedJobs} Availync {p.completedJobs === 1 ? 'job' : 'jobs'} &middot; {Number(hit.distanceKm || 0).toFixed(1)} km away &middot;{' '}
-                      {p.claimedExperienceYears} yrs experience
-                    </div>
-
-                    {hit.reasons?.length > 0 && (
-                      <div
-                        className="p-2 px-3 rounded-3 small"
-                        style={{ backgroundColor: 'var(--av-cream-alt)', color: 'var(--av-dark)' }}
+              {mapModalOpen && (
+                <>
+                  <div
+                    className="position-fixed top-0 start-0 w-100 h-100"
+                    style={{ zIndex: 1040 }}
+                    onClick={() => setMapModalOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    className="av-card p-3 position-absolute end-0"
+                    style={{
+                      top: 'calc(100% + 10px)',
+                      width: 'min(440px, 90vw)',
+                      zIndex: 1050,
+                      boxShadow: 'var(--av-shadow-lg)',
+                      border: '1px solid var(--av-border-strong)',
+                    }}
+                    role="dialog"
+                    aria-label="Select location from map"
+                  >
+                    <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+                      <span className="small fw-semibold" style={{ color: 'var(--av-dark)' }}>
+                        Click map to pin location
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-link btn-sm p-0 text-decoration-none fw-semibold"
+                        style={{ color: 'var(--av-muted)' }}
+                        onClick={() => setMapModalOpen(false)}
                       >
-                        <span className="fw-semibold">Why this rank:</span> {hit.reasons.join(' · ')}
-                      </div>
-                    )}
+                        Close
+                      </button>
+                    </div>
+                    <AvailyncMap
+                      center={activeLocation || { lat: 31.5204, lng: 74.3587 }}
+                      zoom={activeLocation ? 13 : 11}
+                      destinationPin={activeLocation}
+                      onSelectDestination={({ lat, lng }) => {
+                        setCustomCoords({
+                          lat,
+                          lng,
+                          label: `Map Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+                        });
+                        setMapModalOpen(false);
+                      }}
+                      markers={results
+                        .filter((h) => h.provider?.latitude != null && h.provider?.longitude != null)
+                        .map((h) => ({
+                          id: h.provider.id,
+                          lat: h.provider.latitude,
+                          lng: h.provider.longitude,
+                          title: `${h.provider.name}${h.quotedPrice != null ? ` · ${formatPkr(h.quotedPrice)}` : ''}`,
+                        }))}
+                      height={280}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-2 pt-2 border-top" style={{ borderColor: 'var(--av-border)' }}>
+            <div className="row g-2 align-items-center">
+              <div className="col-6 col-sm-3 col-lg-2">
+                <label htmlFor="filter-budget" className="visually-hidden">
+                  Max budget (PKR)
+                </label>
+                <input
+                  id="filter-budget"
+                  type="number"
+                  min="0"
+                  step="500"
+                  placeholder="Max budget (PKR)"
+                  className="av-input"
+                  style={{ height: 42, fontSize: '0.88rem' }}
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                  aria-label="Maximum budget in PKR"
+                  title="Maximum budget in PKR"
+                />
+              </div>
+
+              <div className="col-6 col-sm-3 col-lg-2">
+                <label htmlFor="filter-rating" className="visually-hidden">
+                  Min rating
+                </label>
+                <select
+                  id="filter-rating"
+                  className="form-select av-select"
+                  style={{ height: 42, fontSize: '0.88rem' }}
+                  aria-label="Minimum rating"
+                  title="Minimum rating"
+                  value={minRating}
+                  onChange={(e) => setMinRating(e.target.value)}
+                >
+                  <option value="">Rating: Any</option>
+                  <option value="4.5">Rating: 4.5+ ★</option>
+                  <option value="4">Rating: 4.0+ ★</option>
+                  <option value="3.5">Rating: 3.5+ ★</option>
+                </select>
+              </div>
+
+              <div className="col-4 col-sm-2 col-lg-2">
+                <label htmlFor="filter-radius" className="visually-hidden">
+                  Search radius
+                </label>
+                <select
+                  id="filter-radius"
+                  className="form-select av-select"
+                  style={{ height: 42, fontSize: '0.88rem' }}
+                  aria-label="Search radius"
+                  title="Search radius"
+                  value={radiusKm}
+                  onChange={(e) => setRadiusKm(e.target.value)}
+                >
+                  <option value="5">Radius: 5 km</option>
+                  <option value="10">Radius: 10 km</option>
+                  <option value="20">Radius: 20 km</option>
+                  <option value="50">Radius: 50 km</option>
+                </select>
+              </div>
+
+              <div className="col-8 col-sm-4 col-lg-6">
+                <div className="row g-2">
+                  <div className="col-6">
+                    <label htmlFor="filter-date" className="visually-hidden">
+                      Preferred date
+                    </label>
+                    <input
+                      id="filter-date"
+                      type={whenDate ? 'date' : 'text'}
+                      placeholder="Preferred date"
+                      onFocus={(e) => {
+                        e.target.type = 'date';
+                      }}
+                      onBlur={(e) => {
+                        if (!e.target.value) e.target.type = 'text';
+                      }}
+                      className="av-input"
+                      style={{ height: 42, fontSize: '0.88rem' }}
+                      value={whenDate}
+                      onChange={(e) => setWhenDate(e.target.value)}
+                      aria-label="Preferred date"
+                      title="Preferred date"
+                    />
+                  </div>
+                  <div className="col-6">
+                    <label htmlFor="filter-time" className="visually-hidden">
+                      Preferred time
+                    </label>
+                    <input
+                      id="filter-time"
+                      type={whenTime ? 'time' : 'text'}
+                      placeholder="Preferred time"
+                      onFocus={(e) => {
+                        e.target.type = 'time';
+                      }}
+                      onBlur={(e) => {
+                        if (!e.target.value) e.target.type = 'text';
+                      }}
+                      className="av-input"
+                      style={{ height: 42, fontSize: '0.88rem' }}
+                      value={whenTime}
+                      onChange={(e) => setWhenTime(e.target.value)}
+                      aria-label="Preferred time"
+                      title="Preferred time"
+                    />
                   </div>
                 </div>
               </div>
-            );
-          })}
+            </div>
+
+            <div className="mt-2 pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2" style={{ borderColor: 'var(--av-border)' }}>
+              <div className="d-flex flex-wrap align-items-center gap-1">
+                <span className="small fw-semibold text-muted me-1">Skills:</span>
+                {skills.map((sk) => {
+                  const active = selectedSkillIds.includes(sk.id);
+                  return (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        setSelectedSkillIds((prev) =>
+                          prev.includes(sk.id) ? prev.filter((id) => id !== sk.id) : [...prev, sk.id]
+                        )
+                      }
+                      className={`av-tag border py-1 ${active ? 'av-tag-aubergine' : 'bg-white text-dark'}`}
+                      style={{
+                        cursor: 'pointer',
+                        fontSize: '0.78rem',
+                        borderColor: active ? 'var(--av-aubergine)' : 'var(--av-border)',
+                      }}
+                    >
+                      {active ? '✓ ' : '+ '}
+                      {sk.name}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  aria-pressed={otherSkillOpen}
+                  onClick={() => setOtherSkillOpen((prev) => !prev)}
+                  className={`av-tag border py-1 ${otherSkillOpen ? 'av-tag-aubergine' : 'bg-white text-dark'}`}
+                  style={{
+                    cursor: 'pointer',
+                    fontSize: '0.78rem',
+                    borderColor: otherSkillOpen ? 'var(--av-aubergine)' : 'var(--av-border)',
+                  }}
+                >
+                  {otherSkillOpen ? '✓ ' : '+ '}Other
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleReset}
+                className="btn btn-link text-decoration-none fw-semibold small ms-auto px-0 py-0"
+                style={{ color: 'var(--av-coral)' }}
+              >
+                Reset all filters
+              </button>
+            </div>
+
+            {otherSkillOpen && (
+              <div className="small text-muted mt-1">
+                Looking for a custom task? Leave specific skills unchecked to view all pros in this category and describe your job on their profile.
+              </div>
+            )}
+          </div>
         </div>
-      )}
+
+      {/* Full-Width Ranked Results */}
+      <div>
+        <div>
+          {!loading && !error && results.length > 0 && (
+            <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+              <div className="small text-muted fw-medium">
+                Showing <strong className="text-dark">{results.length}</strong> ranked {results.length === 1 ? 'professional' : 'professionals'}
+              </div>
+              <div className="d-flex align-items-center gap-2">
+                <label htmlFor="sort-results" className="small text-muted mb-0 text-nowrap">Sort by:</label>
+                <select
+                  id="sort-results"
+                  className="form-select form-select-sm av-select"
+                  style={{ width: 'auto', minWidth: 155 }}
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                >
+                  <option value="rank">Best Match</option>
+                  <option value="rating">Highest Rated</option>
+                  <option value="distance">Nearest</option>
+                  <option value="price">Lowest Price</option>
+                </select>
+              </div>
+            </div>
+          )}
+          {loading && <LoadingState message="Searching ranked providers..." />}
+          <ErrorBanner error={error} onRetry={runSearch} />
+
+          {!loading && !error && (!categoryId || !activeLocation) && (
+            <div className="av-card p-4 p-md-5 text-center mb-4">
+              <h2 className="h5 fw-bold mb-2">Select your service and location</h2>
+              <p className="text-muted small mb-3">
+                Choose a service category, city, and area above — or click anywhere on the map to pin your location.
+              </p>
+              <Link to="/request/new" className="av-btn av-btn-aubergine av-btn-press">
+                Start guided request &rarr;
+              </Link>
+            </div>
+          )}
+
+          {!loading && !error && results.length > 0 && (
+            <div className="row row-cols-1 row-cols-lg-2 g-3 mb-4">
+              {results.map((hit, idx) => {
+                const p = hit.provider;
+                if (!p) return null;
+                const isTopMatch = idx === 0 && sortBy === 'rank';
+                return (
+                  <div key={p.id} className="col">
+                    <div
+                      className="bg-white border rounded-4 p-4 h-100 d-flex flex-column gap-3 av-hover-card"
+                      style={{
+                        borderColor: isTopMatch ? 'var(--av-aubergine)' : 'var(--av-border)',
+                        boxShadow: 'var(--av-shadow-sm)',
+                      }}
+                    >
+                      {/* Header: Avatar + Name + Rating */}
+                      <div className="d-flex align-items-center justify-content-between gap-3">
+                        <div className="d-flex align-items-center gap-3 min-w-0">
+                          <div
+                            className="av-avatar flex-shrink-0"
+                            style={{
+                              width: 50,
+                              height: 50,
+                              fontSize: '1rem',
+                              backgroundColor: 'var(--av-aubergine)',
+                            }}
+                          >
+                            {getInitials(p.name)}
+                          </div>
+
+                          <div className="min-w-0">
+                            <div className="d-flex align-items-center gap-2">
+                              <Link
+                                to={`/providers/${p.id}`}
+                                className="fw-bold text-decoration-none text-truncate"
+                                style={{ color: 'var(--av-dark)', fontSize: '1.05rem' }}
+                              >
+                                {p.name}
+                              </Link>
+                            </div>
+                            <div className="mt-1">
+                              <StarRating rating={p.rating} count={p.reviewCount} />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex-shrink-0">
+                          {isTopMatch ? (
+                            <span
+                              className="badge rounded-pill fw-semibold px-3 py-2"
+                              style={{
+                                backgroundColor: 'var(--av-aubergine-soft)',
+                                color: 'var(--av-aubergine)',
+                                fontSize: '0.74rem',
+                              }}
+                            >
+                              Best match
+                            </span>
+                          ) : hit.isRelaxed ? (
+                            <span
+                              className="badge rounded-pill fw-semibold px-3 py-2"
+                              style={{
+                                backgroundColor: 'var(--av-amber-soft)',
+                                color: '#9A5B13',
+                                fontSize: '0.74rem',
+                              }}
+                            >
+                              Relaxed
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {/* Clean 3-Metric Strip */}
+                      <div
+                        className="row g-2 text-center rounded-3 py-2 px-1 mx-0"
+                        style={{ backgroundColor: 'var(--av-cream-alt)' }}
+                      >
+                        <div className="col-4">
+                          <div className="fw-bold text-dark" style={{ fontSize: '0.9rem' }}>
+                            {Number(hit.distanceKm || 0).toFixed(1)} km
+                          </div>
+                          <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                            Distance
+                          </div>
+                        </div>
+                        <div className="col-4 border-start border-end" style={{ borderColor: 'var(--av-border)' }}>
+                          <div className="fw-bold text-dark" style={{ fontSize: '0.9rem' }}>
+                            {p.completedJobs > 0 ? p.completedJobs : 'New'}
+                          </div>
+                          <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                            {p.completedJobs > 0 ? (p.completedJobs === 1 ? 'Job done' : 'Jobs done') : 'On Availync'}
+                          </div>
+                        </div>
+                        <div className="col-4">
+                          <div className="fw-bold text-dark" style={{ fontSize: '0.9rem' }}>
+                            {p.claimedExperienceYears} yrs
+                          </div>
+                          <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                            Experience
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Always-visible, clean match summary */}
+                      {hit.reasons?.length > 0 && (
+                        <p
+                          className="mb-0 text-muted"
+                          style={{ fontSize: '0.82rem', lineHeight: 1.55 }}
+                        >
+                          {hit.reasons.join(' · ')}
+                        </p>
+                      )}
+
+                      {/* Footer: Price & CTA */}
+                      <div
+                        className="mt-auto pt-3 border-top d-flex align-items-center justify-content-between gap-3"
+                        style={{ borderColor: 'var(--av-border)' }}
+                      >
+                        <div>
+                          {hit.quotedPrice != null ? (
+                            <div className="d-flex align-items-baseline gap-2 flex-wrap">
+                              <span className="fw-bold" style={{ fontSize: '1.15rem', color: 'var(--av-dark)' }}>
+                                {formatPkr(hit.quotedPrice)}
+                              </span>
+                              {hit.budgetStatus === 'WithinBudget' && (
+                                <span className="small fw-semibold" style={{ color: 'var(--av-success)' }}>
+                                  Within budget
+                                </span>
+                              )}
+                              {(hit.budgetStatus === 'PotentiallyWithinBudget' || hit.budgetStatus === 'SlightlyAbove') && (
+                                <span className="small fw-semibold" style={{ color: '#9A5B13' }}>
+                                  May fit budget
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="small text-muted">Quote on request</span>
+                          )}
+                        </div>
+
+                        <Link
+                          to={`/providers/${p.id}`}
+                          className="av-btn av-btn-aubergine av-btn-press btn-sm px-4 text-nowrap"
+                        >
+                          View profile
+                        </Link>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
       {!loading && !error && Boolean(categoryId && activeLocation) && results.length > 0 && funnel.length > 0 && (
-        <div className="av-card p-4">
-          <h2 className="h6 fw-bold mb-2">Search funnel breakdown</h2>
-          <div className="mb-1">
-            <div className="small text-muted mb-2">
-              {funnel.map((f, idx) => (
-                <span key={f.stage}>
-                  {idx > 0 && ' → '}
-                  {f.stage} {f.candidatesPassed}
-                </span>
-              ))}
-            </div>
-            <div className="d-flex flex-column gap-2">
-              {funnel.map((bar) => (
-                <div
-                  key={bar.stage}
-                  style={{
-                    height: 8,
-                    width: `${Math.max(4, Math.round(((bar.candidatesPassed || 0) / maxFunnel) * 100))}%`,
-                    backgroundColor: 'var(--av-coral)',
-                    borderRadius: 'var(--av-radius-pill)',
-                  }}
-                  title={`${bar.stage}: ${bar.candidatesPassed}`}
-                />
-              ))}
-            </div>
+        <div
+          className="bg-white border rounded-4 px-4 py-3 d-flex flex-wrap align-items-center justify-content-between gap-3"
+          style={{ borderColor: 'var(--av-border)', boxShadow: 'var(--av-shadow-sm)' }}
+        >
+          <div className="d-flex align-items-center gap-2">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--av-aubergine)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+            </svg>
+            <span className="small fw-bold" style={{ color: 'var(--av-dark)' }}>
+              Search funnel
+            </span>
+          </div>
+
+          <div className="d-flex flex-wrap align-items-center gap-2">
+            {funnel.map((bar, idx) => {
+              const isLast = idx === funnel.length - 1;
+              return (
+                <div key={bar.stage} className="d-inline-flex align-items-center gap-2">
+                  {idx > 0 && (
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--av-muted)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                  )}
+                  <span
+                    className="d-inline-flex align-items-center gap-2 rounded-pill ps-3 pe-1 py-1 small"
+                    style={{
+                      backgroundColor: isLast ? 'var(--av-aubergine)' : 'var(--av-cream-alt)',
+                      color: isLast ? '#ffffff' : 'var(--av-dark)',
+                      border: isLast ? '1px solid var(--av-aubergine)' : '1px solid var(--av-border)',
+                    }}
+                  >
+                    <span className="fw-medium" style={{ fontSize: '0.8rem' }}>
+                      {bar.stage}
+                    </span>
+                    <span
+                      className="rounded-pill px-2 py-0 fw-bold"
+                      style={{
+                        fontSize: '0.75rem',
+                        lineHeight: '1.5',
+                        backgroundColor: isLast ? 'rgba(255, 255, 255, 0.2)' : '#ffffff',
+                        color: isLast ? '#ffffff' : 'var(--av-aubergine)',
+                      }}
+                    >
+                      {bar.candidatesPassed}
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -648,6 +991,9 @@ export default function SearchResultsPage() {
           })()}
         </div>
       )}
+        </div>
+      </div>
+      </div>
     </div>
   );
 }
