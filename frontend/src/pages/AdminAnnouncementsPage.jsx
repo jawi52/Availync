@@ -101,9 +101,9 @@ export default function AdminAnnouncementsPage() {
   };
 
   return (
-    <div>
+    <div className="av-page-enter">
       <div className="mb-4">
-        <h1 className="h3 fw-bold mb-1">Announcements &amp; Audit</h1>
+        <h1 className="av-serif-heading h2 mb-1" style={{ color: 'var(--av-dark)' }}>Announcements &amp; Audit</h1>
         <p className="text-muted small mb-0">
           Create, preview, and publish targeted platform announcements to the notification centre.
         </p>

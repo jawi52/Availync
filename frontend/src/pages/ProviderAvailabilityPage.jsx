@@ -140,10 +140,10 @@ export default function ProviderAvailabilityPage() {
   };
 
   return (
-    <div>
+    <div className="av-page-enter">
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
         <div>
-          <h1 className="h3 fw-bold mb-1">Availability</h1>
+          <h1 className="av-serif-heading h2 mb-1" style={{ color: 'var(--av-dark)' }}>Availability</h1>
           <p className="text-muted small mb-0">Set your weekly hours in Pakistan time.</p>
         </div>
         <button

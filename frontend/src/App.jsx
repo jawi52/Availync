@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { CookieConsentProvider } from './context/CookieConsentContext.jsx';
 import { RealtimeProvider } from './context/RealtimeContext.jsx';
 import CookieConsentBanner from './components/CookieConsentBanner.jsx';
+import MotionController from './components/MotionController.jsx';
 import DashboardLayout from './layouts/DashboardLayout.jsx';
 import PublicLayout from './layouts/PublicLayout.jsx';
 import AdminAnnouncementsPage from './pages/AdminAnnouncementsPage.jsx';
@@ -114,6 +115,7 @@ export default function App() {
       <AuthProvider>
         <RealtimeProvider>
           <BrowserRouter>
+            <MotionController />
             <CookieConsentBanner />
             <Routes>
 

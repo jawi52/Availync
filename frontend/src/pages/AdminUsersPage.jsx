@@ -40,9 +40,9 @@ export default function AdminUsersPage() {
   };
 
   return (
-    <div>
+    <div className="av-page-enter">
       <div className="mb-4">
-        <h1 className="h3 fw-bold mb-1">Users</h1>
+        <h1 className="av-serif-heading h2 mb-1" style={{ color: 'var(--av-dark)' }}>Users</h1>
         <p className="text-muted small mb-0">Activate or deactivate accounts.</p>
       </div>
 
