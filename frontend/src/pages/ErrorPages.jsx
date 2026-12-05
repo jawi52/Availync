@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom';
 function StatusPageShell({ code, title, description, actionLabel = 'Back to home', actionTo = '/' }) {
   return (
     <div className="container py-5 text-center av-page-enter" style={{ maxWidth: 560 }}>
-      <div className="av-card p-4 p-md-5">
+      <div className="av-card p-4 p-md-5 av-page-enter">
         <div className="av-badge av-badge-aubergine mb-3">{code}</div>
-        <h1 className="h3 fw-bold mb-2">{title}</h1>
+        <h1 className="av-serif-heading h2 mb-2" style={{ color: 'var(--av-dark)' }}>{title}</h1>
         <p className="text-muted small mb-4">{description}</p>
         <div className="d-flex justify-content-center gap-2 flex-wrap">
           <Link to={actionTo} className="av-btn av-btn-aubergine av-btn-press">

@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { adminApi } from '../services/adminApi.js';
 import { marketplaceApi } from '../services/marketplaceApi.js';
 import { searchApi } from '../services/searchApi.js';
+
+function ArrowUpRightIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="7" y1="17" x2="17" y2="7" />
+      <polyline points="7 7 17 7 17 17" />
+    </svg>
+  );
+}
 
 export default function AdminDashboardPage({ initialTab = 'overview' }) {
   const [summary, setSummary] = useState(null);
@@ -62,20 +72,28 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
     }
   };
 
+  const totalJobs = summary?.totalJobs ?? 0;
+  const completedJobs = summary?.completedJobs ?? 0;
+  const jobCompletionPct = totalJobs > 0 ? Math.round((completedJobs / totalJobs) * 100) : 0;
+  const arcLen = 219.91;
+  const completedArc = (jobCompletionPct / 100) * arcLen;
+
   return (
-    <div>
+    <div className="av-page-enter">
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
         <div>
-          <h1 className="h3 fw-bold mb-1">
-            {initialTab === 'reviews' ? 'Reviews moderation' : 'Dashboard'}
+          <h1 className="av-serif-heading h2 mb-1" style={{ color: 'var(--av-dark)' }}>
+            {initialTab === 'reviews' ? 'Reviews moderation' : 'Admin dashboard'}
           </h1>
-          <p className="text-muted small mb-0">Monitor users, reviews and the matching engine.</p>
+          <p className="text-muted small mb-0">
+            Monitor platform users, reviews moderation, and the matching search engine.
+          </p>
         </div>
         <button
           type="button"
           onClick={handleRebuildIndex}
           disabled={rebuilding}
-          className="av-btn av-btn-dark av-btn-press px-4"
+          className="av-btn av-btn-aubergine av-btn-press btn-sm px-4"
         >
           {rebuilding ? 'Rebuilding...' : 'Rebuild index'}
         </button>
@@ -88,42 +106,104 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
         <>
           {initialTab === 'overview' && (
             <>
+              {/* Row 1: 4 Donezo KPI Cards */}
               <div className="row g-3 mb-4">
                 <div className="col-6 col-lg-3">
-                  <div className="av-card p-3 p-md-4 h-100">
-                    <div className="small text-muted mb-2">Users</div>
-                    <div className="display-6 fw-bold mb-1">{summary?.totalUsers ?? 0}</div>
-                    <div className="small text-muted">registered</div>
+                  <div className="av-card-gradient p-4 h-100 d-flex flex-column justify-content-between">
+                    <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+                      <span className="small fw-semibold" style={{ color: 'rgba(255,255,255,0.9)' }}>
+                        Total Users
+                      </span>
+                      <Link
+                        to="/admin/users"
+                        className="av-kpi-arrow bg-white text-decoration-none"
+                        style={{ color: 'var(--av-aubergine)' }}
+                        aria-label="Manage users"
+                      >
+                        <ArrowUpRightIcon />
+                      </Link>
+                    </div>
+                    <div className="h2 fw-bold mb-2 text-white">{summary?.totalUsers ?? 0}</div>
+                    <div className="small" style={{ color: 'rgba(255,255,255,0.82)', fontSize: '0.75rem' }}>
+                      registered accounts
+                    </div>
                   </div>
                 </div>
+
                 <div className="col-6 col-lg-3">
-                  <div className="av-card p-3 p-md-4 h-100">
-                    <div className="small text-muted mb-2">Providers</div>
-                    <div className="display-6 fw-bold mb-1">{summary?.activeProviders ?? 0}</div>
-                    <div className="small text-muted">active profiles</div>
+                  <div className="av-card p-4 h-100 d-flex flex-column justify-content-between">
+                    <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+                      <span className="small fw-semibold text-dark">Active Providers</span>
+                      <Link
+                        to="/admin/users"
+                        className="av-kpi-arrow border text-dark text-decoration-none"
+                        style={{ borderColor: 'var(--av-border)' }}
+                        aria-label="View providers"
+                      >
+                        <ArrowUpRightIcon />
+                      </Link>
+                    </div>
+                    <div className="h2 fw-bold mb-2" style={{ color: 'var(--av-dark)' }}>
+                      {summary?.activeProviders ?? 0}
+                    </div>
+                    <div className="small text-muted" style={{ fontSize: '0.75rem' }}>
+                      verified profiles
+                    </div>
                   </div>
                 </div>
+
                 <div className="col-6 col-lg-3">
-                  <div className="av-card p-3 p-md-4 h-100">
-                    <div className="small text-muted mb-2">Indexed providers</div>
-                    <div className="display-6 fw-bold mb-1">{engineHealth?.activeProviderCount ?? 0}</div>
-                    <div className="small text-muted">in the engine</div>
+                  <div className="av-card p-4 h-100 d-flex flex-column justify-content-between">
+                    <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+                      <span className="small fw-semibold text-dark">Indexed Pros</span>
+                      <span
+                        className="av-kpi-arrow border text-dark"
+                        style={{ borderColor: 'var(--av-border)' }}
+                        aria-hidden="true"
+                      >
+                        <ArrowUpRightIcon />
+                      </span>
+                    </div>
+                    <div className="h2 fw-bold mb-2" style={{ color: 'var(--av-aubergine)' }}>
+                      {engineHealth?.activeProviderCount ?? 0}
+                    </div>
+                    <div className="small text-muted" style={{ fontSize: '0.75rem' }}>
+                      live in search engine
+                    </div>
                   </div>
                 </div>
+
                 <div className="col-6 col-lg-3">
-                  <div className="av-card p-3 p-md-4 h-100">
-                    <div className="small text-muted mb-2">Hidden reviews</div>
-                    <div className="display-6 fw-bold mb-1">{summary?.hiddenReviews ?? 0}</div>
-                    <div className="small text-muted">moderated</div>
+                  <div className="av-card p-4 h-100 d-flex flex-column justify-content-between">
+                    <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
+                      <span className="small fw-semibold text-dark">Hidden Reviews</span>
+                      <Link
+                        to="/admin/reviews"
+                        className="av-kpi-arrow border text-dark text-decoration-none"
+                        style={{ borderColor: 'var(--av-border)' }}
+                        aria-label="Moderate reviews"
+                      >
+                        <ArrowUpRightIcon />
+                      </Link>
+                    </div>
+                    <div className="h2 fw-bold mb-2" style={{ color: 'var(--av-dark)' }}>
+                      {summary?.hiddenReviews ?? 0}
+                    </div>
+                    <div className="small text-muted" style={{ fontSize: '0.75rem' }}>
+                      moderated items
+                    </div>
                   </div>
                 </div>
               </div>
 
+              {/* Row 2: Engine Health (4) + Marketplace Gauge (5) + Wavy Admin Actions (3) */}
               <div className="row g-3 mb-4">
                 <div className="col-lg-4">
-                  <div className="av-card p-4 h-100">
-                    <h2 className="h6 fw-bold mb-3">Engine health</h2>
-                    <div className="d-flex flex-column gap-3">
+                  <div className="av-card p-4 h-100 d-flex flex-column justify-content-between">
+                    <h2 className="h6 fw-bold mb-3" style={{ color: 'var(--av-dark)' }}>
+                      Engine Health
+                    </h2>
+                    <div className="d-flex flex-column gap-3 my-auto">
                       <div className="d-flex justify-content-between align-items-center">
                         <div>
                           <div className="fw-bold small">Service index</div>
@@ -155,62 +235,124 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
                   </div>
                 </div>
 
-                <div className="col-lg-4">
-                  <div className="av-card p-4 h-100">
-                    <h2 className="h6 fw-bold mb-3">Marketplace activity</h2>
-                    <div className="d-flex flex-column gap-2 small">
-                      <div className="d-flex justify-content-between py-1 border-bottom" style={{ borderColor: 'var(--av-border)' }}>
-                        <span className="text-muted">Total requests</span>
-                        <span className="fw-bold">{summary?.totalRequests ?? 0}</span>
-                      </div>
-                      <div className="d-flex justify-content-between py-1 border-bottom" style={{ borderColor: 'var(--av-border)' }}>
-                        <span className="text-muted">Total jobs</span>
-                        <span className="fw-bold">{summary?.totalJobs ?? 0}</span>
-                      </div>
-                      <div className="d-flex justify-content-between py-1">
-                        <span className="text-muted">Completed jobs</span>
-                        <span className="fw-bold">{summary?.completedJobs ?? 0}</span>
-                      </div>
+                <div className="col-lg-5">
+                  <div className="av-card p-4 h-100 d-flex flex-column justify-content-between">
+                    <div className="d-flex align-items-center justify-content-between mb-2">
+                      <h2 className="h6 fw-bold mb-0" style={{ color: 'var(--av-dark)' }}>
+                        Marketplace Activity
+                      </h2>
+                      <span className="small text-muted" style={{ fontSize: '0.75rem' }}>
+                        {summary?.totalRequests ?? 0} requests
+                      </span>
+                    </div>
+
+                    <div className="d-flex flex-column align-items-center my-auto py-1">
+                      <svg width="180" height="102" viewBox="0 0 180 102" aria-label={`${jobCompletionPct}% platform job completion`}>
+                        <defs>
+                          <pattern id="av-admin-stripe" width="6" height="6" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+                            <rect width="6" height="6" fill="#F4F8F6" />
+                            <line x1="0" y1="0" x2="0" y2="6" stroke="#C9D9D2" strokeWidth="2.5" />
+                          </pattern>
+                        </defs>
+                        <path
+                          d="M 20 90 A 70 70 0 0 1 160 90"
+                          fill="none"
+                          stroke="url(#av-admin-stripe)"
+                          strokeWidth="18"
+                          strokeLinecap="round"
+                        />
+                        {completedArc > 0 && (
+                          <path
+                            d="M 20 90 A 70 70 0 0 1 160 90"
+                            fill="none"
+                            stroke="#1F4B3F"
+                            strokeWidth="18"
+                            strokeLinecap="round"
+                            strokeDasharray={`${completedArc} ${arcLen}`}
+                          />
+                        )}
+                        <text x="90" y="74" textAnchor="middle" fontSize="26" fontWeight="800" fill="#1A2421">
+                          {jobCompletionPct}%
+                        </text>
+                        <text x="90" y="92" textAnchor="middle" fontSize="10" fontWeight="600" fill="#62706B">
+                          Jobs Completed
+                        </text>
+                      </svg>
+                    </div>
+
+                    <div className="d-flex justify-content-center gap-4 small" style={{ fontSize: '0.74rem' }}>
+                      <span className="text-muted">
+                        Total Jobs: <strong className="text-dark">{totalJobs}</strong>
+                      </span>
+                      <span className="text-muted">
+                        Completed: <strong style={{ color: 'var(--av-aubergine)' }}>{completedJobs}</strong>
+                      </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="col-lg-4">
-                  <div className="av-card p-4 h-100">
-                    <h2 className="h6 fw-bold mb-3">Reviews to moderate</h2>
-                    {reviews.length === 0 ? (
-                      <p className="small text-muted mb-0">No reviews found.</p>
-                    ) : (
-                      <div className="d-flex flex-column gap-3">
-                        {reviews.slice(0, 3).map((rev) => (
-                          <div key={rev.reviewId} className="d-flex justify-content-between align-items-start gap-2">
-                            <div>
-                              <div className="fw-bold small">
-                                &ldquo;{rev.comment || 'No comment'}&rdquo;
-                              </div>
-                              <div className="small text-muted">
-                                {rev.providerName} &middot; {rev.rating} stars
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleReview(rev.reviewId, rev.visibility)}
-                              className="av-tag border-0"
-                              style={{
-                                backgroundColor:
-                                  rev.visibility === 'Hidden' ? 'var(--av-danger-soft)' : 'var(--av-cream-alt)',
-                                color: rev.visibility === 'Hidden' ? 'var(--av-danger)' : 'var(--av-dark)',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              {rev.visibility === 'Hidden' ? 'Restore' : 'Hide'}
-                            </button>
-                          </div>
-                        ))}
+                <div className="col-lg-3">
+                  <div className="av-card-wavy p-4 h-100 d-flex flex-column justify-content-between">
+                    <div>
+                      <div className="small fw-semibold mb-1" style={{ color: '#A7E8BE', fontSize: '0.72rem' }}>
+                        Platform Controls
                       </div>
-                    )}
+                      <h2 className="h5 fw-bold mb-2 text-white">Announcements</h2>
+                      <p className="small mb-0" style={{ color: 'rgba(255,255,255,0.8)', fontSize: '0.78rem', lineHeight: 1.5 }}>
+                        Broadcast updates to customers and providers across Pakistan.
+                      </p>
+                    </div>
+                    <Link
+                      to="/admin/announcements"
+                      className="av-btn av-btn-white av-btn-press btn-sm w-100 justify-content-center mt-3"
+                    >
+                      Manage notices
+                    </Link>
                   </div>
                 </div>
+              </div>
+
+              {/* Row 3: Reviews Moderation Preview */}
+              <div className="av-card p-4">
+                <div className="d-flex align-items-center justify-content-between mb-3">
+                  <h2 className="h6 fw-bold mb-0" style={{ color: 'var(--av-dark)' }}>
+                    Recent reviews to moderate
+                  </h2>
+                  <Link to="/admin/reviews" className="small text-decoration-none fw-semibold" style={{ color: 'var(--av-aubergine)', fontSize: '0.78rem' }}>
+                    View all &rarr;
+                  </Link>
+                </div>
+                {reviews.length === 0 ? (
+                  <p className="small text-muted mb-0">No reviews found.</p>
+                ) : (
+                  <div className="d-flex flex-column gap-3">
+                    {reviews.slice(0, 5).map((rev) => (
+                      <div key={rev.reviewId} className="d-flex justify-content-between align-items-start gap-2 pb-2 border-bottom" style={{ borderColor: 'var(--av-border)' }}>
+                        <div>
+                          <div className="fw-bold small">
+                            &ldquo;{rev.comment || 'No comment'}&rdquo;
+                          </div>
+                          <div className="small text-muted">
+                            {rev.customerName} &rarr; {rev.providerName} &middot; {rev.rating} ★
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleReview(rev.reviewId, rev.visibility)}
+                          className="av-tag border-0 flex-shrink-0"
+                          style={{
+                            backgroundColor:
+                              rev.visibility === 'Hidden' ? 'var(--av-danger-soft)' : 'var(--av-cream-alt)',
+                            color: rev.visibility === 'Hidden' ? 'var(--av-danger)' : 'var(--av-dark)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {rev.visibility === 'Hidden' ? 'Restore' : 'Hide'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           )}

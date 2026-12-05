@@ -105,7 +105,7 @@ export default function AvailyncMap({
     }
 
     if (destinationPin?.lat != null && destinationPin?.lng != null) {
-      destMarkerRef.current = new maplibregl.Marker({ color: '#D43B2C' })
+      destMarkerRef.current = new maplibregl.Marker({ color: '#5BBB7B' })
         .setLngLat([destinationPin.lng, destinationPin.lat])
         .setPopup(
           new maplibregl.Popup({ offset: 18 }).setText(
@@ -125,7 +125,7 @@ export default function AvailyncMap({
 
     markers.forEach((item) => {
       if (item.lat == null || item.lng == null) return;
-      const marker = new maplibregl.Marker({ color: '#47172F' })
+      const marker = new maplibregl.Marker({ color: '#1F4B3F' })
         .setLngLat([item.lng, item.lat])
         .setPopup(new maplibregl.Popup({ offset: 18 }).setText(item.title || 'Provider'))
         .addTo(map);
@@ -156,7 +156,7 @@ export default function AvailyncMap({
         type: 'line',
         source: 'av-route',
         layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#47172F', 'line-width': 4 },
+        paint: { 'line-color': '#1F4B3F', 'line-width': 4 },
       });
     };
 

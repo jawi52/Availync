@@ -168,8 +168,8 @@ export default function LegalPages() {
         </div>
 
         <div className="col-lg-8">
-          <div className="av-card p-4 p-md-5">
-            <h1 className="h3 fw-bold mb-4">{active.title}</h1>
+          <div className="av-card p-4 p-md-5 av-page-enter">
+            <h1 className="av-serif-heading h2 mb-4" style={{ color: 'var(--av-dark)' }}>{active.title}</h1>
             <div className="d-flex flex-column gap-4">
               {active.sections.map((s) => (
                 <section key={s.heading}>
