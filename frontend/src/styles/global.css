@@ -653,6 +653,30 @@ select.av-filter-pill {
   background-color: var(--av-aubergine);
 }
 
+.av-dash-sidebar-head {
+  padding: 0 0.5rem 1rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.av-dash-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.av-dash-toggle:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
 @media (max-width: 991.98px) {
   .av-dash-shell {
     flex-direction: column;
@@ -664,22 +688,36 @@ select.av-filter-pill {
     overflow-y: visible;
     border-right: none;
     border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-    padding: 0.75rem 1rem;
+    padding: 0.65rem 1rem;
+  }
+  .av-dash-sidebar-head {
+    padding: 0;
+    margin-bottom: 0;
+    border-bottom: none;
+  }
+  .av-dash-sidebar-body {
+    display: none;
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  .av-dash-sidebar-body.is-open {
+    display: flex;
+    flex-direction: column;
   }
   .av-dash-sidebar nav {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
+    flex-direction: column;
+    gap: 0.15rem;
   }
-  .av-dash-sidebar .av-sidebar-label,
   .av-dash-sidebar .av-card-wavy,
   .av-dash-sidebar .av-sidebar-item.active::before {
     display: none;
   }
   .av-dash-sidebar .av-sidebar-item {
-    width: auto;
-    padding: 0.35rem 0.7rem;
-    font-size: 0.84rem;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.9rem;
   }
   .av-dash-main {
     padding: 1.15rem 1rem 2.25rem;
