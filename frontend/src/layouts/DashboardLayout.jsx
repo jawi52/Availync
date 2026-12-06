@@ -178,16 +178,14 @@ export default function DashboardLayout({ mode = 'customer', children }) {
         <div
           className="px-2 mb-3 pb-3"
           style={{
-            borderBottom: isAdminLayout
-              ? '1px solid rgba(255, 255, 255, 0.12)'
-              : '1px solid rgba(31, 75, 63, 0.12)',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.12)',
           }}
         >
           <Link
             to="/"
             className="text-decoration-none"
           >
-            <BrandLogo suffix={isAdminLayout ? 'Admin' : ''} inverted={isAdminLayout} />
+            <BrandLogo suffix={isAdminLayout ? 'Admin' : ''} inverted />
           </Link>
         </div>
 
@@ -215,8 +213,8 @@ export default function DashboardLayout({ mode = 'customer', children }) {
                           style={{
                             fontSize: '0.7rem',
                             lineHeight: 1.5,
-                            backgroundColor: active ? 'var(--av-aubergine)' : 'var(--av-aubergine-soft)',
-                            color: active ? '#ffffff' : 'var(--av-aubergine)',
+                            backgroundColor: active ? 'var(--av-coral)' : 'rgba(91, 187, 123, 0.22)',
+                            color: active ? '#0D261F' : '#ffffff',
                           }}
                         >
                           {item.badge > 99 ? '99+' : item.badge}
@@ -269,7 +267,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
             />
           </form>
 
-          <div className="d-flex align-items-center gap-3 flex-wrap">
+          <div className="d-flex align-items-center gap-2 gap-sm-3 flex-wrap av-dash-header-actions">
             {!isAdminLayout && (
               <div className="av-role-switch" role="group" aria-label="Workspace mode">
                 <button
