@@ -15,6 +15,7 @@ namespace Availync.Api.Extensions;
 public static class AuthExtensions
 {
     public const string AuthRateLimitPolicy = "AuthEndpoints";
+    public const string AiRateLimitPolicy = "AiEndpoints";
 
     public static IServiceCollection AddAvailyncAuth(
         this IServiceCollection services,
@@ -136,6 +137,20 @@ public static class AuthExtensions
                 RateLimitPartition.GetFixedWindowLimiter(
                     partitionKey:
                         context.Connection.RemoteIpAddress?.ToString()
+                        ?? "unknown",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 30,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    }));
+
+            options.AddPolicy(AiRateLimitPolicy, context =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey:
+                        context.User?.Identity?.Name
+                        ?? context.Connection.RemoteIpAddress?.ToString()
                         ?? "unknown",
                     factory: _ => new FixedWindowRateLimiterOptions
                     {

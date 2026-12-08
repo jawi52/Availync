@@ -23,12 +23,15 @@ export default function AvailyncMap({
   onSelectDestination = null,
   markers = [],
   routeGeometry = null,
+  livePosition = null,
+  followUser = false,
   height = 360,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const markersRef = useRef([]);
   const destMarkerRef = useRef(null);
+  const liveMarkerRef = useRef(null);
   const [mapError, setMapError] = useState(null);
 
   useEffect(() => {
@@ -66,6 +69,7 @@ export default function AvailyncMap({
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
       if (destMarkerRef.current) destMarkerRef.current.remove();
+      if (liveMarkerRef.current) liveMarkerRef.current.remove();
       map.remove();
       mapRef.current = null;
     };
@@ -166,6 +170,37 @@ export default function AvailyncMap({
       map.once('load', applyRoute);
     }
   }, [routeGeometry]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (livePosition?.lat != null && livePosition?.lng != null) {
+      if (!liveMarkerRef.current) {
+        const el = document.createElement('div');
+        el.className = 'av-live-gps-dot';
+        el.title = 'Your live GPS position';
+        liveMarkerRef.current = new maplibregl.Marker({ element: el })
+          .setLngLat([livePosition.lng, livePosition.lat])
+          .addTo(map);
+      } else {
+        liveMarkerRef.current.setLngLat([livePosition.lng, livePosition.lat]);
+      }
+
+      if (followUser) {
+        map.easeTo({
+          center: [livePosition.lng, livePosition.lat],
+          zoom: 16,
+          pitch: 42,
+          bearing: Number.isFinite(livePosition.heading) ? livePosition.heading : 0,
+          duration: 700,
+        });
+      }
+    } else if (liveMarkerRef.current) {
+      liveMarkerRef.current.remove();
+      liveMarkerRef.current = null;
+    }
+  }, [livePosition, followUser]);
 
   if (mapError) {
     return (

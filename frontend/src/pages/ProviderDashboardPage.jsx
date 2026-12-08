@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import AvailyncMap from '../components/AvailyncMap.jsx';
+import LiveNavigationPanel from '../components/LiveNavigationPanel.jsx';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { availabilityApi } from '../services/availabilityApi.js';
@@ -701,59 +701,11 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
           </div>
 
           {directionsData && (
-            <div className="av-card p-4 mt-4">
-              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-                <div>
-                  <h2 className="h6 fw-bold mb-1">Directions to Job #{directionsData.jobId}</h2>
-                  <div className="small text-muted">
-                    Destination: {directionsData.destinationAddress || directionsData.destinationLabel || 'Confirmed location'} &middot;{' '}
-                    <strong>{directionsData.distanceKm} km</strong> (~{directionsData.durationMinutes} min) &middot;{' '}
-                    <span className="av-badge av-badge-neutral">{directionsData.routingSource}</span>
-                  </div>
-                  {directionsData.originSource === 'ProviderProfileFallback' && (
-                    <div className="small text-warning mt-1">
-                      Using registered provider base location (browser GPS unavailable).
-                    </div>
-                  )}
-                </div>
-                <div className="d-flex gap-2">
-                  <a
-                    href={`https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${directionsData.originLatitude}%2C${directionsData.originLongitude}%3B${directionsData.destinationLatitude}%2C${directionsData.destinationLongitude}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="av-btn av-btn-outline btn-sm"
-                  >
-                    Open in OpenStreetMap
-                  </a>
-                  <button
-                    type="button"
-                    className="av-btn av-btn-ghost btn-sm"
-                    onClick={() => setDirectionsData(null)}
-                  >
-                    Close
-                  </button>
-                </div>
-              </div>
-              <AvailyncMap
-                center={{ lat: directionsData.destinationLatitude, lng: directionsData.destinationLongitude }}
-                zoom={12}
-                destinationPin={{
-                  lat: directionsData.destinationLatitude,
-                  lng: directionsData.destinationLongitude,
-                  label: directionsData.destinationAddress || directionsData.destinationLabel || 'Job destination',
-                }}
-                markers={[
-                  {
-                    id: 'origin',
-                    lat: directionsData.originLatitude,
-                    lng: directionsData.originLongitude,
-                    title: directionsData.originSource === 'BrowserGPS' ? 'Your GPS location' : 'Registered provider base',
-                  },
-                ]}
-                routeGeometry={directionsData.routeGeometry}
-                height={320}
-              />
-            </div>
+            <LiveNavigationPanel
+              initialRoute={directionsData}
+              onRouteUpdated={(updated) => setDirectionsData(updated)}
+              onClose={() => setDirectionsData(null)}
+            />
           )}
         </>
       )}

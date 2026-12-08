@@ -55,6 +55,7 @@ const FAQS = [
 export default function LandingPage() {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
+  const [searchError, setSearchError] = useState('');
   const [suggestions, setSuggestions] = useState([]);
   const [categories, setCategories] = useState([]);
   const [problemText, setProblemText] = useState('');
@@ -91,22 +92,35 @@ export default function LandingPage() {
   }, [query]);
 
   const openRefineOrSearch = (catName) => {
-    const target = (catName || query).trim();
-    const matched = categories.find(
-      (c) => c.name.toLowerCase() === target.toLowerCase() || c.name.toLowerCase().includes(target.toLowerCase())
-    );
-    if (matched) {
-      setRefineCategory(matched);
-    } else if (target) {
-      navigate(`/search?q=${encodeURIComponent(target)}`);
-    } else {
-      navigate('/request/new');
+    // Only open the category refinement modal when the user explicitly clicks a suggestion chip
+    if (catName) {
+      const matched = categories.find(
+        (c) => c.name.toLowerCase() === catName.trim().toLowerCase()
+      );
+      if (matched) {
+        setRefineCategory(matched);
+        return;
+      }
     }
+
+    const target = (catName || query).trim();
+    if (!target) {
+      setSearchError('Please type something to search.');
+      return;
+    }
+
+    setSearchError('');
+    const looksNaturalLanguage = target.split(/\s+/).length >= 3 || /\d|under|near|in|kal|aaj|mein|chahiye/i.test(target);
+    navigate(looksNaturalLanguage ? `/search?nlq=${encodeURIComponent(target)}` : `/search?q=${encodeURIComponent(target)}`);
   };
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    openRefineOrSearch(query);
+    if (!query.trim()) {
+      setSearchError('Please type something to search.');
+      return;
+    }
+    openRefineOrSearch(null);
   };
 
   const handleDescribeSubmit = async (e) => {
@@ -211,12 +225,20 @@ export default function LandingPage() {
                         className="av-input av-input-pill"
                         placeholder="Service or skill, e.g. Electrician, Plumber"
                         value={query}
-                        onChange={(e) => setQuery(e.target.value)}
+                        onChange={(e) => {
+                          setQuery(e.target.value);
+                          if (searchError) setSearchError('');
+                        }}
                       />
                       <button type="submit" className="av-btn av-btn-coral av-btn-press">
                         Search &rarr;
                       </button>
                     </div>
+                    {searchError && (
+                      <div className="small text-danger mt-2 px-2 fw-medium" role="alert">
+                        {searchError}
+                      </div>
+                    )}
                     {suggestions.length > 0 && (
                       <div className="d-flex flex-wrap gap-1 mt-2">
                         {suggestions.map((s) => (
@@ -246,13 +268,23 @@ export default function LandingPage() {
                       value={problemText}
                       onChange={(e) => setProblemText(e.target.value)}
                     />
-                    <button
-                      type="submit"
-                      disabled={describeLoading}
-                      className="av-btn av-btn-coral av-btn-press w-100"
-                    >
-                      {describeLoading ? 'Matching your problem...' : 'Find a pro →'}
-                    </button>
+                    <div className="d-flex flex-column flex-sm-row gap-2">
+                      <button
+                        type="submit"
+                        disabled={describeLoading}
+                        className="av-btn av-btn-coral av-btn-press flex-grow-1"
+                      >
+                        {describeLoading ? 'Matching your problem...' : 'Match categories'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={problemText.trim().length < 5}
+                        onClick={() => navigate(`/search?nlq=${encodeURIComponent(problemText.trim())}`)}
+                        className="av-btn av-btn-dark av-btn-press flex-shrink-0"
+                      >
+                        AI Search &rarr;
+                      </button>
+                    </div>
                   </form>
                 )}
 
