@@ -42,14 +42,12 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-      - name: Configure GHCR & Update Azure Container App
+      - name: Update Azure Container App
         run: |
-          az containerapp registry set \
+          az containerapp registry remove \
             --name availync-app \
             --resource-group availync-rg \
-            --server ghcr.io \
-            --username "${{ github.actor }}" \
-            --password "${{ secrets.GITHUB_TOKEN }}"
+            --server ghcr.io || true
 
           az containerapp ingress update \
             --name availync-app \
