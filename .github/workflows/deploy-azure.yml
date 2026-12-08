@@ -44,10 +44,14 @@ jobs:
 
       - name: Update Azure Container App
         run: |
-          az containerapp registry remove \
-            --name availync-app \
-            --resource-group availync-rg \
-            --server ghcr.io || true
+          if [ -n "${{ secrets.GHCR_TOKEN }}" ]; then
+            az containerapp registry set \
+              --name availync-app \
+              --resource-group availync-rg \
+              --server ghcr.io \
+              --username "${{ github.actor }}" \
+              --password "${{ secrets.GHCR_TOKEN }}"
+          fi
 
           az containerapp ingress update \
             --name availync-app \
