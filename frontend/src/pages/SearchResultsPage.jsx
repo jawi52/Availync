@@ -5,6 +5,7 @@ import StarRating from '../components/StarRating.jsx';
 import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
 import { catalogueApi } from '../services/catalogueApi.js';
+import { aiApi } from '../services/aiApi.js';
 import { searchApi } from '../services/searchApi.js';
 import { getInitials, formatPkr } from '../utils/formatters.js';
 
@@ -38,6 +39,9 @@ export default function SearchResultsPage() {
   const [searchOutcome, setSearchOutcome] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [nlqInput, setNlqInput] = useState(() => searchParams.get('nlq') || '');
+  const [nlqLoading, setNlqLoading] = useState(false);
+  const [nlqMeta, setNlqMeta] = useState(null);
   const skipNextAutoSearchRef = useRef(false);
 
   const cities = useMemo(() => getCities(), []);
@@ -54,7 +58,7 @@ export default function SearchResultsPage() {
         setCategoryId((prev) => {
           if (prev) return prev;
           if (q && catArr.length > 0) {
-            const match = catArr.find((c) => c.name.toLowerCase().includes(q.toLowerCase()));
+            const match = catArr.find((c) => c.name.toLowerCase() === q.trim().toLowerCase());
             if (match) return match.id;
           }
           return '';
@@ -277,6 +281,80 @@ export default function SearchResultsPage() {
   const maxFunnel =
     funnel.length > 0 ? Math.max(...funnel.map((f) => f.candidatesPassed || 0), 1) : 1;
 
+  const runNlpSearch = useCallback(
+    async (rawText) => {
+      const qText = (rawText ?? nlqInput).trim();
+      if (!qText) return;
+      setNlqLoading(true);
+      setError(null);
+      try {
+        const res = await aiApi.nlpSearch({
+          query: qText,
+          defaultCategoryId: categoryId ? Number(categoryId) : null,
+          defaultCity: selectedCity || null,
+          defaultArea: selectedArea || null,
+          customerLatitude: activeLocation?.lat ?? null,
+          customerLongitude: activeLocation?.lng ?? null,
+          executeSearch: true,
+        });
+
+        const ext = res?.extracted;
+        setNlqMeta({
+          resolutionMode: res?.resolutionMode,
+          providerUsed: res?.providerUsed,
+          fallbackUsed: res?.fallbackUsed,
+          needsClarification: ext?.needsClarification,
+          clarificationQuestion: ext?.clarificationQuestion,
+          extractedSummary: ext
+            ? [
+                ext.categoryName,
+                ext.areaName || ext.cityName,
+                ext.budget?.maximum ? `Under PKR ${ext.budget.maximum}` : null,
+                ext.requestedDate ? `${ext.requestedDate}${ext.requestedTime ? ` ${ext.requestedTime}` : ''}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : '',
+        });
+
+        if (ext && !ext.needsClarification) {
+          if (res?.searchExecuted && res?.searchResponse) {
+            skipNextAutoSearchRef.current = true;
+            setSearchOutcome(res.searchResponse);
+          }
+          if (ext.categoryId) setCategoryId(ext.categoryId);
+          if (Array.isArray(ext.skillIds) && ext.skillIds.length > 0) setSelectedSkillIds(ext.skillIds);
+          if (ext.cityName) setSelectedCity(ext.cityName);
+          if (ext.areaName) setSelectedArea(ext.areaName);
+          if (ext.latitude && ext.longitude && !ext.areaName) {
+            setCustomCoords({ lat: ext.latitude, lng: ext.longitude, label: ext.locationText || ext.cityName || 'Selected location' });
+          } else {
+            setCustomCoords(null);
+          }
+          if (ext.budget?.maximum) setBudget(String(ext.budget.maximum));
+          if (ext.searchRadiusKm) setRadiusKm(String(ext.searchRadiusKm));
+          if (ext.requestedDate) setWhenDate(ext.requestedDate);
+          if (ext.requestedTime) setWhenTime(ext.requestedTime);
+          if (ext.minRating) setMinRating(String(ext.minRating));
+        }
+      } catch (err) {
+        setError(err);
+      } finally {
+        setNlqLoading(false);
+      }
+    },
+    [nlqInput, categoryId, selectedCity, selectedArea, activeLocation]
+  );
+
+  useEffect(() => {
+    const initialNlq = searchParams.get('nlq');
+    if (initialNlq) {
+      runNlpSearch(initialNlq);
+    }
+    // run once on mount if nlq param is present
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <div className="container-xl py-4 av-page-enter" style={{ maxWidth: 1320 }}>
       {/* Compact Header */}
@@ -286,10 +364,56 @@ export default function SearchResultsPage() {
             Discover verified local pros
           </h1>
           <p className="text-muted small mb-0">
-            Filter by service, location, availability, and PKR budget to see ranked professionals below.
+            Filter by service, location, availability, and PKR budget — or search in natural language (English / Roman Urdu).
           </p>
         </div>
       </div>
+
+      {/* NLP Smart Search Bar */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          runNlpSearch();
+        }}
+        className="av-card p-2 p-sm-3 mb-3"
+        style={{ borderRadius: 'var(--av-radius-md)', borderColor: 'var(--av-border-strong)' }}
+      >
+        <div className="d-flex flex-column flex-sm-row gap-2 align-items-stretch align-items-sm-center">
+          <input
+            type="text"
+            className="av-input av-input-pill flex-grow-1"
+            placeholder="Try: 'Electrician near Johar Town Lahore tomorrow under 3000' or 'Mujhe Gulberg mein plumber chahiye'"
+            aria-label="Natural language service search"
+            value={nlqInput}
+            onChange={(e) => setNlqInput(e.target.value)}
+          />
+          <button
+            type="submit"
+            disabled={nlqLoading || !nlqInput.trim()}
+            className="av-btn av-btn-dark av-btn-press flex-shrink-0"
+          >
+            {nlqLoading ? 'Understanding...' : 'AI Search →'}
+          </button>
+        </div>
+        {nlqMeta && (
+          <div className="mt-2 px-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+            {nlqMeta.needsClarification ? (
+              <span className="text-warning-emphasis fw-semibold">
+                Clarification needed: {nlqMeta.clarificationQuestion}
+              </span>
+            ) : (
+              <span className="text-muted">
+                Parsed: <strong className="text-dark">{nlqMeta.extractedSummary || 'Matched query'}</strong>
+              </span>
+            )}
+            {nlqMeta.resolutionMode && (
+              <span className="av-tag av-tag-aubergine" style={{ fontSize: '0.72rem' }}>
+                {nlqMeta.resolutionMode}{nlqMeta.fallbackUsed ? ' (fallback)' : ''}
+              </span>
+            )}
+          </div>
+        )}
+      </form>
 
       <div>
         {/* Modern Compact Filter Bar (No visible labels, self-explanatory fields) */}

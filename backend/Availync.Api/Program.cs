@@ -1,3 +1,4 @@
+using Availync.Api.AI;
 using Availync.Api.Dev;
 using Availync.Api.Extensions;
 using Availync.Api.Hubs;
@@ -78,6 +79,7 @@ builder.Services.AddAvailyncAvailability();
 builder.Services.AddAvailyncCatalogue();
 
 builder.Services.AddAvailyncTeamBuilder();
+builder.Services.AddAvailyncAi(builder.Configuration);
 
 var app = builder.Build();
 
