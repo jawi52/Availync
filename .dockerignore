@@ -1,0 +1,13 @@
+.git
+.github
+**/node_modules
+**/bin
+**/obj
+frontend/dist
+frontend/test-results
+frontend/playwright-report
+publish
+backend/**/appsettings.Development.json
+*.mp4
+*.zip
+*.log
