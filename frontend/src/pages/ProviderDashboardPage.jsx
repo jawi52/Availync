@@ -72,13 +72,22 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
     setActionError(null);
     try {
       const reqObj = inbox.find((r) => (r.requestId || r.id) === offerReqId);
-      const startUtc = reqObj?.scheduledStartUtc || new Date(Date.now() + 86400000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-      const endUtc = reqObj?.scheduledEndUtc || new Date(Date.now() + 90000000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const tomorrowUtc = new Date(Date.now() + 86400000);
+      tomorrowUtc.setUTCHours(5, 0, 0, 0); // 10:00 AM PKT
+      const defaultStart = tomorrowUtc.toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const defaultEnd = new Date(tomorrowUtc.getTime() + 7200000).toISOString().replace(/\.\d{3}Z$/, 'Z'); // 12:00 PM PKT
+      const ensureUtcIso = (val, fallback) => {
+        if (!val) return fallback;
+        const s = String(val);
+        return /[Z+-]\d{0,2}:?\d{0,2}$/.test(s) ? s : `${s}Z`;
+      };
+      const startUtc = ensureUtcIso(reqObj?.scheduledStartUtc, defaultStart);
+      const endUtc = ensureUtcIso(reqObj?.scheduledEndUtc, defaultEnd);
       await marketplaceApi.submitOffer(offerReqId, {
-        proposedPrice: Number(offerPrice),
+        priceAmount: Number(offerPrice),
         proposedStartUtc: startUtc,
         proposedEndUtc: endUtc,
-        notes: offerNotes.trim() || null,
+        scopeDescription: offerNotes.trim() || reqObj?.description || 'Service offer',
       });
       setOfferReqId(null);
       setOfferPrice('');
