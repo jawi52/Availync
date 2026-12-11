@@ -1,3 +1,4 @@
+using Availync.Api.AI;
 using Availync.Api.Dev;
 using Availync.Api.Extensions;
 using Availync.Api.Hubs;
@@ -10,7 +11,10 @@ using Dapper;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllersWithViews();
+builder.Services.AddControllersWithViews()
+    .AddJsonOptions(options =>
+        options.JsonSerializerOptions.Converters.Add(
+            new System.Text.Json.Serialization.JsonStringEnumConverter()));
 builder.Services.AddSignalR();
 builder.Services.AddOpenApi();
 
@@ -78,6 +82,7 @@ builder.Services.AddAvailyncAvailability();
 builder.Services.AddAvailyncCatalogue();
 
 builder.Services.AddAvailyncTeamBuilder();
+builder.Services.AddAvailyncAi(builder.Configuration);
 
 var app = builder.Build();
 
@@ -125,6 +130,9 @@ else
 
 app.UseHttpsRedirection();
 
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.UseRouting();
 
 app.UseCors("Frontend");
@@ -137,6 +145,14 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<NotificationHub>("/hubs/notifications");
 app.MapHub<ChatHub>("/hubs/chat");
+
+var spaIndex = Path.Combine(
+    app.Environment.WebRootPath ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot"),
+    "index.html");
+if (File.Exists(spaIndex))
+{
+    app.MapFallbackToFile("index.html");
+}
 
 app.Run();
 

@@ -86,7 +86,20 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
       if (action === 'accept') await marketplaceApi.acceptOffer(offerId);
       else if (action === 'reject') await marketplaceApi.rejectOffer(offerId);
       else if (action === 'counter') {
-        await marketplaceApi.counterOffer(offerId, { proposedPrice: Number(counterAmount) });
+        const targetOffer = offers.find((o) => (o.offerId || o.id) === offerId);
+        const ensureUtcIso = (val, fallback) => {
+          if (!val) return fallback;
+          const s = String(val);
+          return /[Z+-]\d{0,2}:?\d{0,2}$/.test(s) ? s : `${s}Z`;
+        };
+        const startUtc = ensureUtcIso(targetOffer?.proposedStartUtc, new Date(Date.now() + 86400000).toISOString().replace(/\.\d{3}Z$/, 'Z'));
+        const endUtc = ensureUtcIso(targetOffer?.proposedEndUtc, new Date(Date.now() + 90000000).toISOString().replace(/\.\d{3}Z$/, 'Z'));
+        await marketplaceApi.counterOffer(offerId, {
+          priceAmount: Number(counterAmount),
+          proposedStartUtc: startUtc,
+          proposedEndUtc: endUtc,
+          scopeDescription: targetOffer?.scopeDescription || 'Customer counteroffer',
+        });
         setCounterOfferId(null);
         setCounterAmount('');
       }

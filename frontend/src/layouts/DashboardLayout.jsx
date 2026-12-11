@@ -124,6 +124,8 @@ export default function DashboardLayout({ mode = 'customer', children }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [quickQuery, setQuickQuery] = useState('');
+  const [openPath, setOpenPath] = useState(null);
+  const menuOpen = openPath === location.pathname;
 
   const isAdminLayout = mode === 'admin';
 
@@ -168,6 +170,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
   };
 
   const handleLogout = async () => {
+    setOpenPath(null);
     await logout();
     navigate('/');
   };
@@ -175,85 +178,104 @@ export default function DashboardLayout({ mode = 'customer', children }) {
   return (
     <div className="av-dash-shell">
       <aside className={`av-dash-sidebar ${isAdminLayout ? 'is-admin' : ''}`}>
-        <div
-          className="px-2 mb-3 pb-3"
-          style={{
-            borderBottom: isAdminLayout
-              ? '1px solid rgba(255, 255, 255, 0.12)'
-              : '1px solid rgba(31, 75, 63, 0.12)',
-          }}
-        >
+        <div className="av-dash-sidebar-head d-flex align-items-center justify-content-between gap-2">
           <Link
             to="/"
             className="text-decoration-none"
           >
-            <BrandLogo suffix={isAdminLayout ? 'Admin' : ''} inverted={isAdminLayout} />
+            <BrandLogo suffix={isAdminLayout ? 'Admin' : ''} inverted />
           </Link>
+
+          <button
+            type="button"
+            className="av-dash-toggle d-lg-none"
+            aria-label={menuOpen ? 'Close dashboard menu' : 'Open dashboard menu'}
+            aria-expanded={menuOpen}
+            onClick={() => setOpenPath(menuOpen ? null : location.pathname)}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+              {menuOpen ? (
+                <>
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                </>
+              ) : (
+                <>
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </>
+              )}
+            </svg>
+          </button>
         </div>
 
-        <nav className="flex-grow-1" aria-label="Dashboard navigation">
-          {groups.map((group) => (
-            <div key={group} className="mb-2">
-              <div className="av-sidebar-label">{group}</div>
-              {items
-                .filter((i) => i.group === group)
-                .map((item) => {
-                  const active = location.pathname === item.to;
-                  return (
-                    <Link
-                      key={item.to}
-                      to={item.to}
-                      className={`av-sidebar-item av-btn-press justify-content-between ${active ? 'active' : ''}`}
-                    >
-                      <span className="d-inline-flex align-items-center gap-2 min-w-0">
-                        <SidebarIcon name={item.icon} />
-                        <span className="text-truncate">{item.label}</span>
-                      </span>
-                      {item.badge > 0 && (
-                        <span
-                          className="rounded-pill px-2 fw-bold"
-                          style={{
-                            fontSize: '0.7rem',
-                            lineHeight: 1.5,
-                            backgroundColor: active ? 'var(--av-aubergine)' : 'var(--av-aubergine-soft)',
-                            color: active ? '#ffffff' : 'var(--av-aubergine)',
-                          }}
-                        >
-                          {item.badge > 99 ? '99+' : item.badge}
+        <div className={`av-dash-sidebar-body ${menuOpen ? 'is-open' : ''} d-lg-flex flex-column flex-grow-1`}>
+          <nav className="flex-grow-1" aria-label="Dashboard navigation">
+            {groups.map((group) => (
+              <div key={group} className="mb-2">
+                <div className="av-sidebar-label">{group}</div>
+                {items
+                  .filter((i) => i.group === group)
+                  .map((item) => {
+                    const active = location.pathname === item.to;
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setOpenPath(null)}
+                        className={`av-sidebar-item av-btn-press justify-content-between ${active ? 'active' : ''}`}
+                      >
+                        <span className="d-inline-flex align-items-center gap-2 min-w-0">
+                          <SidebarIcon name={item.icon} />
+                          <span className="text-truncate">{item.label}</span>
                         </span>
-                      )}
-                    </Link>
-                  );
-                })}
-            </div>
-          ))}
+                        {item.badge > 0 && (
+                          <span
+                            className="rounded-pill px-2 fw-bold"
+                            style={{
+                              fontSize: '0.7rem',
+                              lineHeight: 1.5,
+                              backgroundColor: active ? 'var(--av-coral)' : 'rgba(91, 187, 123, 0.22)',
+                              color: active ? '#0D261F' : '#ffffff',
+                            }}
+                          >
+                            {item.badge > 99 ? '99+' : item.badge}
+                          </span>
+                        )}
+                      </Link>
+                    );
+                  })}
+              </div>
+            ))}
 
-          <div className="av-sidebar-label">ACCOUNT</div>
-          <button type="button" onClick={handleLogout} className="av-sidebar-item av-btn-press">
-            <SidebarIcon name="logout" />
-            <span>Log out</span>
-          </button>
-        </nav>
+            <div className="av-sidebar-label">ACCOUNT</div>
+            <button type="button" onClick={handleLogout} className="av-sidebar-item av-btn-press">
+              <SidebarIcon name="logout" />
+              <span>Log out</span>
+            </button>
+          </nav>
 
-        {!isAdminLayout && (
-          <div className="av-card-wavy p-3 mt-3">
-            <div className="fw-bold small text-white mb-1" style={{ lineHeight: 1.3 }}>
-              {mode === 'provider' ? 'Grow your bookings' : 'Need a local pro?'}
+          {!isAdminLayout && (
+            <div className="av-card-wavy p-3 mt-3">
+              <div className="fw-bold small text-white mb-1" style={{ lineHeight: 1.3 }}>
+                {mode === 'provider' ? 'Grow your bookings' : 'Need a local pro?'}
+              </div>
+              <p className="mb-3" style={{ fontSize: '0.73rem', color: 'rgba(255,255,255,0.75)', lineHeight: 1.4 }}>
+                {mode === 'provider'
+                  ? 'Keep your availability and listings updated.'
+                  : 'Get matched with verified pros in minutes.'}
+              </p>
+              <Link
+                to={mode === 'provider' ? '/provider/services' : '/request/new'}
+                className="av-btn av-btn-coral av-btn-press btn-sm w-100 justify-content-center"
+                style={{ fontSize: '0.78rem', padding: '0.4rem 0.75rem' }}
+              >
+                {mode === 'provider' ? 'Manage listings' : 'New request'}
+              </Link>
             </div>
-            <p className="mb-3" style={{ fontSize: '0.73rem', color: 'rgba(255,255,255,0.75)', lineHeight: 1.4 }}>
-              {mode === 'provider'
-                ? 'Keep your availability and listings updated.'
-                : 'Get matched with verified pros in minutes.'}
-            </p>
-            <Link
-              to={mode === 'provider' ? '/provider/services' : '/request/new'}
-              className="av-btn av-btn-coral av-btn-press btn-sm w-100 justify-content-center"
-              style={{ fontSize: '0.78rem', padding: '0.4rem 0.75rem' }}
-            >
-              {mode === 'provider' ? 'Manage listings' : 'New request'}
-            </Link>
-          </div>
-        )}
+          )}
+        </div>
       </aside>
 
       <div className="av-dash-main">
@@ -269,7 +291,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
             />
           </form>
 
-          <div className="d-flex align-items-center gap-3 flex-wrap">
+          <div className="d-flex align-items-center gap-2 gap-sm-3 flex-wrap av-dash-header-actions">
             {!isAdminLayout && (
               <div className="av-role-switch" role="group" aria-label="Workspace mode">
                 <button

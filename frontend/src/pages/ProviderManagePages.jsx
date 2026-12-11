@@ -10,6 +10,7 @@ export function ProviderListingsPage() {
   const [skills, setSkills] = useState([]);
   const [categoryId, setCategoryId] = useState('');
   const [selectedSkillIds, setSelectedSkillIds] = useState([]);
+  const [title, setTitle] = useState('');
   const [basePrice, setBasePrice] = useState('');
   const [description, setDescription] = useState('');
   const [loading, setLoading] = useState(true);
@@ -26,6 +27,7 @@ export function ProviderListingsPage() {
       setListings(Array.isArray(list) ? list : []);
       const catArr = Array.isArray(cats) ? cats : [];
       setCategories(catArr);
+      setCategoryId((prev) => prev || (catArr[0]?.id ? String(catArr[0].id) : ''));
     } catch (err) {
       setError(err);
     } finally {
@@ -55,14 +57,21 @@ export function ProviderListingsPage() {
       setError('Please select a service category.');
       return;
     }
+    if (!title.trim()) {
+      setError('Listing title is required.');
+      return;
+    }
     try {
       await providersApi.createListing({
         categoryId: Number(categoryId),
-        skillIds: selectedSkillIds,
-        basePrice: basePrice ? Number(basePrice) : null,
-        pricingType: basePrice ? 'Fixed' : 'Quote',
+        title: title.trim(),
         description: description.trim() || null,
+        priceModel: basePrice ? 'Fixed' : 'Quote',
+        priceAmount: basePrice ? Number(basePrice) : null,
+        isActive: true,
+        skillIds: selectedSkillIds,
       });
+      setTitle('');
       setBasePrice('');
       setDescription('');
       setSelectedSkillIds([]);
@@ -145,6 +154,15 @@ export function ProviderListingsPage() {
           <input
             type="text"
             className="av-input av-input-pill"
+            placeholder="Listing title (e.g. Master Electrician Service)"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            required
+          />
+
+          <input
+            type="text"
+            className="av-input av-input-pill"
             placeholder="Listing description (optional)"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -167,9 +185,10 @@ export function ProviderListingsPage() {
             return (
               <div key={lid} className="av-card p-4 d-flex justify-content-between align-items-center gap-3">
                 <div>
-                  <div className="fw-bold">{l.categoryName || `Category #${l.categoryId}`}</div>
+                  <div className="fw-bold">{l.title || l.categoryName || `Category #${l.categoryId}`}</div>
                   <div className="small text-muted">
-                    {l.basePrice != null ? formatPkr(l.basePrice) : 'Quote required'}
+                    {l.categoryName ? `${l.categoryName} · ` : ''}
+                    {(l.priceAmount ?? l.basePrice) != null ? formatPkr(l.priceAmount ?? l.basePrice) : 'Quote required'}
                     {l.description ? ` · ${l.description}` : ''}
                   </div>
                 </div>
