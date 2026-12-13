@@ -25,7 +25,6 @@ jobs:
   validate-and-deploy:
     if: ${{ inputs.confirm_deploy == 'DEPLOY' }}
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
