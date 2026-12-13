@@ -148,6 +148,20 @@ jobs:
                 AI__Groq__ApiKey=secretref:groqapikey \
                 Otp__Pepper=secretref:otppepper
           else
+            az containerapp secret set \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --secrets \
+                sqlconnection="keyvaultref:$KV/SqlConnectionString,identityref:$ACA_IDENTITY" \
+                emailpassword="keyvaultref:$KV/Email--Password,identityref:$ACA_IDENTITY" \
+                emailuser="keyvaultref:$KV/Email--User,identityref:$ACA_IDENTITY" \
+                emailfrom="keyvaultref:$KV/Email--FromAddress,identityref:$ACA_IDENTITY" \
+                googleclientid="keyvaultref:$KV/Authentication--Google--ClientId,identityref:$ACA_IDENTITY" \
+                googleclientsecret="keyvaultref:$KV/Authentication--Google--ClientSecret,identityref:$ACA_IDENTITY" \
+                geminiapikey="keyvaultref:$KV/AI--Gemini--ApiKey,identityref:$ACA_IDENTITY" \
+                groqapikey="keyvaultref:$KV/AI--Groq--ApiKey,identityref:$ACA_IDENTITY" \
+                otppepper="keyvaultref:$KV/Otp--Pepper,identityref:$ACA_IDENTITY"
+
             az containerapp registry set \
               --name "$ACA_NAME" \
               --resource-group "$ACA_RG" \
@@ -163,5 +177,36 @@ jobs:
             az containerapp update \
               --name "$ACA_NAME" \
               --resource-group "$ACA_RG" \
-              --image "$ACA_IMAGE"
+              --image "$ACA_IMAGE" \
+              --set-env-vars \
+                ASPNETCORE_ENVIRONMENT=Production \
+                ASPNETCORE_URLS=http://+:8080 \
+                Frontend__BaseUrl=https://availync.app \
+                Frontend__AllowedOrigins__0=https://availync.app \
+                AllowedHosts=availync.app \
+                Database__EnableStartupInitialization=false \
+                AdminSeed__EnableStartupProvisioning=false \
+                Email__Provider=Smtp \
+                Email__Host=smtp-relay.brevo.com \
+                Email__Port=587 \
+                Email__UseStartTls=true \
+                Email__FromName=Availync \
+                Authentication__RequireVerifiedEmailOtpOnRegister=true \
+                AI__PreferredProvider=Gemini \
+                AI__AutoFallbackEnabled=true \
+                AI__Gemini__Model=gemini-3.1-flash-lite \
+                AI__Groq__Model=openai/gpt-oss-120b \
+                AI__UsageStore__Mode=SqlServer \
+                Otp__StoreMode=SqlServer \
+                Routing__OsrmBaseUrl= \
+                DataProtection__BlobContainerUrl=https://availyncuzairstorage2026.blob.core.windows.net/dataprotection \
+                ConnectionStrings__DefaultConnection=secretref:sqlconnection \
+                Email__Password=secretref:emailpassword \
+                Email__User=secretref:emailuser \
+                Email__FromAddress=secretref:emailfrom \
+                Authentication__Google__ClientId=secretref:googleclientid \
+                Authentication__Google__ClientSecret=secretref:googleclientsecret \
+                AI__Gemini__ApiKey=secretref:geminiapikey \
+                AI__Groq__ApiKey=secretref:groqapikey \
+                Otp__Pepper=secretref:otppepper
           fi
