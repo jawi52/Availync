@@ -66,12 +66,19 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/availync:${{ github.sha }}
 
-      - name: Azure Login with OIDC (requires GitHub environment federated credentials)
+      - name: Azure Login with OIDC (when configured)
+        if: ${{ vars.AZURE_CLIENT_ID != '' }}
         uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Azure Login with existing service-credential secret
+        if: ${{ vars.AZURE_CLIENT_ID == '' }}
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
 
       - name: Update pre-existing Azure Container App (never runs SQL migrations or seeds)
         env:
