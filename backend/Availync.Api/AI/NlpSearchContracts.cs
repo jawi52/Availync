@@ -22,7 +22,8 @@ public sealed record NlpSearchRequest(
     double? CustomerLatitude = null,
     double? CustomerLongitude = null,
     bool ExecuteSearch = true,
-    string? RequestId = null);
+    string? RequestId = null,
+    string? AccountKey = null);
 
 public sealed record ExtractedBudgetDto(
     decimal? Maximum,
@@ -49,7 +50,8 @@ public sealed record ExtractedSearchParamsDto(
     double Confidence,
     bool NeedsClarification,
     string? ClarificationQuestion,
-    IReadOnlyList<string> UnresolvedEntities);
+    IReadOnlyList<string> UnresolvedEntities,
+    int? MinExperienceYears = null);
 
 public sealed record NlpSearchResponse(
     string OriginalQuery,

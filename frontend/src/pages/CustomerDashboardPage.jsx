@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { marketplaceApi } from '../services/marketplaceApi.js';
-import { formatDateTimePkt, formatPkr, getInitials } from '../utils/formatters.js';
+import { defaultNextWeekdayWindowUtc, formatDateTimePkt, formatPkr, getInitials } from '../utils/formatters.js';
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -16,6 +17,7 @@ function ArrowUpRightIcon({ size = 14 }) {
 }
 
 export default function CustomerDashboardPage({ initialTab = 'overview' }) {
+  const { user } = useAuth();
   const [summary, setSummary] = useState(null);
   const [requests, setRequests] = useState([]);
   const [jobs, setJobs] = useState([]);
@@ -85,6 +87,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
     try {
       if (action === 'accept') await marketplaceApi.acceptOffer(offerId);
       else if (action === 'reject') await marketplaceApi.rejectOffer(offerId);
+      else if (action === 'withdraw') await marketplaceApi.withdrawOffer(offerId);
       else if (action === 'counter') {
         const targetOffer = offers.find((o) => (o.offerId || o.id) === offerId);
         const ensureUtcIso = (val, fallback) => {
@@ -92,8 +95,9 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
           const s = String(val);
           return /[Z+-]\d{0,2}:?\d{0,2}$/.test(s) ? s : `${s}Z`;
         };
-        const startUtc = ensureUtcIso(targetOffer?.proposedStartUtc, new Date(Date.now() + 86400000).toISOString().replace(/\.\d{3}Z$/, 'Z'));
-        const endUtc = ensureUtcIso(targetOffer?.proposedEndUtc, new Date(Date.now() + 90000000).toISOString().replace(/\.\d{3}Z$/, 'Z'));
+        const fallbackWin = defaultNextWeekdayWindowUtc();
+        const startUtc = ensureUtcIso(targetOffer?.proposedStartUtc, fallbackWin.start);
+        const endUtc = ensureUtcIso(targetOffer?.proposedEndUtc, fallbackWin.end);
         await marketplaceApi.counterOffer(offerId, {
           priceAmount: Number(counterAmount),
           proposedStartUtc: startUtc,
@@ -878,42 +882,57 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                     <div className="d-flex flex-column gap-3">
                       {offers.map((o) => {
                         const oid = o.offerId || o.id;
+                        const amount = o.priceAmount ?? o.proposedPrice;
+                        const isMine = user?.id != null && o.offeredByUserId === user.id;
                         return (
                           <div key={oid} className="p-3 rounded-3 border" style={{ borderColor: 'var(--av-border)' }}>
                             <div className="d-flex justify-content-between align-items-center mb-1">
-                              <span className="fw-bold small">{formatPkr(o.proposedPrice)}</span>
+                              <span className="fw-bold small">{formatPkr(amount)}</span>
                               <span className="av-tag av-tag-aubergine">{o.status}</span>
                             </div>
                             <div className="small text-muted mb-2">{formatDateTimePkt(o.proposedStartUtc)}</div>
-                            {(o.status === 'Pending' || o.status === 'Countered') && (
+                            {o.status === 'Pending' && (
                               <div className="d-flex flex-wrap gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOfferAction(oid, 'accept')}
-                                  className="av-btn av-btn-aubergine av-btn-press btn-sm py-1 px-2"
-                                  style={{ fontSize: '0.78rem' }}
-                                >
-                                  Accept
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setCounterOfferId(oid);
-                                    setCounterAmount(String(o.proposedPrice || ''));
-                                  }}
-                                  className="av-btn av-btn-outline av-btn-press btn-sm py-1 px-2"
-                                  style={{ fontSize: '0.78rem' }}
-                                >
-                                  Counter
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOfferAction(oid, 'reject')}
-                                  className="av-btn av-btn-ghost btn-sm py-1 px-2 text-danger"
-                                  style={{ fontSize: '0.78rem' }}
-                                >
-                                  Reject
-                                </button>
+                                {isMine ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOfferAction(oid, 'withdraw')}
+                                    className="av-btn av-btn-outline btn-sm py-1 px-2"
+                                    style={{ fontSize: '0.78rem' }}
+                                  >
+                                    Withdraw offer
+                                  </button>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOfferAction(oid, 'accept')}
+                                      className="av-btn av-btn-aubergine av-btn-press btn-sm py-1 px-2"
+                                      style={{ fontSize: '0.78rem' }}
+                                    >
+                                      Accept
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCounterOfferId(oid);
+                                        setCounterAmount(String(amount || ''));
+                                      }}
+                                      className="av-btn av-btn-outline av-btn-press btn-sm py-1 px-2"
+                                      style={{ fontSize: '0.78rem' }}
+                                    >
+                                      Counter
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOfferAction(oid, 'reject')}
+                                      className="av-btn av-btn-ghost btn-sm py-1 px-2 text-danger"
+                                      style={{ fontSize: '0.78rem' }}
+                                    >
+                                      Reject
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             )}
 

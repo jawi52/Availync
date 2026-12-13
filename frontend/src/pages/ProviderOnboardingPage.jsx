@@ -45,14 +45,18 @@ export default function ProviderOnboardingPage() {
   const [preferredDays, setPreferredDays] = useState([1, 2, 3, 4, 5]);
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('18:00');
+  const [listingTitle, setListingTitle] = useState('');
+  const [priceModel, setPriceModel] = useState('Fixed');
   const [basePrice, setBasePrice] = useState('2500');
   const [listingDescription, setListingDescription] = useState('');
 
+  const [loadError, setLoadError] = useState(null);
   const [validationError, setValidationError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState(null);
 
-  useEffect(() => {
+  const loadReferenceData = () => {
+    setLoadError(null);
     Promise.all([catalogueApi.getAreas(), catalogueApi.getCategories()])
       .then(([areaList, catList]) => {
         const aArr = Array.isArray(areaList) ? areaList : [];
@@ -60,7 +64,16 @@ export default function ProviderOnboardingPage() {
         setAreas(aArr);
         setCategories(cArr);
       })
-      .catch(() => {});
+      .catch((err) => {
+        setLoadError(err);
+      });
+  };
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      loadReferenceData();
+    }, 0);
+    return () => clearTimeout(id);
   }, []);
 
   useEffect(() => {
@@ -84,7 +97,11 @@ export default function ProviderOnboardingPage() {
         if (prof.claimedExperienceYears != null) setClaimedExperienceYears(String(prof.claimedExperienceYears));
         if (prof.bio) setBio(prof.bio);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (err?.status !== 404) {
+          setLoadError(err);
+        }
+      });
   }, [isAuthenticated, areas]);
 
   useEffect(() => {
@@ -94,7 +111,10 @@ export default function ProviderOnboardingPage() {
     catalogueApi
       .getCategorySkills(categoryId)
       .then((data) => setSkills(Array.isArray(data) ? data : []))
-      .catch(() => setSkills([]));
+      .catch((err) => {
+        setSkills([]);
+        setLoadError(err);
+      });
   }, [categoryId]);
 
   const handleUseLocation = () => {
@@ -141,9 +161,25 @@ export default function ProviderOnboardingPage() {
       }
     }
     if (targetStep === 3) {
-      if (basePrice && Number(basePrice) < 0) {
-        setValidationError('Budget / base price cannot be negative.');
+      if (preferredDays.length === 0) {
+        setValidationError('Please select at least one working day.');
         return false;
+      }
+      if (!startTime || !endTime || endTime <= startTime) {
+        setValidationError('Daily end time must be after start time.');
+        return false;
+      }
+      const effectiveTitle = (listingTitle || `${selectedCategoryName} Service`).trim();
+      if (!effectiveTitle || effectiveTitle.length > 150) {
+        setValidationError('Please provide a listing title (1–150 characters).');
+        return false;
+      }
+      if (priceModel !== 'Quote') {
+        const numericPrice = Number(basePrice);
+        if (basePrice === '' || Number.isNaN(numericPrice) || numericPrice < 0) {
+          setValidationError('Please enter a valid non-negative price for your selected pricing model.');
+          return false;
+        }
       }
     }
     return true;
@@ -157,7 +193,7 @@ export default function ProviderOnboardingPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validateStep(3)) return;
+    if (!validateStep(1) || !validateStep(2) || !validateStep(3)) return;
     if (!isAuthenticated) {
       navigate('/login');
       return;
@@ -194,37 +230,44 @@ export default function ProviderOnboardingPage() {
 
       const profRes = await providersApi.saveMyProfile(profilePayload);
 
-      if (categoryId && selectedSkillIds.length > 0) {
-        await providersApi
-          .createListing({
-            categoryId: Number(categoryId),
-            skillIds: selectedSkillIds,
-            basePrice: basePrice ? Number(basePrice) : null,
-            pricingType: basePrice ? 'Fixed' : 'Quote',
-            description: listingDescription.trim() || null,
-          })
-          .catch(() => {
+      const resolvedCategoryId = Number(categoryId);
+      const effectiveTitle = (listingTitle.trim() || `${selectedCategoryName} Service`).slice(0, 150);
+      const listingPayload = {
+        categoryId: resolvedCategoryId,
+        title: effectiveTitle,
+        description: listingDescription.trim() || null,
+        priceModel,
+        priceAmount: priceModel === 'Quote' ? null : Number(basePrice),
+        isActive: true,
+        skillIds: selectedSkillIds,
+      };
 
-          });
+      const existingListings = await providersApi.getMyListings();
+      const matchingListing = Array.isArray(existingListings)
+        ? existingListings.find((l) => Number(l.categoryId) === resolvedCategoryId)
+        : null;
+
+      if (matchingListing) {
+        const existingId = matchingListing.providerServiceId || matchingListing.id;
+        await providersApi.updateListing(existingId, listingPayload);
+      } else {
+        await providersApi.createListing(listingPayload);
       }
 
-      if (preferredDays.length > 0 && startTime && endTime) {
-        const [sh, sm] = startTime.split(':').map(Number);
-        const [eh, em] = endTime.split(':').map(Number);
-        const startMin = sh * 60 + sm;
-        const endMin = eh * 60 + em;
-        if (endMin > startMin) {
-          const rules = preferredDays.map((dayOfWeek) => ({
-            dayOfWeek,
-            startMinute: startMin,
-            endMinute: endMin,
-          }));
-          await availabilityApi.saveRules(rules).catch(() => {});
-        }
-      }
+      const [sh, sm] = startTime.split(':').map(Number);
+      const [eh, em] = endTime.split(':').map(Number);
+      const startMin = sh * 60 + sm;
+      const endMin = eh * 60 + em;
+      const rules = preferredDays.map((dayOfWeek) => ({
+        dayOfWeek,
+        startMinute: startMin,
+        endMinute: endMin,
+      }));
+      await availabilityApi.saveRules(rules);
 
+      const updatedProfile = await providersApi.getMyProfile().catch(() => profRes);
       await refreshUser();
-      setSubmitResult(profRes);
+      setSubmitResult(updatedProfile || profRes);
     } catch (err) {
       setValidationError(err);
     } finally {
@@ -323,6 +366,7 @@ export default function ProviderOnboardingPage() {
       </header>
 
       <main className="container py-4 py-md-5 flex-grow-1">
+        <ErrorBanner error={loadError} onRetry={loadReferenceData} />
         {submitResult ? (
           <div className="av-card-lg p-4 p-md-5 mx-auto text-center" style={{ maxWidth: 560 }}>
             <div className="av-tag av-tag-success mb-3">Profile saved</div>
@@ -582,18 +626,52 @@ export default function ProviderOnboardingPage() {
                     </div>
 
                     <div>
-                      <label htmlFor="onb-price" className="form-label small fw-semibold">
-                        Starting price (PKR)
+                      <label htmlFor="onb-list-title" className="form-label small fw-semibold">
+                        Listing title
                       </label>
                       <input
-                        id="onb-price"
-                        type="number"
-                        min="0"
+                        id="onb-list-title"
+                        type="text"
+                        maxLength={150}
                         className="av-input av-input-pill"
-                        placeholder="e.g. 2500"
-                        value={basePrice}
-                        onChange={(e) => setBasePrice(e.target.value)}
+                        placeholder={`e.g. ${selectedCategoryName} Service`}
+                        value={listingTitle}
+                        onChange={(e) => setListingTitle(e.target.value)}
                       />
+                    </div>
+
+                    <div className="row g-3">
+                      <div className="col-md-5">
+                        <label htmlFor="onb-price-model" className="form-label small fw-semibold">
+                          Pricing model
+                        </label>
+                        <select
+                          id="onb-price-model"
+                          className="form-select av-select av-select-pill"
+                          value={priceModel}
+                          onChange={(e) => setPriceModel(e.target.value)}
+                        >
+                          <option value="Fixed">Fixed price</option>
+                          <option value="Starting">Starting from</option>
+                          <option value="Hourly">Hourly rate</option>
+                          <option value="Quote">Quote after review</option>
+                        </select>
+                      </div>
+                      <div className="col-md-7">
+                        <label htmlFor="onb-price" className="form-label small fw-semibold">
+                          {priceModel === 'Quote' ? 'Price (optional for Quote)' : 'Price (PKR)'}
+                        </label>
+                        <input
+                          id="onb-price"
+                          type="number"
+                          min="0"
+                          disabled={priceModel === 'Quote'}
+                          className="av-input av-input-pill"
+                          placeholder="e.g. 2500"
+                          value={priceModel === 'Quote' ? '' : basePrice}
+                          onChange={(e) => setBasePrice(e.target.value)}
+                        />
+                      </div>
                     </div>
 
                     <div>

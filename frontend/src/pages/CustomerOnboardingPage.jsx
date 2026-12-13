@@ -51,12 +51,9 @@ export default function CustomerOnboardingPage() {
 
   useEffect(() => {
     if (!categoryId) {
-      setSkills([]);
-      setSkillsLoading(false);
-      return;
+      return undefined;
     }
     let cancelled = false;
-    setSkillsLoading(true);
     catalogueApi
       .getCategorySkills(categoryId)
       .then((data) => {
@@ -368,6 +365,12 @@ export default function CustomerOnboardingPage() {
                         const val = e.target.value;
                         setCategoryId(val);
                         setSelectedSkillIds([]);
+                        if (!val) {
+                          setSkills([]);
+                          setSkillsLoading(false);
+                        } else {
+                          setSkillsLoading(true);
+                        }
                       }}
                     >
                       <option value="">Select a service category</option>

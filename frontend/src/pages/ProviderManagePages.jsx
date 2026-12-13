@@ -8,13 +8,18 @@ export function ProviderListingsPage() {
   const [listings, setListings] = useState([]);
   const [categories, setCategories] = useState([]);
   const [skills, setSkills] = useState([]);
+  const [editingId, setEditingId] = useState(null);
   const [categoryId, setCategoryId] = useState('');
   const [selectedSkillIds, setSelectedSkillIds] = useState([]);
   const [title, setTitle] = useState('');
+  const [priceModel, setPriceModel] = useState('Fixed');
   const [basePrice, setBasePrice] = useState('');
   const [description, setDescription] = useState('');
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState(null);
+  const [successMsg, setSuccessMsg] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -47,12 +52,40 @@ export function ProviderListingsPage() {
     catalogueApi
       .getCategorySkills(categoryId)
       .then((d) => setSkills(Array.isArray(d) ? d : []))
-      .catch(() => setSkills([]));
+      .catch((err) => {
+        setSkills([]);
+        setError(err);
+      });
   }, [categoryId]);
 
-  const handleCreate = async (e) => {
+  const resetForm = (defaultCatId) => {
+    setEditingId(null);
+    setTitle('');
+    setPriceModel('Fixed');
+    setBasePrice('');
+    setDescription('');
+    setSelectedSkillIds([]);
+    if (defaultCatId) setCategoryId(String(defaultCatId));
+  };
+
+  const handleEdit = (listing) => {
+    const lid = listing.providerServiceId || listing.id;
+    setEditingId(lid);
+    setCategoryId(String(listing.categoryId));
+    setTitle(listing.title || '');
+    setPriceModel(listing.priceModel || 'Fixed');
+    const amount = listing.priceAmount ?? listing.basePrice;
+    setBasePrice(amount != null ? String(amount) : '');
+    setDescription(listing.description || '');
+    setSelectedSkillIds(Array.isArray(listing.skills) ? listing.skills.map((s) => s.id) : []);
+    setSuccessMsg('');
+    setError(null);
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
+    setSuccessMsg('');
     if (!categoryId) {
       setError('Please select a service category.');
       return;
@@ -61,33 +94,52 @@ export function ProviderListingsPage() {
       setError('Listing title is required.');
       return;
     }
+    if (priceModel !== 'Quote' && (basePrice === '' || Number(basePrice) < 0 || Number.isNaN(Number(basePrice)))) {
+      setError('Please enter a valid non-negative price for Fixed, Starting, or Hourly listings.');
+      return;
+    }
+
+    const payload = {
+      categoryId: Number(categoryId),
+      title: title.trim(),
+      description: description.trim() || null,
+      priceModel,
+      priceAmount: priceModel === 'Quote' ? null : Number(basePrice),
+      isActive: true,
+      skillIds: selectedSkillIds,
+    };
+
+    setSaving(true);
     try {
-      await providersApi.createListing({
-        categoryId: Number(categoryId),
-        title: title.trim(),
-        description: description.trim() || null,
-        priceModel: basePrice ? 'Fixed' : 'Quote',
-        priceAmount: basePrice ? Number(basePrice) : null,
-        isActive: true,
-        skillIds: selectedSkillIds,
-      });
-      setTitle('');
-      setBasePrice('');
-      setDescription('');
-      setSelectedSkillIds([]);
+      if (editingId) {
+        await providersApi.updateListing(editingId, payload);
+        setSuccessMsg('Listing updated successfully.');
+      } else {
+        await providersApi.createListing(payload);
+        setSuccessMsg('Listing created successfully.');
+      }
+      resetForm(categories[0]?.id);
       await load();
     } catch (err) {
       setError(err);
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleDelete = async (id) => {
     setError(null);
+    setSuccessMsg('');
+    setDeletingId(id);
     try {
       await providersApi.deleteListing(id);
+      if (editingId === id) resetForm(categories[0]?.id);
+      setSuccessMsg('Listing deactivated.');
       await load();
     } catch (err) {
       setError(err);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -97,14 +149,31 @@ export function ProviderListingsPage() {
       <p className="text-muted small mb-4">Manage the categories, skills, and starting prices you offer.</p>
 
       <ErrorBanner error={error} onRetry={load} />
+      {successMsg && (
+        <div className="alert alert-success py-2 small" role="status">
+          {successMsg}
+        </div>
+      )}
 
       <div className="av-card p-4 mb-4">
-        <h2 className="h6 fw-bold mb-3">Add service listing</h2>
-        <form onSubmit={handleCreate} className="d-flex flex-column gap-3">
+        <div className="d-flex align-items-center justify-content-between mb-3">
+          <h2 className="h6 fw-bold mb-0">{editingId ? `Edit listing #${editingId}` : 'Add service listing'}</h2>
+          {editingId && (
+            <button
+              type="button"
+              onClick={() => resetForm(categories[0]?.id)}
+              className="av-btn av-btn-ghost btn-sm"
+            >
+              Cancel edit
+            </button>
+          )}
+        </div>
+        <form onSubmit={handleSubmit} className="d-flex flex-column gap-3">
           <div className="row g-3">
-            <div className="col-md-6">
+            <div className="col-md-4">
               <select
                 className="av-select av-input-pill"
+                aria-label="Service category"
                 value={categoryId}
                 onChange={(e) => {
                   setCategoryId(e.target.value);
@@ -118,13 +187,28 @@ export function ProviderListingsPage() {
                 ))}
               </select>
             </div>
-            <div className="col-md-6">
+            <div className="col-md-4">
+              <select
+                className="av-select av-input-pill"
+                aria-label="Pricing model"
+                value={priceModel}
+                onChange={(e) => setPriceModel(e.target.value)}
+              >
+                <option value="Fixed">Fixed price</option>
+                <option value="Starting">Starting from</option>
+                <option value="Hourly">Hourly rate</option>
+                <option value="Quote">Quote required</option>
+              </select>
+            </div>
+            <div className="col-md-4">
               <input
                 type="number"
                 min="0"
+                disabled={priceModel === 'Quote'}
                 className="av-input av-input-pill"
-                placeholder="Base price in PKR (optional)"
-                value={basePrice}
+                placeholder={priceModel === 'Quote' ? 'Quote after review' : 'Price in PKR'}
+                aria-label="Price in PKR"
+                value={priceModel === 'Quote' ? '' : basePrice}
                 onChange={(e) => setBasePrice(e.target.value)}
               />
             </div>
@@ -153,8 +237,10 @@ export function ProviderListingsPage() {
 
           <input
             type="text"
+            maxLength={150}
             className="av-input av-input-pill"
             placeholder="Listing title (e.g. Master Electrician Service)"
+            aria-label="Listing title"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
@@ -162,14 +248,16 @@ export function ProviderListingsPage() {
 
           <input
             type="text"
+            maxLength={2000}
             className="av-input av-input-pill"
             placeholder="Listing description (optional)"
+            aria-label="Listing description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
 
-          <button type="submit" className="av-btn av-btn-aubergine av-btn-press align-self-start">
-            Create listing
+          <button type="submit" disabled={saving} className="av-btn av-btn-aubergine av-btn-press align-self-start">
+            {saving ? 'Saving...' : editingId ? 'Save listing changes' : 'Create listing'}
           </button>
         </form>
       </div>
@@ -182,23 +270,49 @@ export function ProviderListingsPage() {
         <div className="d-flex flex-column gap-3">
           {listings.map((l) => {
             const lid = l.providerServiceId || l.id;
+            const catName = l.categoryName || categories.find((c) => Number(c.id) === Number(l.categoryId))?.name;
             return (
-              <div key={lid} className="av-card p-4 d-flex justify-content-between align-items-center gap-3">
+              <div key={lid} className="av-card p-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div>
-                  <div className="fw-bold">{l.title || l.categoryName || `Category #${l.categoryId}`}</div>
+                  <div className="d-flex align-items-center gap-2 flex-wrap">
+                    <span className="fw-bold">{l.title || catName || `Category #${l.categoryId}`}</span>
+                    <span className={`av-tag ${l.isActive === false ? 'av-tag-danger' : 'av-tag-success'}`} style={{ fontSize: '0.7rem' }}>
+                      {l.isActive === false ? 'Inactive' : 'Active'}
+                    </span>
+                  </div>
                   <div className="small text-muted">
-                    {l.categoryName ? `${l.categoryName} · ` : ''}
+                    {catName ? `${catName} · ` : ''}
+                    {l.priceModel || 'Fixed'}:{' '}
                     {(l.priceAmount ?? l.basePrice) != null ? formatPkr(l.priceAmount ?? l.basePrice) : 'Quote required'}
                     {l.description ? ` · ${l.description}` : ''}
                   </div>
+                  {Array.isArray(l.skills) && l.skills.length > 0 && (
+                    <div className="d-flex flex-wrap gap-1 mt-2">
+                      {l.skills.map((sk) => (
+                        <span key={sk.id} className="av-tag av-tag-cream" style={{ fontSize: '0.7rem' }}>
+                          {sk.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(lid)}
-                  className="av-btn av-btn-outline btn-sm text-danger"
-                >
-                  Delete
-                </button>
+                <div className="d-flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleEdit(l)}
+                    className="av-btn av-btn-outline btn-sm"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingId === lid}
+                    onClick={() => handleDelete(lid)}
+                    className="av-btn av-btn-outline btn-sm text-danger"
+                  >
+                    {deletingId === lid ? 'Removing...' : 'Deactivate'}
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -210,10 +324,15 @@ export function ProviderListingsPage() {
 
 export function ProviderPortfolioPage() {
   const [items, setItems] = useState([]);
+  const [editingId, setEditingId] = useState(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [mediaUrl, setMediaUrl] = useState('');
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState(null);
+  const [successMsg, setSuccessMsg] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -235,59 +354,119 @@ export function ProviderPortfolioPage() {
     return () => clearTimeout(id);
   }, [load]);
 
-  const handleCreate = async (e) => {
+  const resetForm = () => {
+    setEditingId(null);
+    setTitle('');
+    setDescription('');
+    setMediaUrl('');
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
+    setSuccessMsg('');
+    if (!title.trim()) {
+      setError('Project title is required.');
+      return;
+    }
+    if (!/^https?:\/\/.+/i.test(mediaUrl.trim())) {
+      setError('Please enter a valid HTTP or HTTPS image/media URL.');
+      return;
+    }
+
+    const payload = {
+      title: title.trim(),
+      description: description.trim() || null,
+      mediaUrl: mediaUrl.trim(),
+    };
+
+    setSaving(true);
     try {
-      await providersApi.createPortfolioItem({
-        title: title.trim(),
-        description: description.trim() || null,
-        imageUrl: null,
-      });
-      setTitle('');
-      setDescription('');
+      if (editingId) {
+        await providersApi.updatePortfolioItem(editingId, payload);
+        setSuccessMsg('Portfolio item updated.');
+      } else {
+        await providersApi.createPortfolioItem(payload);
+        setSuccessMsg('Portfolio item added.');
+      }
+      resetForm();
       await load();
     } catch (err) {
       setError(err);
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleDelete = async (id) => {
     setError(null);
+    setSuccessMsg('');
+    setDeletingId(id);
     try {
       await providersApi.deletePortfolioItem(id);
+      if (editingId === id) resetForm();
+      setSuccessMsg('Portfolio item deleted.');
       await load();
     } catch (err) {
       setError(err);
+    } finally {
+      setDeletingId(null);
     }
   };
 
   return (
     <div className="av-page-enter">
       <h1 className="av-serif-heading h2 mb-1" style={{ color: 'var(--av-dark)' }}>Portfolio</h1>
-      <p className="text-muted small mb-4">Showcase past work. Items are marked as provider-submitted.</p>
+      <p className="text-muted small mb-4">Showcase past work via HTTP(S) media links. Items are labeled as provider-submitted.</p>
 
       <ErrorBanner error={error} onRetry={load} />
+      {successMsg && (
+        <div className="alert alert-success py-2 small" role="status">
+          {successMsg}
+        </div>
+      )}
 
       <div className="av-card p-4 mb-4">
-        <form onSubmit={handleCreate} className="d-flex flex-column gap-3">
+        <div className="d-flex align-items-center justify-content-between mb-3">
+          <h2 className="h6 fw-bold mb-0">{editingId ? `Edit portfolio item #${editingId}` : 'Add portfolio item'}</h2>
+          {editingId && (
+            <button type="button" onClick={resetForm} className="av-btn av-btn-ghost btn-sm">
+              Cancel edit
+            </button>
+          )}
+        </div>
+        <form onSubmit={handleSubmit} className="d-flex flex-column gap-3">
           <input
             type="text"
             required
+            maxLength={150}
             className="av-input av-input-pill"
             placeholder="Project title (e.g. Inverter AC installation in F-10)"
+            aria-label="Project title"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
+          <input
+            type="url"
+            required
+            maxLength={500}
+            className="av-input av-input-pill"
+            placeholder="Media URL (https://...)"
+            aria-label="Media URL"
+            value={mediaUrl}
+            onChange={(e) => setMediaUrl(e.target.value)}
+          />
           <textarea
             rows={2}
+            maxLength={2000}
             className="av-textarea"
-            placeholder="Brief description of the work completed..."
+            placeholder="Brief description of the work completed (optional)..."
+            aria-label="Project description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
-          <button type="submit" className="av-btn av-btn-aubergine av-btn-press align-self-start">
-            Add portfolio item
+          <button type="submit" disabled={saving} className="av-btn av-btn-aubergine av-btn-press align-self-start">
+            {saving ? 'Saving...' : editingId ? 'Save changes' : 'Add portfolio item'}
           </button>
         </form>
       </div>
@@ -303,17 +482,42 @@ export function ProviderPortfolioPage() {
             return (
               <div key={pid} className="col-md-6">
                 <div className="av-card p-4 h-100 d-flex justify-content-between align-items-start gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <div className="fw-bold">{item.title}</div>
-                    {item.description && <p className="small text-muted mb-0 mt-1">{item.description}</p>}
+                    {item.description && <p className="small text-muted mb-1 mt-1">{item.description}</p>}
+                    {item.mediaUrl && (
+                      <a
+                        href={item.mediaUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="small text-decoration-underline text-truncate d-block"
+                      >
+                        {item.mediaUrl}
+                      </a>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(pid)}
-                    className="btn btn-link btn-sm text-danger p-0 text-decoration-none"
-                  >
-                    Delete
-                  </button>
+                  <div className="d-flex gap-2 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(pid);
+                        setTitle(item.title || '');
+                        setDescription(item.description || '');
+                        setMediaUrl(item.mediaUrl || '');
+                      }}
+                      className="btn btn-link btn-sm p-0 text-decoration-none"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === pid}
+                      onClick={() => handleDelete(pid)}
+                      className="btn btn-link btn-sm text-danger p-0 text-decoration-none"
+                    >
+                      {deletingId === pid ? 'Deleting...' : 'Delete'}
+                    </button>
+                  </div>
                 </div>
               </div>
             );

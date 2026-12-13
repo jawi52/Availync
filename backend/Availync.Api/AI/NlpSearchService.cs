@@ -128,6 +128,7 @@ public sealed partial class NlpSearchService : INlpSearchService
     private readonly SearchPipeline _pipeline;
     private readonly ILlmProviderResolver _llm;
     private readonly ILogger<NlpSearchService> _logger;
+    private readonly Microsoft.Extensions.Options.IOptionsMonitor<AiOptions>? _options;
 
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private DateTimeOffset _cacheExpiresAt = DateTimeOffset.MinValue;
@@ -140,7 +141,8 @@ public sealed partial class NlpSearchService : INlpSearchService
         EngineHost host,
         SearchPipeline pipeline,
         ILlmProviderResolver llm,
-        ILogger<NlpSearchService> logger)
+        ILogger<NlpSearchService> logger,
+        Microsoft.Extensions.Options.IOptionsMonitor<AiOptions>? options = null)
     {
         _catalogue = catalogue;
         _locations = locations;
@@ -148,11 +150,30 @@ public sealed partial class NlpSearchService : INlpSearchService
         _pipeline = pipeline;
         _llm = llm;
         _logger = logger;
+        _options = options;
     }
 
     public async Task<NlpSearchResponse> ProcessAsync(NlpSearchRequest request, CancellationToken ct = default)
     {
+        var maxInputChars = Math.Max(120, (_options?.CurrentValue.Limits.SearchMaxInputTokens ?? 400) * 4);
         var original = request.Query?.Trim() ?? string.Empty;
+        if (original.Length > maxInputChars)
+            original = original[..maxInputChars];
+
+        var policy = AiPurposePolicyGuard.EvaluateSearchQuery(original);
+        if (!policy.Allowed)
+        {
+            var blocked = new ExtractedSearchParamsDto(
+                NlpSearchIntent.UNKNOWN, null, null, Array.Empty<int>(), Array.Empty<string>(),
+                null, null, null, null, null, 10, null, null, null, null, null, null,
+                0, true, policy.RefusalReason ?? "Please enter a valid local service search.",
+                Array.Empty<string>());
+
+            return new NlpSearchResponse(
+                original, NormalizeQuery(original), blocked, "PolicyGuard",
+                "PolicyGuard", "rule-based", false, null, false, null, null);
+        }
+
         var normalized = NormalizeQuery(original);
 
         if (string.IsNullOrWhiteSpace(normalized))
@@ -197,8 +218,9 @@ public sealed partial class NlpSearchService : INlpSearchService
                     "Never invent categories. If the request is ambiguous (e.g., 'someone for my machine' without saying washing machine, car, or laptop), set needsClarification=true and ask a short clarifying question. " +
                     $"Today in PKT (+05:00) is {DateTimeOffset.UtcNow.ToOffset(PktOffset):yyyy-MM-dd (dddd)}.";
 
+                var maxOutputTokens = _options?.CurrentValue.Limits.SearchMaxOutputTokens ?? 384;
                 var llmRes = await _llm.ExtractStructuredAsync<LlmNlpExtractionDto>(
-                    new LlmStructuredRequest(systemPrompt, original, NlpSchema, RequestId: request.RequestId),
+                    new LlmStructuredRequest(systemPrompt, original, NlpSchema, MaxOutputTokens: maxOutputTokens, RequestId: request.RequestId, AccountKey: request.AccountKey),
                     ct);
 
                 providerUsed = llmRes.ProviderUsed;
@@ -262,6 +284,7 @@ public sealed partial class NlpSearchService : INlpSearchService
                 RequestedEndUtc = finalParams.RequestedEndUtc,
                 Budget = finalParams.Budget?.Maximum,
                 MinRating = finalParams.MinRating,
+                MinExperienceYears = finalParams.MinExperienceYears,
                 TopK = 15
             };
 
@@ -313,11 +336,13 @@ public sealed partial class NlpSearchService : INlpSearchService
 
         // Intent
         var intent = NlpSearchIntent.FIND_PROVIDER;
-        if (normalized.Contains("compare") || normalized.Contains("better"))
+        if (normalized.Contains("instead") || normalized.Contains("change ") || normalized.Contains("make it ") || normalized.Contains("cheaper"))
+            intent = NlpSearchIntent.MODIFY_SEARCH;
+        else if (normalized.Contains("compare") || normalized.Contains("better"))
             intent = NlpSearchIntent.COMPARE_PROVIDERS;
         else if (normalized.Contains("available") || normalized.Contains("availability") || normalized.Contains("free"))
             intent = NlpSearchIntent.CHECK_AVAILABILITY;
-        else if (normalized.Contains("repair") || normalized.Contains("fix") || normalized.Contains("karwani") || normalized.Contains("kharab"))
+        else if (normalized.Contains("repair") || normalized.Contains("fix") || normalized.Contains("karwani") || normalized.Contains("karwana") || normalized.Contains("kharab"))
             intent = NlpSearchIntent.FIND_SERVICE;
 
         // Category match: exact category name, then alias keywords
@@ -406,6 +431,14 @@ public sealed partial class NlpSearchService : INlpSearchService
             if (rVal is >= 1 and <= 5) minRating = rVal;
         }
 
+        // Min experience years
+        int? minExp = null;
+        var expMatch = ExperienceRegex().Match(normalized);
+        if (expMatch.Success && int.TryParse(expMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var expVal))
+        {
+            if (expVal is >= 1 and <= 50) minExp = expVal;
+        }
+
         // Date & Time (PKT)
         var (reqDate, reqTime, startUtc, endUtc) = ExtractDateTimePkt(normalized);
 
@@ -492,7 +525,8 @@ public sealed partial class NlpSearchService : INlpSearchService
             confidence,
             false,
             null,
-            unresolved);
+            unresolved,
+            minExp);
     }
 
     private async Task<ExtractedSearchParamsDto> MergeAndValidateLlmAsync(
@@ -747,13 +781,38 @@ public sealed partial class NlpSearchService : INlpSearchService
     private static string NormalizeQuery(string raw)
     {
         var collapsed = Regex.Replace(raw.Trim().ToLowerInvariant(), @"\s+", " ");
+        collapsed = Regex.Replace(collapsed, @"\bmujhy\b", "mujhe");
+        collapsed = Regex.Replace(collapsed, @"\bchahye\b|\bchaheye\b|\bchahie\b", "chahiye");
+        collapsed = Regex.Replace(collapsed, @"\bkrna\b", "karna");
+        collapsed = Regex.Replace(collapsed, @"\bkrwana\b", "karwana");
+        collapsed = Regex.Replace(collapsed, @"\bkrwani\b", "karwani");
+        collapsed = Regex.Replace(collapsed, @"\baik\b", "ek");
         collapsed = collapsed
             .Replace("electrition", "electrician")
             .Replace("electrcian", "electrician")
+            .Replace("electritian", "electrician")
+            .Replace("electrishun", "electrician")
             .Replace("plumer", "plumber")
+            .Replace("plambar", "plumber")
+            .Replace("plumbur", "plumber")
             .Replace("mechanc", "mechanic")
+            .Replace("macanic", "mechanic")
+            .Replace("mackanic", "mechanic")
             .Replace("carpanter", "carpenter")
-            .Replace("computor", "computer");
+            .Replace("carpainter", "carpenter")
+            .Replace("computor", "computer")
+            .Replace("tution", "tuition")
+            .Replace("tuitor", "tutor")
+            .Replace("paintar", "painter")
+            .Replace("desiner", "designer")
+            .Replace("airconditioner", "air conditioner")
+            .Replace("lahor ", "lahore ")
+            .Replace("krachi", "karachi")
+            .Replace("islambad", "islamabad")
+            .Replace("rawalpandi", "rawalpindi")
+            .Replace("faislabad", "faisalabad")
+            .Replace("gulburg", "gulberg")
+            .Replace("cliffton", "clifton");
         return collapsed;
     }
 
@@ -773,6 +832,9 @@ public sealed partial class NlpSearchService : INlpSearchService
 
     [GeneratedRegex(@"\b([1-5](?:\.\d)?)\s*(?:\+)?\s*(?:star|stars|rating)\b", RegexOptions.IgnoreCase)]
     private static partial Regex RatingRegex();
+
+    [GeneratedRegex(@"\b(\d{1,2})\s*(?:\+)?\s*(?:years?|yrs?|saal)\s*(?:of\s+)?(?:experience|exp|tajurba)?\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ExperienceRegex();
 
     [GeneratedRegex(@"\b(?:in|near|at|around|mein|main)\s+([a-z0-9][a-z0-9\s\-]{2,30}?)(?=\s+(?:under|below|less|within|for|who|with|tomorrow|today|kal|aaj|subah|shaam|at|on|budget|\d)|$)", RegexOptions.IgnoreCase)]
     private static partial Regex LocationPhraseRegex();

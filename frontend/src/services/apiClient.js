@@ -54,7 +54,7 @@ function extractErrorMessage(data, status) {
     const first = Object.values(data.errors).flat()[0];
     if (first) return String(first);
   }
-  return data.error || data.message || data.detail || data.title || `Request failed (${status}).`;
+  return data.message || data.detail || data.error || data.title || `Request failed (${status}).`;
 }
 
 export async function apiRequest(path, options = {}, _retriedCsrf = false) {

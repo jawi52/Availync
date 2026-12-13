@@ -158,41 +158,71 @@ public sealed class ProviderListingsController(
         });
     }
 
-    private static string? ValidateRequest(ProviderListingRequest request)
+    private static string? ValidateRequest(ProviderListingRequest? request)
     {
+        if (request is null)
+            return "Listing payload is required.";
+
         if (request.CategoryId <= 0)
             return "Category ID must be greater than zero.";
 
         if (string.IsNullOrWhiteSpace(request.Title))
             return "Listing title is required.";
 
-        if (request.Title.Length > 150)
+        if (request.Title.Trim().Length > 150)
             return "Listing title cannot exceed 150 characters.";
 
         if (request.Description?.Length > 2000)
             return "Description cannot exceed 2000 characters.";
 
-        if (string.IsNullOrWhiteSpace(request.PriceModel))
+        var effectivePriceModel = ResolvePriceModel(request);
+        if (string.IsNullOrWhiteSpace(effectivePriceModel))
             return "Price model is required.";
+
+        if (!new[] { "Fixed", "Starting", "Hourly", "Quote" }
+            .Contains(effectivePriceModel, StringComparer.OrdinalIgnoreCase))
+        {
+            return "Price model must be Fixed, Starting, Hourly, or Quote.";
+        }
+
+        var effectivePriceAmount = ResolvePriceAmount(request);
+        if (effectivePriceAmount < 0)
+            return "Price cannot be negative.";
+
+        if (!string.Equals(effectivePriceModel, "Quote", StringComparison.OrdinalIgnoreCase)
+            && !effectivePriceAmount.HasValue)
+        {
+            return "A price is required for Fixed, Starting, and Hourly listings.";
+        }
 
         if (request.SkillIds is null)
             return "Skill IDs cannot be null.";
 
-        if (request.PriceAmount < 0)
-            return "Price cannot be negative.";
+        if (request.SkillIds.Any(id => id <= 0))
+            return "Skill IDs must be greater than zero.";
+
+        if (request.SkillIds.Distinct().Count() != request.SkillIds.Count)
+            return "Duplicate skill IDs are not allowed.";
 
         return null;
     }
 
+    private static string ResolvePriceModel(ProviderListingRequest request) =>
+        (!string.IsNullOrWhiteSpace(request.PriceModel) ? request.PriceModel : request.PricingType ?? "").Trim();
+
+    private static decimal? ResolvePriceAmount(ProviderListingRequest request) =>
+        request.PriceAmount ?? request.BasePrice;
+
     private static ProviderListingWriteModel ToWriteModel(
         ProviderListingRequest request)
     {
+        var priceModel = ResolvePriceModel(request);
         return new ProviderListingWriteModel(
             request.CategoryId,
             request.Title.Trim(),
-            request.Description,
-            (request.PriceModel.Trim().ToUpperInvariant() switch { "FIXED" => "Fixed", "STARTING" => "Starting", "HOURLY" => "Hourly", "QUOTE" => "Quote", _ => request.PriceModel.Trim() }),
-            request.PriceAmount,
+            request.Description?.Trim(),
+            (priceModel.ToUpperInvariant() switch { "FIXED" => "Fixed", "STARTING" => "Starting", "HOURLY" => "Hourly", "QUOTE" => "Quote", _ => priceModel }),
+            ResolvePriceAmount(request),
             request.IsActive,
             request.SkillIds);
     }

@@ -12,6 +12,11 @@ public sealed class ProviderListingRequest
 
     public decimal? PriceAmount { get; init; }
 
+    // Backward-compatible aliases accepted from older clients
+    public string? PricingType { get; init; }
+
+    public decimal? BasePrice { get; init; }
+
     public bool IsActive { get; init; } = true;
 
     public List<int> SkillIds { get; init; } = [];

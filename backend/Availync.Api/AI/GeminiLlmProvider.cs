@@ -50,11 +50,11 @@ public sealed class GeminiLlmProvider : ILlmProvider
             }
         };
 
-        var text = await SendGenerateContentAsync(cfg, payload, ct);
-        return new LlmChatResponse(text, ProviderName, cfg.Model);
+        var (text, inTokens, outTokens) = await SendGenerateContentAsync(cfg, payload, ct);
+        return new LlmChatResponse(text, ProviderName, cfg.Model, InputTokens: inTokens, OutputTokens: outTokens);
     }
 
-    public async Task<string> CompleteJsonAsync(LlmStructuredRequest request, CancellationToken ct = default)
+    public async Task<LlmJsonResult> CompleteJsonAsync(LlmStructuredRequest request, CancellationToken ct = default)
     {
         var cfg = _options.CurrentValue.Gemini;
         if (string.IsNullOrWhiteSpace(cfg.ApiKey))
@@ -82,7 +82,8 @@ public sealed class GeminiLlmProvider : ILlmProvider
             ["generationConfig"] = generationConfig
         };
 
-        return await SendGenerateContentAsync(cfg, payload, ct);
+        var (text, inTokens, outTokens) = await SendGenerateContentAsync(cfg, payload, ct);
+        return new LlmJsonResult(text, inTokens, outTokens);
     }
 
     public async Task<LlmProviderHealth> CheckHealthAsync(CancellationToken ct = default)
@@ -95,7 +96,7 @@ public sealed class GeminiLlmProvider : ILlmProvider
                 Configured: false,
                 Available: false,
                 Model: cfg.Model,
-                StatusMessage: "Gemini API key is not configured. Using local Ollama fallback.");
+                StatusMessage: "Gemini API key is not configured.");
         }
 
         try
@@ -134,7 +135,7 @@ public sealed class GeminiLlmProvider : ILlmProvider
         }
     }
 
-    private async Task<string> SendGenerateContentAsync(
+    private async Task<(string Text, int InputTokens, int OutputTokens)> SendGenerateContentAsync(
         GeminiOptions cfg,
         Dictionary<string, object?> payload,
         CancellationToken ct)
@@ -219,9 +220,19 @@ public sealed class GeminiLlmProvider : ILlmProvider
         throw new LlmCallException(ProviderName, LlmFailureKind.TransientError, "Gemini request exhausted retries.");
     }
 
-    private string ExtractTextFromGeminiResponse(string json)
+    private (string Text, int InputTokens, int OutputTokens) ExtractTextFromGeminiResponse(string json)
     {
         using var doc = JsonDocument.Parse(json);
+        int inTokens = 0;
+        int outTokens = 0;
+        if (doc.RootElement.TryGetProperty("usageMetadata", out var usage) && usage.ValueKind == JsonValueKind.Object)
+        {
+            if (usage.TryGetProperty("promptTokenCount", out var p) && p.TryGetInt32(out var pv))
+                inTokens = pv;
+            if (usage.TryGetProperty("candidatesTokenCount", out var c) && c.TryGetInt32(out var cv))
+                outTokens = cv;
+        }
+
         if (!doc.RootElement.TryGetProperty("candidates", out var candidates) ||
             candidates.ValueKind != JsonValueKind.Array ||
             candidates.GetArrayLength() == 0)
@@ -251,6 +262,6 @@ public sealed class GeminiLlmProvider : ILlmProvider
         if (string.IsNullOrWhiteSpace(result))
             throw new LlmCallException(ProviderName, LlmFailureKind.InvalidOutput, "Gemini returned empty text.");
 
-        return result;
+        return (result, inTokens, outTokens);
     }
 }

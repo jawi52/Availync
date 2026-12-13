@@ -7,11 +7,17 @@ import { formatPkr } from '../utils/formatters.js';
 const GUEST_ID_KEY = 'availync_ai_guest_id';
 const CONV_ID_KEY = 'availync_ai_conv_id';
 
+let _idSeq = 0;
+function nextLocalId(prefix) {
+  _idSeq += 1;
+  return `${prefix}_${_idSeq}`;
+}
+
 function getOrCreateGuestId() {
   try {
     let id = sessionStorage.getItem(GUEST_ID_KEY);
     if (!id) {
-      id = `g_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+      id = `g_${globalThis.crypto?.randomUUID?.() || 'browser'}`;
       sessionStorage.setItem(GUEST_ID_KEY, id);
     }
     return id;
@@ -93,7 +99,7 @@ export default function AvailyncAssistantWidget() {
     if (!rawText) setInput('');
 
     const userMsg = {
-      id: `u_${Date.now()}`,
+      id: nextLocalId('u'),
       role: 'user',
       content: text,
       timestamp: new Date().toISOString(),
@@ -102,7 +108,7 @@ export default function AvailyncAssistantWidget() {
     setSending(true);
 
     try {
-      const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const requestId = nextLocalId('req');
       const res = await aiApi.sendAssistantMessage({
         message: text,
         conversationId: conversationId || null,
@@ -131,7 +137,7 @@ export default function AvailyncAssistantWidget() {
         : [];
 
       const botMsg = {
-        id: `a_${Date.now()}`,
+        id: nextLocalId('a'),
         role: 'assistant',
         content: res.reply,
         timestamp: res.timestampUtc || new Date().toISOString(),
@@ -211,7 +217,7 @@ export default function AvailyncAssistantWidget() {
                 </div>
                 <div className="text-truncate" style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.75)' }}>
                   {providerMeta?.fallbackUsed
-                    ? `Local fallback (${providerMeta.providerUsed})`
+                    ? `Fallback (${providerMeta.providerUsed})`
                     : providerMeta?.providerUsed
                       ? `Powered by ${providerMeta.providerUsed}`
                       : 'Platform guide & smart discovery'}

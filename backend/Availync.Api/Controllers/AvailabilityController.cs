@@ -11,7 +11,7 @@ namespace Availync.Api.Controllers;
 [ApiController]
 [Route("api/provider/availability")]
 [Authorize(Policy = AuthPolicies.VerifiedActiveUser)]
-[Authorize(Policy = AuthPolicies.Provider)]
+[Authorize(Policy = AuthPolicies.ProviderOnboarding)]
 public sealed class AvailabilityController : ControllerBase
 {
     private static readonly TimeSpan MaximumPreviewRange = TimeSpan.FromDays(93);

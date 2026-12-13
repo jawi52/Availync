@@ -9,4 +9,8 @@ public interface IProviderProfileRepository
     Task<bool> HasProviderProfileAsync(
         int userId,
         CancellationToken cancellationToken = default);
+
+    Task<bool> HasNonSuspendedProviderProfileAsync(
+        int userId,
+        CancellationToken cancellationToken = default);
 }

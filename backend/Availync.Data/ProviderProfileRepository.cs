@@ -60,4 +60,33 @@ public sealed class ProviderProfileRepository(
                 new { UserId = userId },
                 cancellationToken: cancellationToken));
     }
+
+    public async Task<bool> HasNonSuspendedProviderProfileAsync(
+        int userId,
+        CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT CASE WHEN EXISTS
+            (
+                SELECT 1
+                FROM dbo.ProviderProfiles pp
+                INNER JOIN dbo.AspNetUsers u ON u.Id = pp.user_id
+                WHERE pp.user_id = @UserId
+                  AND pp.profile_status <> 'Suspended'
+                  AND u.IsActive = 1
+                  AND u.EmailConfirmed = 1
+            )
+            THEN CAST(1 AS bit)
+            ELSE CAST(0 AS bit)
+            END;
+            """;
+
+        using var connection = connectionFactory.Create();
+
+        return await connection.ExecuteScalarAsync<bool>(
+            new CommandDefinition(
+                sql,
+                new { UserId = userId },
+                cancellationToken: cancellationToken));
+    }
 }

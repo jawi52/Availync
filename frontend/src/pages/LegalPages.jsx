@@ -33,8 +33,12 @@ const POLICIES = [
         body: 'We collect account identity details (name, email, Google OAuth verification status), provider profile details (bio, service categories, availability rules, base coordinates), service request descriptions, confirmed service destinations, offers, jobs, and reviews. Data is stored in SQL Server to operate discovery, booking, and safety moderation.',
       },
       {
-        heading: 'Retention & User Rights',
-        body: 'Job status history and accepted-job destination snapshots are retained for operational integrity. Private customer–provider chat message text is deleted when a job reaches Completed status. You may request review or correction of your account information by contacting platform support.',
+        heading: 'External AI Processing (Google Gemini & Groq Cloud)',
+        body: 'When you use natural-language service search or the Availync AI support assistant, your search query or assistant message (together with general platform category guidance, never your passwords, OAuth secrets, or private customer–provider direct messages) is sent from the Availync backend to Google Gemini (primary) or Groq Cloud (automatic fallback) solely to interpret your request or answer Availync workflow questions.',
+      },
+      {
+        heading: 'Retention, Account Rights & Privacy Contact',
+        body: 'Job status history and accepted-job destination snapshots are retained for operational integrity. Private customer–provider chat message text is permanently deleted when a job reaches Completed status. You may request review, export, correction, or deletion of your account information by contacting privacy@availync.pk.',
       },
     ],
   },
@@ -43,8 +47,12 @@ const POLICIES = [
     title: 'Cookie Policy',
     sections: [
       {
-        heading: 'Essential vs. Optional Cookies',
-        body: 'Availync uses strictly essential HttpOnly cookies (availync.auth for authenticated sessions and availync.csrf for anti-forgery protection). Optional Analytics and Marketing categories are disabled by default and are only enabled if you explicitly opt in.',
+        heading: 'Essential Authentication & Security Cookies',
+        body: 'Availync uses strictly necessary HttpOnly cookies (availync.auth for authenticated sessions and availync.csrf for anti-forgery CSRF protection). These cookies are required for core account login and form security and remain active even if optional cookie categories are rejected.',
+      },
+      {
+        heading: 'Consent Storage & Optional Analytics / Marketing Status',
+        body: 'Your cookie preference choice (version 2026-12) is saved locally in browser localStorage (availync_cookie_consent_v1). Optional Analytics and Optional Marketing tracking integrations are NOT currently enabled or loaded in this version of Availync; rejecting or withdrawing consent clears any optional client storage keys.',
       },
     ],
   },

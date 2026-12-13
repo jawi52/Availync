@@ -28,8 +28,8 @@ describe('AvailyncAssistantWidget', () => {
     sendMock.mockResolvedValueOnce({
       conversationId: 'conv_123',
       reply: 'You can compare offers under My Requests.',
-      providerUsed: 'Ollama',
-      modelUsed: 'qwen2.5:1.5b',
+      providerUsed: 'Groq',
+      modelUsed: 'openai/gpt-oss-120b',
       fallbackUsed: true,
       suggestedActions: [{ label: 'My Requests', route: '/customer/requests', kind: 'navigate' }],
       attachedSearchResults: null,
@@ -56,7 +56,7 @@ describe('AvailyncAssistantWidget', () => {
     await waitFor(() => {
       expect(screen.getByText(/you can compare offers under my requests/i)).toBeInTheDocument();
     });
-    expect(screen.getByText(/local fallback \(ollama\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/fallback \(groq\)/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /my requests/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /clear conversation/i }));

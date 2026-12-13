@@ -52,6 +52,7 @@ public class JobsController : ControllerBase
     }
 
     [HttpPost("{id:int}/start")]
+    [Authorize(Policy = AuthPolicies.Provider)]
     public async Task<IActionResult> StartJob(int id, CancellationToken ct)
     {
         int providerUserId = _currentUser.RequireUserId();
@@ -85,6 +86,7 @@ public class JobsController : ControllerBase
     }
 
     [HttpPost("{id:int}/complete")]
+    [Authorize(Policy = AuthPolicies.Provider)]
     public async Task<IActionResult> CompleteJob(int id, CancellationToken ct)
     {
         int providerUserId = _currentUser.RequireUserId();

@@ -278,8 +278,6 @@ export default function SearchResultsPage() {
     return copy;
   }, [rawResults, sortBy]);
   const funnel = Array.isArray(searchOutcome?.stageFunnel) ? searchOutcome.stageFunnel : [];
-  const maxFunnel =
-    funnel.length > 0 ? Math.max(...funnel.map((f) => f.candidatesPassed || 0), 1) : 1;
 
   const runNlpSearch = useCallback(
     async (rawText) => {
@@ -348,9 +346,11 @@ export default function SearchResultsPage() {
 
   useEffect(() => {
     const initialNlq = searchParams.get('nlq');
-    if (initialNlq) {
+    if (!initialNlq) return undefined;
+    const id = setTimeout(() => {
       runNlpSearch(initialNlq);
-    }
+    }, 0);
+    return () => clearTimeout(id);
     // run once on mount if nlq param is present
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

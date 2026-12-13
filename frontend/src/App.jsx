@@ -6,11 +6,15 @@ import { RealtimeProvider } from './context/RealtimeContext.jsx';
 import CookieConsentBanner from './components/CookieConsentBanner.jsx';
 import AvailyncAssistantWidget from './components/AvailyncAssistantWidget.jsx';
 import MotionController from './components/MotionController.jsx';
+import RouteSeoManager from './components/RouteSeoManager.jsx';
 import DashboardLayout from './layouts/DashboardLayout.jsx';
 import PublicLayout from './layouts/PublicLayout.jsx';
+import AdminAiPage from './pages/AdminAiPage.jsx';
 import AdminAnnouncementsPage from './pages/AdminAnnouncementsPage.jsx';
 import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
+import AdminLoginPage from './pages/AdminLoginPage.jsx';
 import AdminUsersPage from './pages/AdminUsersPage.jsx';
+import AccountSecurityPage from './pages/AccountSecurityPage.jsx';
 import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthActionsPage.jsx';
 import CustomerDashboardPage from './pages/CustomerDashboardPage.jsx';
 import CustomerOnboardingPage from './pages/CustomerOnboardingPage.jsx';
@@ -62,10 +66,10 @@ function RequireAdmin({ children }) {
     );
   }
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/admin/login" replace />;
   }
   if (!isAdmin) {
-    return <Navigate to="/customer/dashboard" replace />;
+    return <Navigate to="/403" replace />;
   }
   return children;
 }
@@ -116,6 +120,7 @@ export default function App() {
       <AuthProvider>
         <RealtimeProvider>
           <BrowserRouter>
+            <RouteSeoManager />
             <MotionController />
             <CookieConsentBanner />
             <AvailyncAssistantWidget />
@@ -307,6 +312,14 @@ export default function App() {
           />
 
           <Route
+            path="/admin/login"
+            element={
+              <PublicLayout>
+                <AdminLoginPage />
+              </PublicLayout>
+            }
+          />
+          <Route
             path="/admin"
             element={
               <RequireAdmin>
@@ -348,6 +361,16 @@ export default function App() {
             }
           />
           <Route
+            path="/account/security"
+            element={
+              <RequireAuth>
+                <ActiveDashboardShell>
+                  <AccountSecurityPage />
+                </ActiveDashboardShell>
+              </RequireAuth>
+            }
+          />
+          <Route
             path="/messages"
             element={
               <RequireAuth>
@@ -374,6 +397,16 @@ export default function App() {
               <RequireAdmin>
                 <DashboardLayout mode="admin">
                   <AdminAnnouncementsPage />
+                </DashboardLayout>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/ai"
+            element={
+              <RequireAdmin>
+                <DashboardLayout mode="admin">
+                  <AdminAiPage />
                 </DashboardLayout>
               </RequireAdmin>
             }

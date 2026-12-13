@@ -11,6 +11,9 @@ public class HealthController : ControllerBase
     private readonly SqlConnectionFactory _factory;
     public HealthController(SqlConnectionFactory factory) => _factory = factory;
 
+    [HttpGet("live")]
+    public IActionResult Live() => Ok(new { status = "ok", timestampUtc = DateTimeOffset.UtcNow });
+
     [HttpGet("db")]
     public async Task<IActionResult> CheckDb()
     {
