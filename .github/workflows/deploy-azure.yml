@@ -81,26 +81,87 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-      - name: Update pre-existing Azure Container App (never runs SQL migrations or seeds)
+      - name: Create or update Azure Container App (never runs SQL migrations or seeds)
         env:
           ACA_NAME: ${{ vars.AZURE_CONTAINER_APP_NAME }}
           ACA_RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+          ACA_ENV: availync-prod-env
+          ACA_IMAGE: ghcr.io/${{ github.repository_owner }}/availync:${{ github.sha }}
+          ACA_IDENTITY: /subscriptions/${{ vars.AZURE_SUBSCRIPTION_ID }}/resourcegroups/${{ vars.AZURE_RESOURCE_GROUP }}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/availync-backend-identity
+          KV: https://availyncuzairkv2026.vault.azure.net/secrets
         run: |
-          if [ -n "${{ secrets.GHCR_TOKEN }}" ]; then
+          if ! az containerapp show --name "$ACA_NAME" --resource-group "$ACA_RG" >/dev/null 2>&1; then
+            az containerapp create \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --environment "$ACA_ENV" \
+              --image "$ACA_IMAGE" \
+              --ingress external \
+              --target-port 8080 \
+              --min-replicas 1 \
+              --max-replicas 1 \
+              --cpu 0.25 \
+              --memory 0.5Gi \
+              --user-assigned "$ACA_IDENTITY" \
+              --registry-server ghcr.io \
+              --registry-username "${{ github.actor }}" \
+              --registry-password "${{ secrets.GITHUB_TOKEN }}" \
+              --secrets \
+                sqlconnection="keyvaultref:$KV/SqlConnectionString,identityref:$ACA_IDENTITY" \
+                emailpassword="keyvaultref:$KV/Email--Password,identityref:$ACA_IDENTITY" \
+                emailuser="keyvaultref:$KV/Email--User,identityref:$ACA_IDENTITY" \
+                emailfrom="keyvaultref:$KV/Email--FromAddress,identityref:$ACA_IDENTITY" \
+                googleclientid="keyvaultref:$KV/Authentication--Google--ClientId,identityref:$ACA_IDENTITY" \
+                googleclientsecret="keyvaultref:$KV/Authentication--Google--ClientSecret,identityref:$ACA_IDENTITY" \
+                geminiapikey="keyvaultref:$KV/AI--Gemini--ApiKey,identityref:$ACA_IDENTITY" \
+                groqapikey="keyvaultref:$KV/AI--Groq--ApiKey,identityref:$ACA_IDENTITY" \
+                otppepper="keyvaultref:$KV/Otp--Pepper,identityref:$ACA_IDENTITY" \
+              --env-vars \
+                ASPNETCORE_ENVIRONMENT=Production \
+                ASPNETCORE_URLS=http://+:8080 \
+                Frontend__BaseUrl=https://availync.app \
+                Frontend__AllowedOrigins__0=https://availync.app \
+                AllowedHosts=availync.app \
+                Database__EnableStartupInitialization=false \
+                AdminSeed__EnableStartupProvisioning=false \
+                Email__Provider=Smtp \
+                Email__Host=smtp-relay.brevo.com \
+                Email__Port=587 \
+                Email__UseStartTls=true \
+                Email__FromName=Availync \
+                Authentication__RequireVerifiedEmailOtpOnRegister=true \
+                AI__PreferredProvider=Gemini \
+                AI__AutoFallbackEnabled=true \
+                AI__Gemini__Model=gemini-3.1-flash-lite \
+                AI__Groq__Model=openai/gpt-oss-120b \
+                AI__UsageStore__Mode=SqlServer \
+                Otp__StoreMode=SqlServer \
+                Routing__OsrmBaseUrl= \
+                DataProtection__BlobContainerUrl=https://availyncuzairstorage2026.blob.core.windows.net/dataprotection \
+                ConnectionStrings__DefaultConnection=secretref:sqlconnection \
+                Email__Password=secretref:emailpassword \
+                Email__User=secretref:emailuser \
+                Email__FromAddress=secretref:emailfrom \
+                Authentication__Google__ClientId=secretref:googleclientid \
+                Authentication__Google__ClientSecret=secretref:googleclientsecret \
+                AI__Gemini__ApiKey=secretref:geminiapikey \
+                AI__Groq__ApiKey=secretref:groqapikey \
+                Otp__Pepper=secretref:otppepper
+          else
             az containerapp registry set \
               --name "$ACA_NAME" \
               --resource-group "$ACA_RG" \
               --server ghcr.io \
               --username "${{ github.actor }}" \
-              --password "${{ secrets.GHCR_TOKEN }}"
+              --password "${{ secrets.GITHUB_TOKEN }}"
+
+            az containerapp ingress update \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --target-port 8080
+
+            az containerapp update \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --image "$ACA_IMAGE"
           fi
-
-          az containerapp ingress update \
-            --name "$ACA_NAME" \
-            --resource-group "$ACA_RG" \
-            --target-port 8080
-
-          az containerapp update \
-            --name "$ACA_NAME" \
-            --resource-group "$ACA_RG" \
-            --image "ghcr.io/${{ github.repository_owner }}/availync:${{ github.sha }}"
