@@ -1,5 +1,5 @@
-# Email delivery status
+# Email Delivery Status
 
-> **Disabled in the current integration phase.** The API does not register an email sender. Email/password registration, email confirmation, resend confirmation, and email password recovery return `410 Gone`. Use Google OAuth as documented in `frontend-integration-guide.md`.
+Email delivery is implemented through MailKit with Brevo SMTP as the intended production provider. SMTP configuration is validated at startup. Console and Disabled senders are development-only; production rejects Disabled email configuration and registration cannot report success when required verification email delivery fails.
 
-This guide is retained only as historical implementation notes. Do not configure SMTP or enable email sending as part of the current deployment. Email delivery can be revisited as a separate approved feature.
+See [AVAILYNC_COMPLETE_DOCUMENTATION.md](../AVAILYNC_COMPLETE_DOCUMENTATION.md) and [docs/EMAIL_AND_OTP_SETUP.md](EMAIL_AND_OTP_SETUP.md) for configuration and OTP behavior.

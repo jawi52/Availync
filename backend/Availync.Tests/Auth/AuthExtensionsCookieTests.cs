@@ -26,7 +26,10 @@ public sealed class AuthExtensionsCookieTests
         var services = new ServiceCollection();
         services.AddLogging();
         var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>())
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["DataProtection:BlobContainerUrl"] = "https://example.blob.core.windows.net/data-protection"
+            })
             .Build();
         services.AddSingleton<IConfiguration>(config);
         services.AddAvailyncAuth(config, new TestHostEnvironment(environmentName));

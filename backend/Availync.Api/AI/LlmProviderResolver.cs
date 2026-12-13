@@ -18,59 +18,119 @@ public sealed class LlmProviderResolver : ILlmProviderResolver
     };
 
     private readonly GeminiLlmProvider _gemini;
-    private readonly OllamaLlmProvider _ollama;
+    private readonly GroqLlmProvider _groq;
     private readonly IOptionsMonitor<AiOptions> _options;
+    private readonly IAiUsageTracker _usageTracker;
     private readonly ILogger<LlmProviderResolver> _logger;
 
     private readonly ConcurrentDictionary<string, DateTimeOffset> _inFlightRequests = new();
     private long _geminiBlockedUntilTicks;
+    private long _groqBlockedUntilTicks;
     private string? _lastGeminiFailureReason;
+    private string? _lastGroqFailureReason;
+
+    private string? _runtimePreferredProviderOverride;
+    private bool? _runtimeAutoFallbackOverride;
 
     public LlmProviderResolver(
         GeminiLlmProvider gemini,
-        OllamaLlmProvider ollama,
+        GroqLlmProvider groq,
         IOptionsMonitor<AiOptions> options,
+        IAiUsageTracker usageTracker,
         ILogger<LlmProviderResolver> logger)
     {
         _gemini = gemini;
-        _ollama = ollama;
+        _groq = groq;
         _options = options;
+        _usageTracker = usageTracker;
         _logger = logger;
+    }
+
+    public string EffectivePreferredProvider =>
+        _runtimePreferredProviderOverride ?? _options.CurrentValue.PreferredProvider;
+
+    public bool EffectiveAutoFallbackEnabled =>
+        _runtimeAutoFallbackOverride ?? _options.CurrentValue.AutoFallbackEnabled;
+
+    public void SetRuntimeRouting(string? preferredProvider, bool? autoFallbackEnabled)
+    {
+        if (!string.IsNullOrWhiteSpace(preferredProvider))
+        {
+            if (!preferredProvider.Equals("Gemini", StringComparison.OrdinalIgnoreCase) &&
+                !preferredProvider.Equals("Groq", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("Preferred provider must be 'Gemini' or 'Groq'.", nameof(preferredProvider));
+            }
+            _runtimePreferredProviderOverride = preferredProvider.Equals("Groq", StringComparison.OrdinalIgnoreCase)
+                ? "Groq"
+                : "Gemini";
+        }
+
+        if (autoFallbackEnabled.HasValue)
+        {
+            _runtimeAutoFallbackOverride = autoFallbackEnabled.Value;
+        }
     }
 
     public async Task<LlmChatResponse> CompleteChatAsync(LlmChatRequest request, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+        var estimatedTokens = Math.Max(16, (request.SystemPrompt.Length + request.Messages.Sum(m => m.Content.Length)) / 4 + (request.MaxOutputTokens ?? 512));
+        using var budgetLease = _usageTracker.ReserveBudget(estimatedTokens, out _);
+
         using var guard = AcquireRequestGuard(request.RequestId);
 
         var (primary, fallback, skipReason) = SelectProviders();
         try
         {
             var response = await primary.CompleteChatAsync(request, ct);
-            if (ReferenceEquals(primary, _gemini))
-            {
-                MarkGeminiHealthy();
-            }
+            MarkHealthy(primary);
+            bool usedAsFallback = !ReferenceEquals(primary, PreferredProviderInstance());
+            await budgetLease.CommitAsync(response.ProviderUsed, response.InputTokens, response.OutputTokens, usedAsFallback, request.AccountKey, ct);
+
             return response with
             {
-                FallbackUsed = !ReferenceEquals(primary, _gemini) && _gemini.IsConfigured,
+                FallbackUsed = usedAsFallback && PreferredProviderInstance().IsConfigured,
                 FallbackReason = skipReason
             };
         }
-        catch (LlmCallException ex) when (ex.IsRecoverableForFallback && fallback is not null)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            if (ReferenceEquals(primary, _gemini))
-            {
-                TripGeminiCircuit(ex.Message);
-            }
+            throw;
+        }
+        catch (LlmCallException ex) when (ex.IsRecoverableForFallback && fallback is not null && EffectiveAutoFallbackEnabled)
+        {
+            TripCircuit(primary, ex.Message);
+            _usageTracker.RecordFailure(primary.ProviderName);
             _logger.LogWarning("Primary LLM provider {Primary} failed ({Kind}): {Reason}. Falling back to {Fallback}.",
                 primary.ProviderName, ex.Kind, ex.Message, fallback.ProviderName);
 
-            var fbResponse = await fallback.CompleteChatAsync(request, ct);
-            return fbResponse with
+            try
             {
-                FallbackUsed = true,
-                FallbackReason = ex.Message
-            };
+                var fbResponse = await fallback.CompleteChatAsync(request, ct);
+                MarkHealthy(fallback);
+                await budgetLease.CommitAsync(fbResponse.ProviderUsed, fbResponse.InputTokens, fbResponse.OutputTokens, fallbackUsed: true, request.AccountKey, ct);
+                return fbResponse with
+                {
+                    FallbackUsed = true,
+                    FallbackReason = ex.Message
+                };
+            }
+            catch (LlmCallException fbEx)
+            {
+                TripCircuit(fallback, fbEx.Message);
+                _usageTracker.RecordFailure(fallback.ProviderName);
+                throw;
+            }
+        }
+        catch (LlmCallException ex)
+        {
+            if (ex.Kind is not LlmFailureKind.PolicyRejected and not LlmFailureKind.BudgetExceeded)
+            {
+                TripCircuit(primary, ex.Message);
+                _usageTracker.RecordFailure(primary.ProviderName);
+            }
+            throw;
         }
     }
 
@@ -78,84 +138,151 @@ public sealed class LlmProviderResolver : ILlmProviderResolver
         LlmStructuredRequest request,
         CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+        var estimatedTokens = Math.Max(16, (request.SystemPrompt.Length + request.UserPrompt.Length) / 4 + (request.MaxOutputTokens ?? 384));
+        using var budgetLease = _usageTracker.ReserveBudget(estimatedTokens, out _);
+
         using var guard = AcquireRequestGuard(request.RequestId);
 
         var (primary, fallback, skipReason) = SelectProviders();
         try
         {
-            var rawJson = await primary.CompleteJsonAsync(request, ct);
-            var parsed = ParseJsonWithRepair<T>(rawJson, primary.ProviderName);
-            if (ReferenceEquals(primary, _gemini))
-            {
-                MarkGeminiHealthy();
-            }
+            var jsonResult = await primary.CompleteJsonAsync(request, ct);
+            var parsed = ParseJsonWithRepair<T>(jsonResult.RawJson, primary.ProviderName);
+            MarkHealthy(primary);
+            bool usedAsFallback = !ReferenceEquals(primary, PreferredProviderInstance());
+            await budgetLease.CommitAsync(primary.ProviderName, jsonResult.InputTokens, jsonResult.OutputTokens, usedAsFallback, request.AccountKey, ct);
+
             return new LlmStructuredResponse<T>(
                 parsed,
-                rawJson,
+                jsonResult.RawJson,
                 primary.ProviderName,
                 primary.ModelName,
-                FallbackUsed: !ReferenceEquals(primary, _gemini) && _gemini.IsConfigured,
-                FallbackReason: skipReason);
+                FallbackUsed: usedAsFallback && PreferredProviderInstance().IsConfigured,
+                FallbackReason: skipReason,
+                InputTokens: jsonResult.InputTokens,
+                OutputTokens: jsonResult.OutputTokens);
         }
-        catch (LlmCallException ex) when (ex.IsRecoverableForFallback && fallback is not null)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            if (ReferenceEquals(primary, _gemini))
-            {
-                TripGeminiCircuit(ex.Message);
-            }
+            throw;
+        }
+        catch (LlmCallException ex) when (ex.IsRecoverableForFallback && fallback is not null && EffectiveAutoFallbackEnabled)
+        {
+            TripCircuit(primary, ex.Message);
+            _usageTracker.RecordFailure(primary.ProviderName);
             _logger.LogWarning("Primary LLM structured extraction {Primary} failed ({Kind}): {Reason}. Falling back to {Fallback}.",
                 primary.ProviderName, ex.Kind, ex.Message, fallback.ProviderName);
 
-            var rawJson = await fallback.CompleteJsonAsync(request, ct);
-            var parsed = ParseJsonWithRepair<T>(rawJson, fallback.ProviderName);
-            return new LlmStructuredResponse<T>(
-                parsed,
-                rawJson,
-                fallback.ProviderName,
-                fallback.ModelName,
-                FallbackUsed: true,
-                FallbackReason: ex.Message);
+            try
+            {
+                var jsonResult = await fallback.CompleteJsonAsync(request, ct);
+                var parsed = ParseJsonWithRepair<T>(jsonResult.RawJson, fallback.ProviderName);
+                MarkHealthy(fallback);
+                await budgetLease.CommitAsync(fallback.ProviderName, jsonResult.InputTokens, jsonResult.OutputTokens, fallbackUsed: true, request.AccountKey, ct);
+
+                return new LlmStructuredResponse<T>(
+                    parsed,
+                    jsonResult.RawJson,
+                    fallback.ProviderName,
+                    fallback.ModelName,
+                    FallbackUsed: true,
+                    FallbackReason: ex.Message,
+                    InputTokens: jsonResult.InputTokens,
+                    OutputTokens: jsonResult.OutputTokens);
+            }
+            catch (LlmCallException fbEx)
+            {
+                TripCircuit(fallback, fbEx.Message);
+                _usageTracker.RecordFailure(fallback.ProviderName);
+                throw;
+            }
+        }
+        catch (LlmCallException ex)
+        {
+            if (ex.Kind is not LlmFailureKind.PolicyRejected and not LlmFailureKind.BudgetExceeded)
+            {
+                TripCircuit(primary, ex.Message);
+                _usageTracker.RecordFailure(primary.ProviderName);
+            }
+            throw;
         }
     }
+
+    private ILlmProvider PreferredProviderInstance() =>
+        EffectivePreferredProvider.Equals("Groq", StringComparison.OrdinalIgnoreCase)
+            ? _groq
+            : _gemini;
 
     private (ILlmProvider Primary, ILlmProvider? Fallback, string? SkipReason) SelectProviders()
     {
-        var preferGemini = !_options.CurrentValue.PreferredProvider.Equals("Ollama", StringComparison.OrdinalIgnoreCase);
+        var preferGroq = EffectivePreferredProvider.Equals("Groq", StringComparison.OrdinalIgnoreCase);
+        var autoFallback = EffectiveAutoFallbackEnabled;
 
-        if (!preferGemini)
+        ILlmProvider preferred = preferGroq ? _groq : _gemini;
+        ILlmProvider secondary = preferGroq ? _gemini : _groq;
+
+        if (!preferred.IsConfigured)
         {
-            return (_ollama, _gemini.IsConfigured ? _gemini : null, "Configured to prefer local Ollama.");
+            if (autoFallback && secondary.IsConfigured)
+            {
+                return (secondary, null, $"{preferred.ProviderName} API key is not configured.");
+            }
+            return (preferred, autoFallback ? secondary : null, null);
         }
 
-        if (!_gemini.IsConfigured)
+        if (IsProviderInCooldown(preferred, out var cooldownReason) && autoFallback && secondary.IsConfigured && !IsProviderInCooldown(secondary, out _))
         {
-            return (_ollama, null, "Gemini API key is not configured.");
+            return (secondary, preferred, cooldownReason);
         }
 
-        var blockedUntilTicks = Interlocked.Read(ref _geminiBlockedUntilTicks);
-        if (blockedUntilTicks > DateTimeOffset.UtcNow.UtcTicks)
-        {
-            return (_ollama, _gemini, _lastGeminiFailureReason ?? "Gemini temporarily cooling down after a failure.");
-        }
-
-        return (_gemini, _ollama, null);
+        return (preferred, autoFallback ? secondary : null, null);
     }
 
-    private void TripGeminiCircuit(string reason)
+    private bool IsProviderInCooldown(ILlmProvider provider, out string? reason)
+    {
+        var nowTicks = DateTimeOffset.UtcNow.UtcTicks;
+        if (ReferenceEquals(provider, _gemini))
+        {
+            reason = _lastGeminiFailureReason ?? "Gemini temporarily cooling down after a failure.";
+            return Interlocked.Read(ref _geminiBlockedUntilTicks) > nowTicks;
+        }
+        reason = _lastGroqFailureReason ?? "Groq temporarily cooling down after a failure.";
+        return Interlocked.Read(ref _groqBlockedUntilTicks) > nowTicks;
+    }
+
+    private void TripCircuit(ILlmProvider provider, string reason)
     {
         var cooldown = Math.Clamp(_options.CurrentValue.CircuitBreakerSeconds, 10, 300);
         var until = DateTimeOffset.UtcNow.AddSeconds(cooldown).UtcTicks;
-        Interlocked.Exchange(ref _geminiBlockedUntilTicks, until);
-        _lastGeminiFailureReason = reason;
+        if (ReferenceEquals(provider, _gemini))
+        {
+            Interlocked.Exchange(ref _geminiBlockedUntilTicks, until);
+            _lastGeminiFailureReason = reason;
+        }
+        else
+        {
+            Interlocked.Exchange(ref _groqBlockedUntilTicks, until);
+            _lastGroqFailureReason = reason;
+        }
     }
 
-    private void MarkGeminiHealthy()
+    private void MarkHealthy(ILlmProvider provider)
     {
-        Interlocked.Exchange(ref _geminiBlockedUntilTicks, 0);
-        _lastGeminiFailureReason = null;
+        if (ReferenceEquals(provider, _gemini))
+        {
+            Interlocked.Exchange(ref _geminiBlockedUntilTicks, 0);
+            _lastGeminiFailureReason = null;
+        }
+        else
+        {
+            Interlocked.Exchange(ref _groqBlockedUntilTicks, 0);
+            _lastGroqFailureReason = null;
+        }
     }
 
     public bool IsGeminiInCooldown => Interlocked.Read(ref _geminiBlockedUntilTicks) > DateTimeOffset.UtcNow.UtcTicks;
+    public bool IsGroqInCooldown => Interlocked.Read(ref _groqBlockedUntilTicks) > DateTimeOffset.UtcNow.UtcTicks;
 
     private static T ParseJsonWithRepair<T>(string rawJson, string providerName)
     {
@@ -169,7 +296,6 @@ public sealed class LlmProviderResolver : ILlmProviderResolver
         }
         catch (JsonException ex)
         {
-            // Attempt minimal slice repair from first '{' to last '}'
             var firstBrace = cleaned.IndexOf('{');
             var lastBrace = cleaned.LastIndexOf('}');
             if (firstBrace >= 0 && lastBrace > firstBrace)
@@ -182,7 +308,6 @@ public sealed class LlmProviderResolver : ILlmProviderResolver
                 }
                 catch (JsonException)
                 {
-                    // Fall through to throw LlmCallException
                 }
             }
             throw new LlmCallException(providerName, LlmFailureKind.InvalidOutput, "Model produced invalid JSON.", ex);

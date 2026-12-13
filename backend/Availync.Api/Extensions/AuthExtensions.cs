@@ -1,4 +1,6 @@
 using System.Threading.RateLimiting;
+using Azure.Identity;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication;
 using Availync.Api.Auth;
 using Availync.Data;
@@ -184,6 +186,14 @@ public static class AuthExtensions
                     .AddRequirements(
                         new VerifiedActiveUserRequirement(),
                         new ActiveProviderRequirement()));
+
+            options.AddPolicy(
+                AuthPolicies.ProviderOnboarding,
+                policy => policy
+                    .RequireAuthenticatedUser()
+                    .AddRequirements(
+                        new VerifiedActiveUserRequirement(),
+                        new ProviderOnboardingRequirement()));
         });
 
         services.AddScoped<
@@ -198,11 +208,36 @@ public static class AuthExtensions
             IAuthorizationHandler,
             ActiveProviderHandler>();
 
+        services.AddScoped<
+            IAuthorizationHandler,
+            ProviderOnboardingHandler>();
+
         services.AddScoped<ICurrentUser, CurrentUser>();
         services.AddScoped<AccountService>();
         services.AddScoped<IProviderProfileRepository, ProviderProfileRepository>();
+        services.AddScoped<IAdminAuditService, AdminAuditService>();
+        services.AddDataProtection();
 
         services.AddHostedService<AdminSeedHostedService>();
+
+        var dataProtection = services.AddDataProtection();
+        if (environment.IsProduction())
+        {
+            var blobContainerUrl = configuration["DataProtection:BlobContainerUrl"];
+            if (!Uri.TryCreate(blobContainerUrl, UriKind.Absolute, out var blobUri))
+                throw new InvalidOperationException("Configure DataProtection:BlobContainerUrl with the Azure Blob container URL in production.");
+
+            var credential = new DefaultAzureCredential();
+            dataProtection.PersistKeysToAzureBlobStorage(blobUri, credential);
+
+            var keyVaultKeyUrl = configuration["DataProtection:KeyVaultKeyIdentifier"];
+            if (!string.IsNullOrWhiteSpace(keyVaultKeyUrl))
+            {
+                if (!Uri.TryCreate(keyVaultKeyUrl, UriKind.Absolute, out var keyVaultUri))
+                    throw new InvalidOperationException("DataProtection:KeyVaultKeyIdentifier must be an absolute Key Vault key URI.");
+                dataProtection.ProtectKeysWithAzureKeyVault(keyVaultUri, credential);
+            }
+        }
 
         return services;
     }
