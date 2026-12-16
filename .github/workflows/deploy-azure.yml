@@ -137,6 +137,7 @@ jobs:
                 Otp__StoreMode=SqlServer \
                 Routing__OsrmBaseUrl= \
                 DataProtection__BlobContainerUrl=https://availyncuzairstorage2026.blob.core.windows.net/dataprotection \
+                AZURE_CLIENT_ID=bb3a271e-9242-410d-b3a5-07b71c6a9718 \
                 ConnectionStrings__DefaultConnection=secretref:sqlconnection \
                 Email__Password=secretref:emailpassword \
                 Email__User=secretref:emailuser \
@@ -147,6 +148,11 @@ jobs:
                 AI__Groq__ApiKey=secretref:groqapikey \
                 Otp__Pepper=secretref:otppepper
           else
+            az containerapp identity assign \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --user-assigned "$ACA_IDENTITY"
+
             az containerapp secret set \
               --name "$ACA_NAME" \
               --resource-group "$ACA_RG" \
@@ -199,6 +205,7 @@ jobs:
                 Otp__StoreMode=SqlServer \
                 Routing__OsrmBaseUrl= \
                 DataProtection__BlobContainerUrl=https://availyncuzairstorage2026.blob.core.windows.net/dataprotection \
+                AZURE_CLIENT_ID=bb3a271e-9242-410d-b3a5-07b71c6a9718 \
                 ConnectionStrings__DefaultConnection=secretref:sqlconnection \
                 Email__Password=secretref:emailpassword \
                 Email__User=secretref:emailuser \

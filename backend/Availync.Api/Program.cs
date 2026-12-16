@@ -27,7 +27,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor |
         ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-    options.ForwardLimit = 1;
+    options.ForwardLimit = builder.Configuration.GetValue<int?>("ReverseProxy:ForwardLimit") ?? 2;
     foreach (var proxyAddress in trustedProxyAddresses)
     {
         if (!IPAddress.TryParse(proxyAddress, out var address))
@@ -40,6 +40,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
         foreach (var network in new[]
         {
             new { Address = IPAddress.Parse("10.0.0.0"), Prefix = 8 },
+            new { Address = IPAddress.Parse("100.64.0.0"), Prefix = 10 },
+            new { Address = IPAddress.Parse("169.254.0.0"), Prefix = 16 },
             new { Address = IPAddress.Parse("172.16.0.0"), Prefix = 12 },
             new { Address = IPAddress.Parse("192.168.0.0"), Prefix = 16 }
         })
@@ -173,6 +175,38 @@ await using (var activationConnection = activationConnectionFactory.Create())
 
 app.UseForwardedHeaders();
 
+app.UseExceptionHandler(exceptionApp =>
+{
+    exceptionApp.Run(async context =>
+    {
+        var exceptionFeature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+        if (exceptionFeature?.Error is not null)
+        {
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("Availync.GlobalExceptionHandler");
+            logger.LogError(
+                exceptionFeature.Error,
+                "Unhandled exception for {Method} {Path}. TraceId={TraceId}",
+                context.Request.Method,
+                context.Request.Path.Value,
+                context.TraceIdentifier);
+        }
+
+        if (context.Response.HasStarted)
+            return;
+
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        context.Response.ContentType = "application/problem+json";
+        await context.Response.WriteAsJsonAsync(new Microsoft.AspNetCore.Mvc.ProblemDetails
+        {
+            Status = StatusCodes.Status500InternalServerError,
+            Title = "An unexpected error occurred.",
+            Detail = "The server encountered an unexpected error. Please try again.",
+            Extensions = { ["traceId"] = context.TraceIdentifier }
+        });
+    });
+});
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
@@ -182,7 +216,12 @@ else
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+if (app.Environment.IsDevelopment() ||
+    !string.IsNullOrWhiteSpace(app.Configuration["HTTPS_PORTS"]) ||
+    app.Configuration.GetValue<int?>("HttpsRedirection:HttpsPort") is not null)
+{
+    app.UseHttpsRedirection();
+}
 
 app.UseDefaultFiles();
 app.UseStaticFiles();

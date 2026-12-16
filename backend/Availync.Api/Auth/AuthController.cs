@@ -366,7 +366,19 @@ public sealed class AuthController(
 
         if (requireEmailOtp)
         {
-            var otpOutcome = await IssueOtpAsync(user.Id, email, OtpPurpose.EmailVerification, HttpContext.RequestAborted);
+            OtpIssueOutcome otpOutcome;
+            try
+            {
+                otpOutcome = await IssueOtpAsync(user.Id, email, OtpPurpose.EmailVerification, HttpContext.RequestAborted);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                await users.DeleteAsync(user);
+                logger?.LogError(ex, "Registration OTP issuance failed for UserId={UserId}.", user.Id);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                    new { error = "Could not initialize email verification. Registration was not completed." });
+            }
+
             if (otpOutcome.Issued && !string.IsNullOrWhiteSpace(otpOutcome.Code))
             {
                 try
@@ -381,7 +393,7 @@ public sealed class AuthController(
                             otpOutcome.ExpiryMinutes),
                         deliveryTimeout.Token);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !HttpContext.RequestAborted.IsCancellationRequested)
                 {
                     await users.DeleteAsync(user);
                     logger?.LogWarning(ex, "Registration verification email could not be delivered for UserId={UserId}.", user.Id);
