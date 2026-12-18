@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo.jsx';
 import { ErrorBanner } from '../components/StateBanner.jsx';
@@ -50,10 +50,14 @@ export default function ProviderOnboardingPage() {
   const [basePrice, setBasePrice] = useState('2500');
   const [listingDescription, setListingDescription] = useState('');
 
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsError, setSkillsError] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [validationError, setValidationError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState(null);
+
+  const skillRequestRef = useRef(0);
 
   const loadReferenceData = () => {
     setLoadError(null);
@@ -102,19 +106,63 @@ export default function ProviderOnboardingPage() {
           setLoadError(err);
         }
       });
-  }, [isAuthenticated, areas]);
+
+    providersApi.getMyListings()
+      .then((listings) => {
+        if (!Array.isArray(listings) || listings.length === 0) return;
+        const listing = listings[0];
+        if (listing.categoryId) {
+          setSkills([]);
+          setSkillsError(null);
+          setSkillsLoading(true);
+          setCategoryId(String(listing.categoryId));
+        }
+        if (listing.title) setListingTitle(listing.title);
+        if (listing.description) setListingDescription(listing.description);
+        if (listing.priceModel) setPriceModel(listing.priceModel);
+        if (listing.priceAmount != null) setBasePrice(String(listing.priceAmount));
+        if (Array.isArray(listing.skills)) {
+          const savedCategoryId = listing.categoryId;
+          const savedSkillIds = listing.skills.map((skill) => Number(skill.id)).filter((id) => id > 0);
+          catalogueApi.getCategorySkills(savedCategoryId)
+            .then((categorySkills) => {
+              if (String(categoryId) && String(savedCategoryId) !== String(categoryId)) return;
+              const validIds = new Set((Array.isArray(categorySkills) ? categorySkills : []).map((skill) => skill.id));
+              setSelectedSkillIds(savedSkillIds.filter((id) => validIds.has(id)));
+            })
+            .catch(() => setSelectedSkillIds([]));
+        }
+      })
+      .catch((err) => {
+        if (err?.status !== 404) setLoadError(err);
+      });
+  }, [isAuthenticated, areas, categoryId]);
 
   useEffect(() => {
+    const requestId = ++skillRequestRef.current;
+
     if (!categoryId) {
       return;
     }
+
     catalogueApi
       .getCategorySkills(categoryId)
-      .then((data) => setSkills(Array.isArray(data) ? data : []))
+      .then((data) => {
+        if (skillRequestRef.current !== requestId) return;
+        setSkills(Array.isArray(data) ? data : []);
+      })
       .catch((err) => {
+        if (skillRequestRef.current !== requestId) return;
         setSkills([]);
-        setLoadError(err);
+        setSkillsError(err);
+      })
+      .finally(() => {
+        if (skillRequestRef.current === requestId) setSkillsLoading(false);
       });
+
+    return () => {
+      if (skillRequestRef.current === requestId) skillRequestRef.current += 1;
+    };
   }, [categoryId]);
 
   const handleUseLocation = () => {
@@ -153,6 +201,17 @@ export default function ProviderOnboardingPage() {
     if (targetStep === 2) {
       if (!categoryId) {
         setValidationError('Please select a service category.');
+        return false;
+      }
+      const validSkillIds = new Set(skills.map((skill) => skill.id));
+      const invalidSelection = selectedSkillIds.some((id) => !validSkillIds.has(id));
+      if (skillsLoading) {
+        setValidationError('Please wait until the category skills finish loading.');
+        return false;
+      }
+      if (invalidSelection) {
+        setValidationError('Your skill selection changed categories. Please choose skills again.');
+        setSelectedSkillIds([]);
         return false;
       }
       if (selectedSkillIds.length === 0) {
@@ -511,8 +570,11 @@ export default function ProviderOnboardingPage() {
                         className="form-select av-select av-select-pill"
                         value={categoryId}
                         onChange={(e) => {
-                          setCategoryId(e.target.value);
+                          setSkills([]);
+                          setSkillsError(null);
+                          setSkillsLoading(Boolean(e.target.value));
                           setSelectedSkillIds([]);
+                          setCategoryId(e.target.value);
                         }}
                       >
                         <option value="">Select your service category</option>
@@ -525,9 +587,18 @@ export default function ProviderOnboardingPage() {
                     </div>
 
                     <p className="small text-muted mb-1">
-                      Showing skills for {selectedCategoryName} only.
+                      {categoryId ? `Showing skills for ${selectedCategoryName} only.` : 'Select a category to load its skills.'}
                     </p>
 
+                    {skillsLoading ? (
+                      <div className="small text-muted" role="status">Loading skills...</div>
+                    ) : skillsError ? (
+                      <div className="alert alert-danger small mb-0">Could not load skills for this category. Try selecting the category again.</div>
+                    ) : !categoryId ? (
+                      <div className="small text-muted">Choose a service category to continue.</div>
+                    ) : skills.length === 0 ? (
+                      <div className="small text-muted">No skills are currently available for this category.</div>
+                    ) : (
                     <div className="d-flex flex-wrap gap-2">
                       {skills.map((sk) => {
                         const checked = selectedSkillIds.includes(sk.id);
@@ -556,6 +627,7 @@ export default function ProviderOnboardingPage() {
                         );
                       })}
                     </div>
+                    )}
                   </div>
                 )}
 

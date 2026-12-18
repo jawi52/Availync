@@ -373,8 +373,7 @@ public sealed class AuthController(
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !HttpContext.RequestAborted.IsCancellationRequested)
             {
-                await users.DeleteAsync(user);
-                logger?.LogError(ex, "Registration OTP issuance failed for UserId={UserId}.", user.Id);
+                logger?.LogError(ex, "Registration OTP issuance failed for UserId={UserId}. Account remains unverified for safe resend.", user.Id);
                 return StatusCode(StatusCodes.Status503ServiceUnavailable,
                     new { error = "Could not initialize email verification. Registration was not completed." });
             }
@@ -395,8 +394,7 @@ public sealed class AuthController(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !HttpContext.RequestAborted.IsCancellationRequested)
                 {
-                    await users.DeleteAsync(user);
-                    logger?.LogWarning(ex, "Registration verification email could not be delivered for UserId={UserId}.", user.Id);
+                    logger?.LogWarning(ex, "Registration verification email could not be delivered for UserId={UserId}. Account remains unverified for safe resend.", user.Id);
                     return StatusCode(StatusCodes.Status503ServiceUnavailable,
                         new { error = "Could not send verification email. Registration was not completed." });
                 }
