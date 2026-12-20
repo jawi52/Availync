@@ -104,7 +104,7 @@ jobs:
               --user-assigned "$ACA_IDENTITY" \
               --registry-server ghcr.io \
               --registry-username "${{ github.actor }}" \
-              --registry-password "${{ secrets.GITHUB_TOKEN }}" \
+              --registry-password "$(az keyvault secret show --vault-name availyncuzairkv2026 --name GHCR-Pull-Token --query value -o tsv)" \
               --secrets \
                 sqlconnection="keyvaultref:$KV/SqlConnectionString,identityref:$ACA_IDENTITY" \
                 emailpassword="keyvaultref:$KV/Email--Password,identityref:$ACA_IDENTITY" \
@@ -146,7 +146,9 @@ jobs:
                 AI__Gemini__ApiKey=secretref:geminiapikey \
                 AI__Groq__ApiKey=secretref:groqapikey \
                 Otp__Pepper=secretref:otppepper
+            az containerapp secret set --name "$ACA_NAME" --resource-group "$ACA_RG" --secrets "ghcrio-uzairumar1029-creator=keyvaultref:$KV/GHCR-Pull-Token,identityref:$ACA_IDENTITY"
           else
+
             az containerapp secret set \
               --name "$ACA_NAME" \
               --resource-group "$ACA_RG" \
@@ -159,14 +161,8 @@ jobs:
                 googleclientsecret="keyvaultref:$KV/Authentication--Google--ClientSecret,identityref:$ACA_IDENTITY" \
                 geminiapikey="keyvaultref:$KV/AI--Gemini--ApiKey,identityref:$ACA_IDENTITY" \
                 groqapikey="keyvaultref:$KV/AI--Groq--ApiKey,identityref:$ACA_IDENTITY" \
-                otppepper="keyvaultref:$KV/Otp--Pepper,identityref:$ACA_IDENTITY"
-
-            az containerapp registry set \
-              --name "$ACA_NAME" \
-              --resource-group "$ACA_RG" \
-              --server ghcr.io \
-              --username "${{ github.actor }}" \
-              --password "${{ secrets.GITHUB_TOKEN }}"
+                otppepper="keyvaultref:$KV/Otp--Pepper,identityref:$ACA_IDENTITY" \
+                ghcrio-uzairumar1029-creator="keyvaultref:$KV/GHCR-Pull-Token,identityref:$ACA_IDENTITY"
 
             az containerapp ingress update \
               --name "$ACA_NAME" \
