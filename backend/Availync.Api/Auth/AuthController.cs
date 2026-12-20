@@ -41,7 +41,7 @@ public sealed class AuthController(
         if (string.IsNullOrWhiteSpace(returnOrigin) || !allowedOrigins.Contains(returnOrigin, StringComparer.OrdinalIgnoreCase))
             return BadRequest(new { error = "invalid_return_origin", message = "This application address is not allowed to receive the sign-in response." });
 
-        var properties = new AuthenticationProperties { RedirectUri = Url.ActionLink(nameof(GoogleCallback)) };
+        var properties = signInManager.ConfigureExternalAuthenticationProperties(GoogleDefaults.AuthenticationScheme, Url.ActionLink(nameof(GoogleCallback)));
         properties.Items["availync:terms-accepted"] = acceptTerms ? "true" : "false";
         properties.Items["availync:terms-version"] = NormalizeTermsVersion(termsVersion);
         properties.Items["availync:return-origin"] = returnOrigin;
@@ -62,10 +62,7 @@ public sealed class AuthController(
         if (string.IsNullOrWhiteSpace(returnOrigin) || !allowedOrigins.Contains(returnOrigin, StringComparer.OrdinalIgnoreCase))
             return BadRequest(new { error = "invalid_return_origin", message = "This application address is not allowed to receive the sign-in response." });
 
-        var properties = new AuthenticationProperties
-        {
-            RedirectUri = Url.ActionLink(nameof(GoogleCallback))
-        };
+        var properties = signInManager.ConfigureExternalAuthenticationProperties(GoogleDefaults.AuthenticationScheme, Url.ActionLink(nameof(GoogleCallback)));
         properties.Items["availync:terms-accepted"] = "true";
         properties.Items["availync:terms-version"] = NormalizeTermsVersion(request.TermsVersion);
         properties.Items["availync:return-origin"] = returnOrigin;
