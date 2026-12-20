@@ -125,9 +125,9 @@ public sealed class SqlAiUsageStore(
                 COALESCE(SUM(CASE WHEN utc_day = @UtcDay THEN input_tokens + output_tokens ELSE 0 END), 0) AS DailyTokens,
                 COALESCE(SUM(estimated_cost_usd), 0) AS MonthlyCostUsd,
                 COALESCE(SUM(CASE WHEN utc_day = @UtcDay THEN estimated_cost_usd ELSE 0 END), 0) AS DailyCostUsd,
-                COALESCE(SUM(CASE WHEN estimated_cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS MissingMonthlyCostCount,
-                COALESCE(SUM(CASE WHEN utc_day = @UtcDay AND estimated_cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS MissingDailyCostCount,
-                COALESCE(SUM(CASE WHEN fallback_used = 1 THEN 1 ELSE 0 END), 0) AS Fallbacks
+                CAST(COALESCE(SUM(CASE WHEN estimated_cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS BIGINT) AS MissingMonthlyCostCount,
+                CAST(COALESCE(SUM(CASE WHEN utc_day = @UtcDay AND estimated_cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS BIGINT) AS MissingDailyCostCount,
+                CAST(COALESCE(SUM(CASE WHEN fallback_used = 1 THEN 1 ELSE 0 END), 0) AS BIGINT) AS Fallbacks
             FROM dbo.AiUsageLedger
             WHERE utc_month = @UtcMonth
             GROUP BY provider_name;
