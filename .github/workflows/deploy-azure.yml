@@ -25,6 +25,7 @@ jobs:
   validate-and-deploy:
     if: ${{ inputs.confirm_deploy == 'DEPLOY' }}
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -87,7 +88,7 @@ jobs:
           ACA_ENV: availync-prod-env
           ACA_IMAGE: ghcr.io/${{ github.repository_owner }}/availync:${{ github.sha }}
           ACA_IDENTITY: /subscriptions/${{ vars.AZURE_SUBSCRIPTION_ID }}/resourcegroups/${{ vars.AZURE_RESOURCE_GROUP }}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/availync-backend-identity
-          KV: https://availyncuzairkv2026.vault.azure.net/secrets
+          KV: https://availync-prod-kv-9262.vault.azure.net/secrets
         run: |
           if ! az containerapp show --name "$ACA_NAME" --resource-group "$ACA_RG" >/dev/null 2>&1; then
             az containerapp create \
@@ -103,8 +104,8 @@ jobs:
               --memory 0.5Gi \
               --user-assigned "$ACA_IDENTITY" \
               --registry-server ghcr.io \
-              --registry-username "${{ github.actor }}" \
-              --registry-password "$(az keyvault secret show --vault-name availyncuzairkv2026 --name GHCR-Pull-Token --query value -o tsv)" \
+              --registry-username "uzairumar1029-creator" \
+              --registry-password "$(az keyvault secret show --vault-name availync-prod-kv-9262 --name GHCR-Pull-Token --query value -o tsv)" \
               --secrets \
                 sqlconnection="keyvaultref:$KV/SqlConnectionString,identityref:$ACA_IDENTITY" \
                 emailpassword="keyvaultref:$KV/Email--Password,identityref:$ACA_IDENTITY" \
@@ -136,7 +137,8 @@ jobs:
                 AI__UsageStore__Mode=SqlServer \
                 Otp__StoreMode=SqlServer \
                 Routing__OsrmBaseUrl= \
-                DataProtection__BlobContainerUrl=https://availyncuzairstorage2026.blob.core.windows.net/dataprotection \
+                DataProtection__BlobContainerUrl=https://availyncprodsa9262.blob.core.windows.net/dataprotection \
+                AZURE_CLIENT_ID=b71fc2c5-5e51-40e3-b82b-d14960ef2b7b \
                 ConnectionStrings__DefaultConnection=secretref:sqlconnection \
                 Email__Password=secretref:emailpassword \
                 Email__User=secretref:emailuser \
@@ -148,6 +150,10 @@ jobs:
                 Otp__Pepper=secretref:otppepper
             az containerapp secret set --name "$ACA_NAME" --resource-group "$ACA_RG" --secrets "ghcrio-uzairumar1029-creator=keyvaultref:$KV/GHCR-Pull-Token,identityref:$ACA_IDENTITY"
           else
+            az containerapp identity assign \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --user-assigned "$ACA_IDENTITY"
 
             az containerapp secret set \
               --name "$ACA_NAME" \
@@ -164,6 +170,15 @@ jobs:
                 otppepper="keyvaultref:$KV/Otp--Pepper,identityref:$ACA_IDENTITY" \
                 ghcrio-uzairumar1029-creator="keyvaultref:$KV/GHCR-Pull-Token,identityref:$ACA_IDENTITY"
 
+            GHCR_TOKEN="$(az keyvault secret show --vault-name availync-prod-kv-9262 --name GHCR-Pull-Token --query value -o tsv)"
+            if [ -z "$GHCR_TOKEN" ]; then echo "::error::GHCR token could not be retrieved from Key Vault"; exit 1; fi
+            az containerapp registry set \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --server ghcr.io \
+              --username "uzairumar1029-creator" \
+              --password "$GHCR_TOKEN"
+            unset GHCR_TOKEN
             az containerapp ingress update \
               --name "$ACA_NAME" \
               --resource-group "$ACA_RG" \
@@ -194,7 +209,8 @@ jobs:
                 AI__UsageStore__Mode=SqlServer \
                 Otp__StoreMode=SqlServer \
                 Routing__OsrmBaseUrl= \
-                DataProtection__BlobContainerUrl=https://availyncuzairstorage2026.blob.core.windows.net/dataprotection \
+                DataProtection__BlobContainerUrl=https://availyncprodsa9262.blob.core.windows.net/dataprotection \
+                AZURE_CLIENT_ID=b71fc2c5-5e51-40e3-b82b-d14960ef2b7b \
                 ConnectionStrings__DefaultConnection=secretref:sqlconnection \
                 Email__Password=secretref:emailpassword \
                 Email__User=secretref:emailuser \
@@ -205,3 +221,39 @@ jobs:
                 AI__Groq__ApiKey=secretref:groqapikey \
                 Otp__Pepper=secretref:otppepper
           fi
+
+      - name: Verify Container App revision readiness and health
+        env:
+          ACA_NAME: ${{ vars.AZURE_CONTAINER_APP_NAME }}
+          ACA_RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          REV_NAME="$(az containerapp show --name "$ACA_NAME" --resource-group "$ACA_RG" --query "properties.latestRevisionName" -o tsv)"
+          if [ -z "$REV_NAME" ]; then echo "::error::Could not determine latest revision name"; exit 1; fi
+          echo "Waiting for revision $REV_NAME..."
+
+          for i in $(seq 1 24); do
+            STATE_JSON="$(az containerapp revision show --name "$ACA_NAME" --resource-group "$ACA_RG" --revision "$REV_NAME" --query "{prov:properties.provisioningState,health:properties.healthState,fqdn:properties.fqdn}" -o json)"
+            PROV="$(echo "$STATE_JSON" | jq -r '.prov // ""')"
+            HEALTH="$(echo "$STATE_JSON" | jq -r '.health // ""')"
+            REV_FQDN="$(echo "$STATE_JSON" | jq -r '.fqdn // ""')"
+            echo "Attempt $i: provisioningState=$PROV healthState=$HEALTH"
+            if [ "$PROV" = "Provisioned" ] && { [ "$HEALTH" = "Healthy" ] || [ "$HEALTH" = "None" ]; }; then
+              break
+            fi
+            if [ "$PROV" = "Failed" ] || [ "$HEALTH" = "Unhealthy" ]; then
+              echo "::error::Revision $REV_NAME failed (prov=$PROV, health=$HEALTH)"
+              exit 1
+            fi
+            sleep 5
+          done
+
+          if [ "$PROV" != "Provisioned" ] || { [ "$HEALTH" != "Healthy" ] && [ "$HEALTH" != "None" ]; }; then
+            echo "::error::Revision $REV_NAME did not become ready (prov=$PROV, health=$HEALTH)"
+            exit 1
+          fi
+
+          curl --fail --silent --show-error "https://$REV_FQDN/api/health/live"
+          echo ""
+          DB_CODE="$(curl -s -o /dev/null -w "%{http_code}" "https://$REV_FQDN/api/health/db")"
+          echo "Database health endpoint status: HTTP $DB_CODE"
+          az containerapp ingress traffic show --name "$ACA_NAME" --resource-group "$ACA_RG" -o table
