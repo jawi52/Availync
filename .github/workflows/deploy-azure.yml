@@ -88,8 +88,38 @@ jobs:
           ACA_ENV: availync-prod-env
           ACA_IMAGE: ghcr.io/${{ github.repository_owner }}/availync:${{ github.sha }}
           ACA_IDENTITY: /subscriptions/${{ vars.AZURE_SUBSCRIPTION_ID }}/resourcegroups/${{ vars.AZURE_RESOURCE_GROUP }}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/availync-backend-identity
-          KV: https://availync-prod-kv-9262.vault.azure.net/secrets
+          KV_NAME: availync-prod-kv-9262
         run: |
+          set +x
+          cleanup_secrets() {
+            unset KV_SQL_CONN KV_EMAIL_PASS KV_EMAIL_USER KV_EMAIL_FROM KV_GOOGLE_ID KV_GOOGLE_SECRET KV_GEMINI_KEY KV_GROQ_KEY KV_OTP_PEPPER GHCR_TOKEN
+          }
+          trap cleanup_secrets EXIT
+
+          fetch_kv_secret() {
+            local out_var="$1"
+            local secret_name="$2"
+            local val
+            val="$(az keyvault secret show --vault-name "$KV_NAME" --name "$secret_name" --query value -o tsv)"
+            if [ -z "$val" ]; then
+              echo "::error::Required Key Vault secret '$secret_name' is empty or could not be retrieved"
+              exit 1
+            fi
+            echo "::add-mask::$val"
+            printf -v "$out_var" '%s' "$val"
+          }
+
+          fetch_kv_secret KV_SQL_CONN "SqlConnectionString"
+          fetch_kv_secret KV_EMAIL_PASS "Email--Password"
+          fetch_kv_secret KV_EMAIL_USER "Email--User"
+          fetch_kv_secret KV_EMAIL_FROM "Email--FromAddress"
+          fetch_kv_secret KV_GOOGLE_ID "Authentication--Google--ClientId"
+          fetch_kv_secret KV_GOOGLE_SECRET "Authentication--Google--ClientSecret"
+          fetch_kv_secret KV_GEMINI_KEY "AI--Gemini--ApiKey"
+          fetch_kv_secret KV_GROQ_KEY "AI--Groq--ApiKey"
+          fetch_kv_secret KV_OTP_PEPPER "Otp--Pepper"
+          fetch_kv_secret GHCR_TOKEN "GHCR-Pull-Token"
+
           if ! az containerapp show --name "$ACA_NAME" --resource-group "$ACA_RG" >/dev/null 2>&1; then
             az containerapp create \
               --name "$ACA_NAME" \
@@ -105,17 +135,17 @@ jobs:
               --user-assigned "$ACA_IDENTITY" \
               --registry-server ghcr.io \
               --registry-username "uzairumar1029-creator" \
-              --registry-password "$(az keyvault secret show --vault-name availync-prod-kv-9262 --name GHCR-Pull-Token --query value -o tsv)" \
+              --registry-password "$GHCR_TOKEN" \
               --secrets \
-                sqlconnection="keyvaultref:$KV/SqlConnectionString,identityref:$ACA_IDENTITY" \
-                emailpassword="keyvaultref:$KV/Email--Password,identityref:$ACA_IDENTITY" \
-                emailuser="keyvaultref:$KV/Email--User,identityref:$ACA_IDENTITY" \
-                emailfrom="keyvaultref:$KV/Email--FromAddress,identityref:$ACA_IDENTITY" \
-                googleclientid="keyvaultref:$KV/Authentication--Google--ClientId,identityref:$ACA_IDENTITY" \
-                googleclientsecret="keyvaultref:$KV/Authentication--Google--ClientSecret,identityref:$ACA_IDENTITY" \
-                geminiapikey="keyvaultref:$KV/AI--Gemini--ApiKey,identityref:$ACA_IDENTITY" \
-                groqapikey="keyvaultref:$KV/AI--Groq--ApiKey,identityref:$ACA_IDENTITY" \
-                otppepper="keyvaultref:$KV/Otp--Pepper,identityref:$ACA_IDENTITY" \
+                sqlconnection="$KV_SQL_CONN" \
+                emailpassword="$KV_EMAIL_PASS" \
+                emailuser="$KV_EMAIL_USER" \
+                emailfrom="$KV_EMAIL_FROM" \
+                googleclientid="$KV_GOOGLE_ID" \
+                googleclientsecret="$KV_GOOGLE_SECRET" \
+                geminiapikey="$KV_GEMINI_KEY" \
+                groqapikey="$KV_GROQ_KEY" \
+                otppepper="$KV_OTP_PEPPER" \
               --env-vars \
                 ASPNETCORE_ENVIRONMENT=Production \
                 ASPNETCORE_URLS=http://+:8080 \
@@ -148,7 +178,6 @@ jobs:
                 AI__Gemini__ApiKey=secretref:geminiapikey \
                 AI__Groq__ApiKey=secretref:groqapikey \
                 Otp__Pepper=secretref:otppepper
-            az containerapp secret set --name "$ACA_NAME" --resource-group "$ACA_RG" --secrets "ghcrio-uzairumar1029-creator=keyvaultref:$KV/GHCR-Pull-Token,identityref:$ACA_IDENTITY"
           else
             az containerapp identity assign \
               --name "$ACA_NAME" \
@@ -159,26 +188,22 @@ jobs:
               --name "$ACA_NAME" \
               --resource-group "$ACA_RG" \
               --secrets \
-                sqlconnection="keyvaultref:$KV/SqlConnectionString,identityref:$ACA_IDENTITY" \
-                emailpassword="keyvaultref:$KV/Email--Password,identityref:$ACA_IDENTITY" \
-                emailuser="keyvaultref:$KV/Email--User,identityref:$ACA_IDENTITY" \
-                emailfrom="keyvaultref:$KV/Email--FromAddress,identityref:$ACA_IDENTITY" \
-                googleclientid="keyvaultref:$KV/Authentication--Google--ClientId,identityref:$ACA_IDENTITY" \
-                googleclientsecret="keyvaultref:$KV/Authentication--Google--ClientSecret,identityref:$ACA_IDENTITY" \
-                geminiapikey="keyvaultref:$KV/AI--Gemini--ApiKey,identityref:$ACA_IDENTITY" \
-                groqapikey="keyvaultref:$KV/AI--Groq--ApiKey,identityref:$ACA_IDENTITY" \
-                otppepper="keyvaultref:$KV/Otp--Pepper,identityref:$ACA_IDENTITY" \
-                ghcrio-uzairumar1029-creator="keyvaultref:$KV/GHCR-Pull-Token,identityref:$ACA_IDENTITY"
+                sqlconnection="$KV_SQL_CONN" \
+                emailpassword="$KV_EMAIL_PASS" \
+                emailuser="$KV_EMAIL_USER" \
+                emailfrom="$KV_EMAIL_FROM" \
+                googleclientid="$KV_GOOGLE_ID" \
+                googleclientsecret="$KV_GOOGLE_SECRET" \
+                geminiapikey="$KV_GEMINI_KEY" \
+                groqapikey="$KV_GROQ_KEY" \
+                otppepper="$KV_OTP_PEPPER"
 
-            GHCR_TOKEN="$(az keyvault secret show --vault-name availync-prod-kv-9262 --name GHCR-Pull-Token --query value -o tsv)"
-            if [ -z "$GHCR_TOKEN" ]; then echo "::error::GHCR token could not be retrieved from Key Vault"; exit 1; fi
             az containerapp registry set \
               --name "$ACA_NAME" \
               --resource-group "$ACA_RG" \
               --server ghcr.io \
               --username "uzairumar1029-creator" \
               --password "$GHCR_TOKEN"
-            unset GHCR_TOKEN
             az containerapp ingress update \
               --name "$ACA_NAME" \
               --resource-group "$ACA_RG" \
@@ -221,6 +246,7 @@ jobs:
                 AI__Groq__ApiKey=secretref:groqapikey \
                 Otp__Pepper=secretref:otppepper
           fi
+          cleanup_secrets
 
       - name: Verify Container App revision readiness and health
         env:
