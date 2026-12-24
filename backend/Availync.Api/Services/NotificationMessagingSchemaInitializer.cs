@@ -19,6 +19,7 @@ public static class NotificationMessagingSchemaInitializer
                  AND OBJECT_ID(N'dbo.JobDestinationSnapshots', N'U') IS NOT NULL
                  AND OBJECT_ID(N'dbo.AdminAnnouncements', N'U') IS NOT NULL
                  AND OBJECT_ID(N'dbo.AdminAuditLogs', N'U') IS NOT NULL
+                 AND OBJECT_ID(N'dbo.UserConsentLogs', N'U') IS NOT NULL
                 THEN 1 ELSE 0 END;
             """;
 
@@ -338,6 +339,19 @@ public static class NotificationMessagingSchemaInitializer
                     CONSTRAINT PK_AdminAuditLogs PRIMARY KEY (audit_id),
                     CONSTRAINT FK_AdminAuditLogs_Admin FOREIGN KEY (admin_user_id) REFERENCES AspNetUsers (Id)
                 );
+            END;
+            IF OBJECT_ID(N'dbo.UserConsentLogs', N'U') IS NULL
+            BEGIN
+                CREATE TABLE UserConsentLogs (
+                    consent_id      BIGINT IDENTITY(1,1) NOT NULL,
+                    user_id         INT                  NOT NULL,
+                    terms_version   VARCHAR(32)          NOT NULL,
+                    consent_source  VARCHAR(40)          NOT NULL,
+                    accepted_at_utc DATETIME2(3)         NOT NULL DEFAULT SYSUTCDATETIME(),
+                    CONSTRAINT PK_UserConsentLogs PRIMARY KEY (consent_id),
+                    CONSTRAINT FK_UserConsentLogs_User FOREIGN KEY (user_id) REFERENCES AspNetUsers (Id)
+                );
+                CREATE INDEX IX_UserConsentLogs_user_accepted ON UserConsentLogs (user_id, accepted_at_utc DESC, consent_id DESC);
             END;
             """
         ];

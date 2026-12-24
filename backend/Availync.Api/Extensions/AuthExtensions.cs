@@ -1,4 +1,8 @@
 using System.Threading.RateLimiting;
+using Azure.Core;
+using Azure.Identity;
+using Azure.Storage.Blobs;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication;
 using Availync.Api.Auth;
 using Availync.Data;
@@ -184,6 +188,14 @@ public static class AuthExtensions
                     .AddRequirements(
                         new VerifiedActiveUserRequirement(),
                         new ActiveProviderRequirement()));
+
+            options.AddPolicy(
+                AuthPolicies.ProviderOnboarding,
+                policy => policy
+                    .RequireAuthenticatedUser()
+                    .AddRequirements(
+                        new VerifiedActiveUserRequirement(),
+                        new ProviderOnboardingRequirement()));
         });
 
         services.AddScoped<
@@ -198,12 +210,63 @@ public static class AuthExtensions
             IAuthorizationHandler,
             ActiveProviderHandler>();
 
+        services.AddScoped<
+            IAuthorizationHandler,
+            ProviderOnboardingHandler>();
+
         services.AddScoped<ICurrentUser, CurrentUser>();
         services.AddScoped<AccountService>();
         services.AddScoped<IProviderProfileRepository, ProviderProfileRepository>();
-
+        services.AddScoped<IAdminAuditService, AdminAuditService>();
         services.AddHostedService<AdminSeedHostedService>();
 
+        var dataProtection = services.AddDataProtection()
+            .SetApplicationName("Availync");
+        if (environment.IsProduction())
+        {
+            var blobContainerUrl = configuration["DataProtection:BlobContainerUrl"];
+            if (!Uri.TryCreate(blobContainerUrl, UriKind.Absolute, out var blobUri))
+                throw new InvalidOperationException("Configure DataProtection:BlobContainerUrl with the Azure Blob container URL in production.");
+
+            var managedIdentityClientId = configuration["AZURE_CLIENT_ID"]
+                ?? Environment.GetEnvironmentVariable("AZURE_CLIENT_ID");
+            var credentialOptions = new DefaultAzureCredentialOptions();
+            if (!string.IsNullOrWhiteSpace(managedIdentityClientId))
+                credentialOptions.ManagedIdentityClientId = managedIdentityClientId;
+
+            var credential = new DefaultAzureCredential(credentialOptions);
+            var blobClient = ResolveDataProtectionBlobClient(blobUri, credential);
+            dataProtection.PersistKeysToAzureBlobStorage(blobClient);
+
+            var keyVaultKeyUrl = configuration["DataProtection:KeyVaultKeyIdentifier"];
+            if (!string.IsNullOrWhiteSpace(keyVaultKeyUrl))
+            {
+                if (!Uri.TryCreate(keyVaultKeyUrl, UriKind.Absolute, out var keyVaultUri))
+                    throw new InvalidOperationException("DataProtection:KeyVaultKeyIdentifier must be an absolute Key Vault key URI.");
+                dataProtection.ProtectKeysWithAzureKeyVault(keyVaultUri, credential);
+            }
+        }
+
         return services;
+    }
+
+    /// <summary>
+    /// Resolves a BlobClient targeting a concrete XML key-ring blob inside the configured container.
+    /// Container-only URLs (e.g. https://account.blob.core.windows.net/dataprotection) are mapped to
+    /// .../dataprotection/keys.xml so container-scoped RBAC permissions match the blob request.
+    /// </summary>
+    public static BlobClient ResolveDataProtectionBlobClient(Uri configuredUri, TokenCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(configuredUri);
+        ArgumentNullException.ThrowIfNull(credential);
+
+        var segments = configuredUri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length <= 1)
+        {
+            var containerClient = new BlobContainerClient(configuredUri, credential);
+            return containerClient.GetBlobClient("keys.xml");
+        }
+
+        return new BlobClient(configuredUri, credential);
     }
 }

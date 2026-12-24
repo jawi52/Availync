@@ -238,8 +238,14 @@ public class NotificationsAndMessagingIntegrationTests : IAsyncLifetime
         Assert.Equal(1, await _notifications.GetUnreadCountAsync(CustomerId));
 
         // Outbox claim + retry + failure tracking
-        var batch = await _notifications.ClaimPendingOutboxBatchAsync(10);
-        var item = Assert.Single(batch, b => b.NotificationId == id1.Value);
+        OutboxDispatchItem? item = null;
+        for (int attempt = 0; attempt < 40 && item is null; attempt++)
+        {
+            var batch = await _notifications.ClaimPendingOutboxBatchAsync(200);
+            item = batch.SingleOrDefault(b => b.NotificationId == id1.Value);
+            if (batch.Count == 0) break;
+        }
+        Assert.NotNull(item);
 
         await _notifications.MarkOutboxRetryOrFailedAsync(item.OutboxId, currentRetryCount: 0, maxRetries: 2, "Transient Hub failure");
         await _notifications.MarkOutboxDeliveredAsync(item.OutboxId); // no-op when not Processing

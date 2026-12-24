@@ -18,6 +18,7 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
   const [summary, setSummary] = useState(null);
   const [engineHealth, setEngineHealth] = useState(null);
   const [reviews, setReviews] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState(null);
@@ -26,14 +27,16 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
     setLoading(true);
     setError(null);
     try {
-      const [dash, eng, revs] = await Promise.all([
+      const [dash, eng, revs, logs] = await Promise.all([
         marketplaceApi.getAdminDashboard(),
         searchApi.getEngineHealth().catch(() => null),
         adminApi.getReviews({ page: 1, pageSize: 20 }).catch(() => ({ items: [] })),
+        adminApi.getAuditLogs(1, 15).catch(() => ({ items: [] })),
       ]);
       setSummary(dash);
       setEngineHealth(eng);
       setReviews(revs?.items || []);
+      setAuditLogs(logs?.items || []);
     } catch (err) {
       setError(err);
     } finally {
@@ -313,7 +316,7 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
               </div>
 
               {/* Row 3: Reviews Moderation Preview */}
-              <div className="av-card p-4">
+              <div className="av-card p-4 mb-4">
                 <div className="d-flex align-items-center justify-content-between mb-3">
                   <h2 className="h6 fw-bold mb-0" style={{ color: 'var(--av-dark)' }}>
                     Recent reviews to moderate
@@ -351,6 +354,41 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
                         </button>
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Row 4: Admin Audit Log */}
+              <div className="av-card p-4">
+                <h2 className="h6 fw-bold mb-3" style={{ color: 'var(--av-dark)' }}>
+                  Recent Admin Audit Log
+                </h2>
+                {auditLogs.length === 0 ? (
+                  <p className="small text-muted mb-0">No audit entries recorded yet.</p>
+                ) : (
+                  <div className="table-responsive">
+                    <table className="table table-sm align-middle mb-0 small">
+                      <thead>
+                        <tr className="text-muted">
+                          <th>Action</th>
+                          <th>Target</th>
+                          <th>Summary</th>
+                          <th>Admin #</th>
+                          <th>Time (UTC)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {auditLogs.slice(0, 10).map((log) => (
+                          <tr key={log.auditId}>
+                            <td className="fw-semibold">{log.actionType}</td>
+                            <td>{log.entityType}{log.entityId ? ` #${log.entityId}` : ''}</td>
+                            <td className="text-muted">{log.summary}</td>
+                            <td>#{log.adminUserId}</td>
+                            <td className="text-muted">{String(log.createdAtUtc || '').replace('T', ' ').slice(0, 19)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </div>

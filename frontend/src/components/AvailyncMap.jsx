@@ -1,19 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
-import * as maplibregl from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
+import { useEffect, useRef, useState } from "react";
+import * as maplibregl from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 
-const OPENFREEMAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const OSM_FALLBACK_STYLE = {
   version: 8,
   sources: {
     osm: {
-      type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      type: "raster",
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
       tileSize: 256,
-      attribution: '© OpenStreetMap contributors',
+      attribution: "© OpenStreetMap contributors",
     },
   },
-  layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
+  layers: [{ id: "osm", type: "raster", source: "osm" }],
 };
 
 export default function AvailyncMap({
@@ -32,6 +32,8 @@ export default function AvailyncMap({
   const markersRef = useRef([]);
   const destMarkerRef = useRef(null);
   const liveMarkerRef = useRef(null);
+  const fallbackRequestedRef = useRef(false);
+  const mapErrorHandlerRef = useRef(null);
   const [mapError, setMapError] = useState(null);
 
   useEffect(() => {
@@ -47,25 +49,38 @@ export default function AvailyncMap({
         attributionControl: true,
       });
 
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+      map.addControl(
+        new maplibregl.NavigationControl({ showCompass: false }),
+        "top-right",
+      );
 
-      map.on('error', () => {
-        if (map && map.getStyle()?.name !== 'osm-fallback') {
-          try {
-            map.setStyle(OSM_FALLBACK_STYLE);
-          } catch {
-            // ignore fallback errors
-          }
+      mapErrorHandlerRef.current = () => {
+        if (fallbackRequestedRef.current) return;
+        fallbackRequestedRef.current = true;
+        try {
+          map.setStyle(OSM_FALLBACK_STYLE);
+          setMapError(null);
+        } catch {
+          setMapError(
+            "The map is temporarily unavailable. Provider results remain available.",
+          );
         }
-      });
+      };
+      map.on("error", mapErrorHandlerRef.current);
 
       mapRef.current = map;
     } catch {
-      queueMicrotask(() => setMapError('Interactive map requires WebGL support in your browser.'));
+      queueMicrotask(() =>
+        setMapError("Interactive map requires WebGL support in your browser."),
+      );
       return undefined;
     }
 
     return () => {
+      if (mapErrorHandlerRef.current) {
+        map.off("error", mapErrorHandlerRef.current);
+        mapErrorHandlerRef.current = null;
+      }
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
       if (destMarkerRef.current) destMarkerRef.current.remove();
@@ -93,9 +108,9 @@ export default function AvailyncMap({
       });
     };
 
-    map.on('click', handleClick);
+    map.on("click", handleClick);
     return () => {
-      map.off('click', handleClick);
+      map.off("click", handleClick);
     };
   }, [onSelectDestination]);
 
@@ -109,12 +124,12 @@ export default function AvailyncMap({
     }
 
     if (destinationPin?.lat != null && destinationPin?.lng != null) {
-      destMarkerRef.current = new maplibregl.Marker({ color: '#5BBB7B' })
+      destMarkerRef.current = new maplibregl.Marker({ color: "#5BBB7B" })
         .setLngLat([destinationPin.lng, destinationPin.lat])
         .setPopup(
           new maplibregl.Popup({ offset: 18 }).setText(
-            destinationPin.label || 'Confirmed service destination'
-          )
+            destinationPin.label || "Confirmed service destination",
+          ),
         )
         .addTo(map);
     }
@@ -129,9 +144,13 @@ export default function AvailyncMap({
 
     markers.forEach((item) => {
       if (item.lat == null || item.lng == null) return;
-      const marker = new maplibregl.Marker({ color: '#1F4B3F' })
+      const marker = new maplibregl.Marker({ color: "#1F4B3F" })
         .setLngLat([item.lng, item.lat])
-        .setPopup(new maplibregl.Popup({ offset: 18 }).setText(item.title || 'Provider'))
+        .setPopup(
+          new maplibregl.Popup({ offset: 18 }).setText(
+            item.title || "Provider",
+          ),
+        )
         .addTo(map);
       markersRef.current.push(marker);
     });
@@ -142,32 +161,32 @@ export default function AvailyncMap({
     if (!map) return;
 
     const applyRoute = () => {
-      if (map.getLayer('av-route-line')) map.removeLayer('av-route-line');
-      if (map.getSource('av-route')) map.removeSource('av-route');
+      if (map.getLayer("av-route-line")) map.removeLayer("av-route-line");
+      if (map.getSource("av-route")) map.removeSource("av-route");
 
       if (!routeGeometry) return;
 
-      map.addSource('av-route', {
-        type: 'geojson',
+      map.addSource("av-route", {
+        type: "geojson",
         data: {
-          type: 'Feature',
+          type: "Feature",
           properties: {},
           geometry: routeGeometry,
         },
       });
       map.addLayer({
-        id: 'av-route-line',
-        type: 'line',
-        source: 'av-route',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#1F4B3F', 'line-width': 4 },
+        id: "av-route-line",
+        type: "line",
+        source: "av-route",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#1F4B3F", "line-width": 4 },
       });
     };
 
     if (map.isStyleLoaded()) {
       applyRoute();
     } else {
-      map.once('load', applyRoute);
+      map.once("load", applyRoute);
     }
   }, [routeGeometry]);
 
@@ -177,9 +196,9 @@ export default function AvailyncMap({
 
     if (livePosition?.lat != null && livePosition?.lng != null) {
       if (!liveMarkerRef.current) {
-        const el = document.createElement('div');
-        el.className = 'av-live-gps-dot';
-        el.title = 'Your live GPS position';
+        const el = document.createElement("div");
+        el.className = "av-live-gps-dot";
+        el.title = "Your live GPS position";
         liveMarkerRef.current = new maplibregl.Marker({ element: el })
           .setLngLat([livePosition.lng, livePosition.lat])
           .addTo(map);
@@ -192,7 +211,9 @@ export default function AvailyncMap({
           center: [livePosition.lng, livePosition.lat],
           zoom: 16,
           pitch: 42,
-          bearing: Number.isFinite(livePosition.heading) ? livePosition.heading : 0,
+          bearing: Number.isFinite(livePosition.heading)
+            ? livePosition.heading
+            : 0,
           duration: 700,
         });
       }
@@ -214,11 +235,14 @@ export default function AvailyncMap({
   }
 
   return (
-    <div className="position-relative rounded-4 overflow-hidden border" style={{ borderColor: 'var(--av-border)' }}>
-      <div ref={containerRef} style={{ width: '100%', height }} />
+    <div
+      className="position-relative rounded-4 overflow-hidden border"
+      style={{ borderColor: "var(--av-border)" }}
+    >
+      <div ref={containerRef} style={{ width: "100%", height }} />
       <div
         className="px-2 py-1 small bg-white bg-opacity-75 position-absolute bottom-0 start-0"
-        style={{ fontSize: '0.7rem', color: 'var(--av-muted)' }}
+        style={{ fontSize: "0.7rem", color: "var(--av-muted)" }}
       >
         Map tiles © OpenFreeMap / © OpenStreetMap contributors
       </div>

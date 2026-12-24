@@ -1,85 +1,65 @@
-# Authentication API (Google OAuth phase)
+# Availync Authentication, Role Provisioning & Admin Security API
 
-All routes are under `/api/auth`. Browser authentication uses ASP.NET Core Identity cookies. Email/password registration, email confirmation, resend confirmation, and email password recovery are intentionally disabled; they return `410 Gone`. No email sender is registered.
+All routes live under `/api/auth` (standard users & providers) and `/api/admin/auth` / `/api/admin/users` (administrators). Browser authentication uses ASP.NET Core Identity cookies (`availync.auth`) protected by antiforgery tokens (`availync.csrf` + `X-XSRF-TOKEN`).
 
-## Active routes
+---
+
+## 1. Public & Authenticated Customer/Provider Routes (`/api/auth`)
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/auth/google/start?returnOrigin=<exact-allowed-origin>` | Starts Google OAuth after validating the requested frontend origin against `Frontend:AllowedOrigins` |
-| POST | `/api/auth/google` | JSON-based legacy start endpoint; requires `{ "acceptTerms": true, "returnOrigin": "<exact-allowed-origin>" }` |
-| GET | `/api/auth/google-callback` | Completes account creation/sign-in and redirects to the exact allowlisted frontend origin captured before OAuth |
-| GET | `/api/auth/csrf` | Issues an antiforgery request token |
-| GET | `/api/auth/me` | Returns authenticated user, roles, and provider-profile flag |
-| POST | `/api/auth/logout` | Signs out; requires the antiforgery token in `X-XSRF-TOKEN` |
+| GET | `/api/auth/csrf` | Issues an antiforgery cookie and request token (`requestToken`, `headerName`). |
+| POST | `/api/auth/register` | Creates an email/password `Customer` account (`acceptTerms: true` required, min 10-char password). When `Authentication:RequireVerifiedEmailOtpOnRegister=true`, issues a 6-digit email verification OTP (`verificationRequired: true`) and activates upon verification; otherwise signs in and emails Welcome. Rolls back on role assignment failure. |
+| POST | `/api/auth/otp/verify-email` | Verifies the 6-digit email verification OTP, confirms email, signs user in, and dispatches Welcome email. |
+| POST | `/api/auth/otp/resend-verification` | Anti-enumeration resend endpoint (`202 Accepted`) with 60s cooldown for active unverified accounts. |
+| POST | `/api/auth/otp/login/request` | Requests a passwordless 6-digit login OTP for confirmed non-Admin accounts (`202 Accepted`, anti-enumeration). |
+| POST | `/api/auth/otp/login/verify` | Verifies single-use login OTP (locking on repeated failures, blocking Admin accounts with `403 admin_portal_required`), signs in, and sends security login alert. |
+| POST | `/api/auth/login` | Email/password sign-in with lockout (`403 email_verification_required` if unconfirmed; `403 admin_portal_required` for Admins) and security alert dispatch. |
+| POST | `/api/auth/email/change-request` | Authenticated request verifying current password (if set) and emailing a 6-digit OTP to the proposed new email address. |
+| POST | `/api/auth/email/change-confirm` | Verifies the `EmailChange` OTP, updates email/username/security stamp, refreshes cookie, and alerts the previous email address. |
+| GET | `/api/auth/google/start?returnOrigin=...&acceptTerms=...` | Starts Google OAuth challenge after exact `Frontend:AllowedOrigins` validation (`acceptTerms` defaults to `false`). |
+| POST | `/api/auth/google` | JSON start endpoint for Google OAuth; requires `acceptTerms: true` and an exact allowed `returnOrigin`. |
+| GET | `/api/auth/google-callback` | Verifies authoritative Google email & explicit terms acceptance, links existing Google login, prevents unauthenticated account takeover on existing emails (`account_exists_link_required`), blocks Admin login (`admin_portal_required`), assigns `Customer` role on new accounts, records consent version in `UserConsentLogs` (when present), sends Welcome or login alert email, and signs in. |
+| GET | `/api/auth/me` | Returns authenticated user ID, name, email, roles, `hasProviderProfile`, `hasPassword`, `twoFactorEnabled`, `termsAcceptedAtUtc`, `acceptedTermsVersion`, `currentTermsVersion`, and `requiresTermsAcceptance`. Enforces `amr=mfa` if user holds `Admin`. |
+| POST | `/api/auth/set-password` | Allows Google-only authenticated users to set an Availync password so both sign-in methods work, and sends password-updated confirmation email. |
+| POST | `/api/auth/accept-terms` | Records explicit re-acceptance of `AuthConstants.CurrentTermsVersion` (`2026-12`). |
+| POST | `/api/auth/logout` | Signs out current session cleanly. |
 
-## Google account behavior
+Password recovery endpoints live under `PasswordResetController` (`POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `POST /api/auth/password-reset/otp`), issuing both a reset link and a 6-digit OTP via `IAvailyncEmailService` (`Smtp` with MailKit STARTTLS for Brevo, `Console` in dev, or `Disabled`), and sending a password-updated confirmation email upon completion.
 
-New Google accounts require a verified Google email and are created as active, email-confirmed `Customer` users. A Google external-login key is stored in the existing ASP.NET Identity login table. Existing accounts with the same email are not silently linked; callback status `account_exists_link_required` is returned. A secure authenticated account-linking workflow is not included in this phase.
+---
 
-Set `Authentication__Google__ClientId` and `Authentication__Google__ClientSecret` through environment variables or a secret manager. For a split user/admin deployment, configure exact entries in `Frontend__AllowedOrigins__0`, `Frontend__AllowedOrigins__1`, and so on. The browser supplies its own origin to `/api/auth/google/start`; the API accepts it only when it exactly matches this allowlist. Register the API callback URI `https://<API hostname>/api/auth/google-callback` in Google Cloud Console. For apps on separate subdomains of the same domain, set `Authentication__CookieDomain` to the shared parent domain (for example `.availync.com`) so the HttpOnly authentication cookie is sent to the API from both frontends.
+## 2. Provider Onboarding & Activation Authorization
 
-## Disabled email routes
+- **`AuthPolicies.ProviderOnboarding`**: requires a verified active user AND a non-suspended `ProviderProfiles` row (`Draft` or `Active`). Used by profile setup, listing creation (`ProviderListingsController`), portfolio, and availability configuration (`AvailabilityController`) so Draft providers can finish onboarding without circular authorization blockers.
+- **`AuthPolicies.Provider`**: requires `Active` provider status (`provider_profiles.profile_status = 'Active'`), enforced on active marketplace operations such as submitting offers (`OffersController`) and starting/completing jobs (`JobsController`).
 
-These routes return `410 Gone` with a message to use Google sign-in:
+---
 
-- `POST /api/auth/register`
-- `POST /api/auth/login`
-- `POST /api/auth/confirm-email`
-- `POST /api/auth/resend-confirmation`
-- `POST /api/auth/forgot-password`
-- `POST /api/auth/reset-password`
+## 3. Controlled Role & Admin Provisioning (No Silent Startup Writes)
 
-## Cookies and antiforgery
+Automatic startup database writes are disabled by default (`Database:EnableStartupInitialization = false`, `AdminSeed:EnableStartupProvisioning = false`):
 
-Call `GET /api/auth/csrf` with credentials before unsafe requests, then submit the returned `requestToken` in the header named by `headerName` (currently `X-XSRF-TOKEN`). Include browser credentials for API calls that use the authentication cookie. Production requires HTTPS; application and antiforgery cookies are Secure, HttpOnly, and SameSite=None. The application cookie can use the optional `Authentication:CookieDomain` setting for a deliberate shared-subdomain deployment. Local development uses SameSite=Lax and request-sensitive Secure settings for localhost.
+1. **Fresh installation role provisioning:** Execute reviewed script `db/schema/011_controlled_role_provisioning.sql` once to idempotently insert `Customer`, `Provider`, and `Admin` rows into `AspNetRoles`. Existing users and roles are never modified.
+2. **Initial Administrator provisioning:** Never happens via ordinary email registration, email matching, or Google OAuth. Provision an initial administrator only through explicit offline DBA tooling or a one-time controlled startup flag (`AdminSeed:EnableStartupProvisioning=true` paired with `AdminSeed:Email` and `AdminSeed:InitialPassword`) in a controlled environment. Matching an existing non-admin email refuses automatic elevation.
+3. **Provider role assignment:** Saving a valid provider profile via `POST /api/provider/profile` assigns the `Provider` role and fails explicitly if `AspNetRoles` has not been provisioned.
 
-## Admin user management
+---
 
-The `Admin` role is created at startup. To bootstrap an administrator under Google-only authentication, set `AdminSeed__Email` to the exact Gmail or Google Workspace email intended to receive admin access. A verified Google sign-in from that exact address receives the `Admin` role; an existing active account at that address can be linked during this explicit bootstrap. Do not expose or let users modify this setting. There is no local password-based admin login in this phase.
+## 4. Dedicated Administrator Portal & Mandatory TOTP MFA (`/admin/login`)
 
-All routes below require the `Admin` authorization policy.
+- `POST /api/admin/auth/login` verifies password (with lockout on failures), checks `Admin` role (returning `403 forbidden_not_admin` and recording `AdminAuditLogs` for ordinary users/providers), and requires TOTP MFA:
+  - First-time Admin: returns `mfa_setup_required` + 10-minute `DataProtection` `setupToken` to complete `/api/admin/auth/mfa/setup` & `/mfa/confirm`, which issues 10 single-use recovery codes and grants `amr=mfa`.
+  - Enrolled Admin: issues short-lived 2FA pending cookie and requires `POST /api/admin/auth/mfa/verify` (6-digit TOTP or single-use recovery code).
+- **`AuthPolicies.Admin` (`LiveAdminHandler`)** verifies live `IsActive`, `EmailConfirmed`, `IsInRoleAsync("Admin")`, `GetTwoFactorEnabledAsync == true`, AND session claim `amr=mfa` on every admin request (`/api/admin/users`, `/api/admin/reviews/{id}/visibility`, `/api/admin/announcements`, `/api/admin/ai/*`, `/api/admin/audit-logs`).
 
-### List users
+---
 
-`GET /api/admin/users`
+## 5. Cookies & Antiforgery Configuration
 
-Query parameters:
-
-| Parameter | Default | Behavior |
-|---|---:|---|
-| `page` | 1 | Values below 1 are normalized to 1. |
-| `pageSize` | 20 | Normalized to 1–100. |
-| `search` | — | Optional substring search across display name and email; maximum 100 characters. |
-| `isActive` | — | Optional `true`/`false` filter. |
-| `emailConfirmed` | — | Optional `true`/`false` filter. |
-
-Results are ordered by creation time descending, then user ID descending. The response includes only fields needed for administration; it does not expose password hashes, security stamps, or other Identity internals.
-
-Example response:
-
-```json
-{
-  "items": [
-    {
-      "id": 123,
-      "displayName": "Example User",
-      "email": "person@example.com",
-      "roles": ["Customer"],
-      "isActive": true,
-      "emailConfirmed": true,
-      "createdAtUtc": "2026-01-01T12:00:00Z"
-    }
-  ],
-  "totalCount": 1,
-  "page": 1,
-  "pageSize": 20
-}
-```
-
-### Deactivate and reactivate
-
-- `POST /api/admin/users/{id}/deactivate`
-- `POST /api/admin/users/{id}/reactivate`
-
-Both return `204 No Content` on success and `404 Not Found` when the account cannot be found or updated.
+- Call `GET /api/auth/csrf` before state-changing requests and send `X-XSRF-TOKEN`.
+- Production enforces `Secure = Always`, `HttpOnly = true`, and `SameSite = None` (configurable `Authentication:CookieDomain` for cross-subdomain hosting). Development uses `SameSite=Lax` and `SameAsRequest`.
+- Configure Google OAuth using `.NET User Secrets` locally or Azure Key Vault / ACA secret references in production:
+  - `Authentication:Google:ClientId` (`Authentication__Google__ClientId`)
+  - `Authentication:Google:ClientSecret` (`Authentication__Google__ClientSecret`)
+  - `Frontend:BaseUrl` / `Frontend:AllowedOrigins:0`

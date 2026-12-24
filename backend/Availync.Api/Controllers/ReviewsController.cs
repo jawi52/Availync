@@ -15,17 +15,20 @@ public sealed class ReviewsController : ControllerBase
     private readonly ICurrentUser _currentUser;
     private readonly IProviderIndexRefresher _providerIndexRefresher;
     private readonly INotificationRepository? _notifications;
+    private readonly IAdminAuditService? _auditService;
 
     public ReviewsController(
         IReviewsRepository reviews,
         ICurrentUser currentUser,
         IProviderIndexRefresher providerIndexRefresher,
-        INotificationRepository? notifications = null)
+        INotificationRepository? notifications = null,
+        IAdminAuditService? auditService = null)
     {
         _reviews = reviews;
         _currentUser = currentUser;
         _providerIndexRefresher = providerIndexRefresher;
         _notifications = notifications;
+        _auditService = auditService;
     }
 
     public sealed record SubmitReviewRequest(
@@ -199,6 +202,17 @@ public sealed class ReviewsController : ControllerBase
                 RelatedEntityType: "Review",
                 RelatedEntityId: reviewId,
                 IsEssential: true), ct);
+        }
+
+        if (_auditService is not null)
+        {
+            await _auditService.LogAsync(
+                _currentUser.RequireUserId(),
+                request.Visible ? "ReviewRestored" : "ReviewHidden",
+                "Review",
+                reviewId,
+                $"Set review #{reviewId} visibility to {(request.Visible ? "Visible" : "Hidden")}.",
+                ct);
         }
 
         return Ok(result);

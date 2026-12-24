@@ -9,14 +9,21 @@ export default defineConfig({
   preserveOutput: 'always',
   reporter: [['list']],
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5173',
     viewport: { width: 1280, height: 800 },
-    video: 'on',
+    video: 'off',
     screenshot: 'only-on-failure',
     trace: 'off',
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? {}
+      : process.platform === 'win32'
+        ? { channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL || 'msedge' }
+        : {}),
     launchOptions: {
-      executablePath: 'C:\\Users\\hamma\\AppData\\Local\\ms-playwright\\chromium-1243\\chrome-win64\\chrome.exe',
-      slowMo: 150,
+      ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+        : {}),
+      slowMo: 50,
     },
   },
 });

@@ -9,7 +9,18 @@
 *.user
 *.userosscache
 *.sln.docstates
-*.env
+
+# Local environment and credential files
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+*.pfx
+*.p12
+credentials*.json
+secrets*.json
 
 # User-specific files (MonoDevelop/Xamarin Studio)
 *.userprefs
@@ -426,4 +437,10 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+# Environment and local credential files (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+*keys*.txt
+Availync keys..txt
 backend/Availync.Api/appsettings.Development.json

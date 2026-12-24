@@ -27,10 +27,16 @@ export default function RegisterPage() {
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [verificationStep, setVerificationStep] = useState(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [infoMessage, setInfoMessage] = useState(null);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
+    setInfoMessage(null);
 
     if (!displayName.trim()) {
       setError('Full name is required.');
@@ -51,19 +57,62 @@ export default function RegisterPage() {
 
     setLoading(true);
     try {
-      await authApi.register({
+      const res = await authApi.register({
         displayName: displayName.trim(),
         email: email.trim(),
         password,
         confirmPassword,
         acceptTerms,
       });
+      if (res?.verificationRequired) {
+        setVerificationStep({
+          email: email.trim(),
+          expiresInMinutes: res.expiresInMinutes || 5,
+        });
+        setInfoMessage(res.message || 'Enter the 6-digit verification code sent to your email.');
+        return;
+      }
       await refreshUser();
       navigate('/customer/dashboard');
     } catch (err) {
       setError(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    if (!verificationStep) return;
+    setError(null);
+    setInfoMessage(null);
+    setVerifying(true);
+    try {
+      await authApi.verifyEmailOtp({
+        email: verificationStep.email,
+        code: otpCode.trim(),
+      });
+      await refreshUser();
+      navigate('/customer/dashboard');
+    } catch (err) {
+      setError(err);
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (!verificationStep) return;
+    setError(null);
+    setInfoMessage(null);
+    setResending(true);
+    try {
+      const res = await authApi.resendVerificationOtp(verificationStep.email);
+      setInfoMessage(res?.message || 'A fresh verification code has been sent to your email.');
+    } catch (err) {
+      setError(err);
+    } finally {
+      setResending(false);
     }
   };
 
@@ -79,14 +128,73 @@ export default function RegisterPage() {
       >
         <div className="text-center mb-4">
           <h1 className="h3 fw-bold mb-1" style={{ color: 'var(--av-dark)' }}>
-            Sign up
+            {verificationStep ? 'Verify your email' : 'Sign up'}
           </h1>
           <p className="small mb-0" style={{ color: 'var(--av-muted)' }}>
-            Sign up to continue
+            {verificationStep
+              ? `Enter the 6-digit code sent to ${verificationStep.email} (expires in ${verificationStep.expiresInMinutes} min).`
+              : 'Sign up to continue'}
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="d-flex flex-column gap-3">
+        {verificationStep ? (
+          <form onSubmit={handleVerifyOtp} className="d-flex flex-column gap-3">
+            {infoMessage && (
+              <div className="alert alert-success py-2 small mb-0" role="status">
+                {infoMessage}
+              </div>
+            )}
+            <input
+              id="reg-otp-code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              required
+              className="av-input av-input-pill text-center fw-bold fs-5"
+              style={{ letterSpacing: '0.35em' }}
+              placeholder="000000"
+              aria-label="6-digit verification code"
+              value={otpCode}
+              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            />
+            <ErrorBanner error={error} />
+            <button
+              type="submit"
+              disabled={verifying || otpCode.length !== 6}
+              className="av-btn av-btn-aubergine av-btn-press w-100"
+              style={{ borderRadius: '8px', padding: '0.72rem 1.25rem' }}
+            >
+              {verifying ? 'Verifying...' : 'Verify & activate account'}
+            </button>
+            <div className="d-flex justify-content-between align-items-center small">
+              <button
+                type="button"
+                onClick={handleResendOtp}
+                disabled={resending}
+                className="btn btn-link btn-sm px-0 text-decoration-underline fw-semibold"
+                style={{ color: 'var(--av-aubergine)' }}
+              >
+                {resending ? 'Resending...' : 'Resend verification code'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerificationStep(null);
+                  setOtpCode('');
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                className="btn btn-link btn-sm px-0 text-muted"
+              >
+                Use different email
+              </button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <form onSubmit={handleSubmit} className="d-flex flex-column gap-3">
           <div>
             <input
               id="reg-name"
@@ -164,6 +272,7 @@ export default function RegisterPage() {
 
           <label className="d-flex align-items-start gap-2 small text-muted mt-1" style={{ cursor: 'pointer' }}>
             <input
+              id="reg-terms"
               type="checkbox"
               className="form-check-input mt-1 flex-shrink-0"
               style={{ accentColor: 'var(--av-aubergine)' }}
@@ -193,13 +302,22 @@ export default function RegisterPage() {
 
         <button
           type="button"
-          onClick={() => authApi.googleSignIn()}
+          onClick={() => {
+            setError(null);
+            if (!acceptTerms) {
+              setError('Please accept the Terms of Service before continuing with Google.');
+              return;
+            }
+            authApi.googleSignIn({ acceptTerms: true });
+          }}
           className="av-btn av-btn-outline av-btn-press w-100 d-flex align-items-center justify-content-center gap-2"
           style={{ borderRadius: '8px', borderColor: 'var(--av-border-strong)', color: 'var(--av-aubergine)' }}
         >
           <GoogleIcon />
-          <span>Google</span>
+          <span>Continue with Google</span>
         </button>
+          </>
+        )}
       </div>
 
       <div className="text-center small text-muted mt-3">

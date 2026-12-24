@@ -1,5 +1,8 @@
+using Availync.Api.Email;
 using Availync.Api.Hubs;
+using Availync.Data;
 using Availync.Data.Notifications;
+using Dapper;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Availync.Api.Services;
@@ -56,6 +59,9 @@ public sealed class NotificationOutboxWorker : BackgroundService
     {
         using var scope = _scopeFactory.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<INotificationRepository>();
+        var emailService = scope.ServiceProvider.GetService<IAvailyncEmailService>();
+        var dbFactory = scope.ServiceProvider.GetService<ISqlConnectionFactory>();
+        var config = scope.ServiceProvider.GetService<IConfiguration>();
 
         var batch = await repo.ClaimPendingOutboxBatchAsync(50, ct);
         if (batch.Count == 0)
@@ -82,6 +88,7 @@ public sealed class NotificationOutboxWorker : BackgroundService
                         item.CreatedAtUtc
                     }, ct);
 
+                await TrySendTransactionalNotificationEmailAsync(item, emailService, dbFactory, config, ct);
                 await repo.MarkOutboxDeliveredAsync(item.OutboxId, ct);
             }
             catch (Exception ex)
@@ -101,4 +108,100 @@ public sealed class NotificationOutboxWorker : BackgroundService
 
         return batch.Count;
     }
+
+    private async Task TrySendTransactionalNotificationEmailAsync(
+        OutboxDispatchItem item,
+        IAvailyncEmailService? emailService,
+        ISqlConnectionFactory? dbFactory,
+        IConfiguration? config,
+        CancellationToken ct)
+    {
+        // Never send emails for chat messages (NewMessage) or low-value noise
+        if (emailService is null || !emailService.IsDeliveryEnabled || dbFactory is null || !ShouldSendEmailForEvent(item.EventType))
+            return;
+
+        try
+        {
+            await using var conn = dbFactory.Create();
+            await conn.OpenAsync(ct);
+
+            var recipient = await conn.QuerySingleOrDefaultAsync<RecipientRow>(new CommandDefinition(
+                """
+                SELECT Email, DisplayName, EmailConfirmed, IsActive
+                FROM AspNetUsers
+                WHERE Id = @UserId;
+                """,
+                new { UserId = item.RecipientUserId },
+                cancellationToken: ct));
+
+            if (recipient is null || !recipient.IsActive || !recipient.EmailConfirmed || string.IsNullOrWhiteSpace(recipient.Email))
+                return;
+
+            var baseUrl = config?["Frontend:BaseUrl"]?.TrimEnd('/')
+                ?? config?.GetSection("Frontend:AllowedOrigins").Get<string[]>()?.FirstOrDefault()?.TrimEnd('/')
+                ?? "https://availync.app";
+
+            var (categoryLabel, actionPath) = MapCategoryAndRoute(item.EventType);
+            var content = AvailyncEmailTemplates.BuildMarketplaceNotificationEmail(
+                recipient.DisplayName ?? recipient.Email,
+                categoryLabel,
+                item.Title,
+                item.Description,
+                $"{baseUrl}{actionPath}");
+
+            await emailService.SendTemplatedAsync(recipient.Email, content, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Never let SMTP transient errors fail in-app notification delivery or marketplace flows
+            _logger.LogWarning(ex,
+                "Non-blocking transactional email failure for NotificationId={NotificationId}, Event={EventType}.",
+                item.NotificationId, item.EventType);
+        }
+    }
+
+    public static bool ShouldSendEmailForEvent(string eventType) =>
+        eventType is
+            NotificationEventTypes.RequestCreated or
+            NotificationEventTypes.NewRequestOpportunity or
+            NotificationEventTypes.RequestCancelled or
+            NotificationEventTypes.OfferReceived or
+            NotificationEventTypes.CounterOfferReceived or
+            NotificationEventTypes.OfferAccepted or
+            NotificationEventTypes.OfferRejected or
+            NotificationEventTypes.OfferWithdrawn or
+            NotificationEventTypes.JobCreated or
+            NotificationEventTypes.JobStarted or
+            NotificationEventTypes.JobCompleted or
+            NotificationEventTypes.JobCancelled or
+            NotificationEventTypes.AccountSuspended or
+            NotificationEventTypes.AccountReactivated or
+            NotificationEventTypes.ProviderStatusChanged or
+            NotificationEventTypes.ReviewModerated or
+            NotificationEventTypes.ConversationReported or
+            NotificationEventTypes.ConversationReportConfirmed or
+            "AdminAnnouncement";
+
+    private static (string CategoryLabel, string ActionPath) MapCategoryAndRoute(string eventType) =>
+        eventType switch
+        {
+            NotificationEventTypes.RequestCreated or NotificationEventTypes.RequestCancelled
+                => ("Service Request", "/customer/requests"),
+            NotificationEventTypes.NewRequestOpportunity
+                => ("New Service Opportunity", "/provider/requests"),
+            NotificationEventTypes.OfferReceived or NotificationEventTypes.CounterOfferReceived
+                or NotificationEventTypes.OfferAccepted or NotificationEventTypes.OfferRejected
+                or NotificationEventTypes.OfferWithdrawn
+                => ("Offer Update", "/customer/requests"),
+            NotificationEventTypes.JobCreated or NotificationEventTypes.JobStarted
+                or NotificationEventTypes.JobCompleted or NotificationEventTypes.JobCancelled
+                => ("Job Status", "/customer/jobs"),
+            NotificationEventTypes.AccountSuspended or NotificationEventTypes.AccountReactivated
+                or NotificationEventTypes.ProviderStatusChanged or NotificationEventTypes.ReviewModerated
+                or NotificationEventTypes.ConversationReported or NotificationEventTypes.ConversationReportConfirmed
+                => ("Account & Safety Notice", "/notifications"),
+            _ => ("Platform Notification", "/notifications")
+        };
+
+    private sealed record RecipientRow(string? Email, string? DisplayName, bool EmailConfirmed, bool IsActive);
 }

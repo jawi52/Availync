@@ -10,7 +10,9 @@ public enum LlmFailureKind
     Timeout,
     Unreachable,
     TransientError,
-    InvalidOutput
+    InvalidOutput,
+    BudgetExceeded,
+    PolicyRejected
 }
 
 public sealed class LlmCallException : Exception
@@ -27,7 +29,6 @@ public sealed class LlmCallException : Exception
 
     public bool IsRecoverableForFallback => Kind is
         LlmFailureKind.NotConfigured or
-        LlmFailureKind.InvalidConfiguration or
         LlmFailureKind.RateLimited or
         LlmFailureKind.Timeout or
         LlmFailureKind.Unreachable or
@@ -42,14 +43,17 @@ public sealed record LlmChatRequest(
     IReadOnlyList<LlmChatMessage> Messages,
     double? Temperature = null,
     int? MaxOutputTokens = null,
-    string? RequestId = null);
+    string? RequestId = null,
+    string? AccountKey = null);
 
 public sealed record LlmChatResponse(
     string Content,
     string ProviderUsed,
     string ModelUsed,
     bool FallbackUsed = false,
-    string? FallbackReason = null);
+    string? FallbackReason = null,
+    int InputTokens = 0,
+    int OutputTokens = 0);
 
 public sealed record LlmStructuredRequest(
     string SystemPrompt,
@@ -57,7 +61,13 @@ public sealed record LlmStructuredRequest(
     JsonElement? JsonSchema = null,
     double? Temperature = null,
     int? MaxOutputTokens = null,
-    string? RequestId = null);
+    string? RequestId = null,
+    string? AccountKey = null);
+
+public sealed record LlmJsonResult(
+    string RawJson,
+    int InputTokens = 0,
+    int OutputTokens = 0);
 
 public sealed record LlmStructuredResponse<T>(
     T Data,
@@ -65,7 +75,9 @@ public sealed record LlmStructuredResponse<T>(
     string ProviderUsed,
     string ModelUsed,
     bool FallbackUsed = false,
-    string? FallbackReason = null);
+    string? FallbackReason = null,
+    int InputTokens = 0,
+    int OutputTokens = 0);
 
 public sealed record LlmProviderHealth(
     string ProviderName,
@@ -82,7 +94,7 @@ public interface ILlmProvider
 
     Task<LlmChatResponse> CompleteChatAsync(LlmChatRequest request, CancellationToken ct = default);
 
-    Task<string> CompleteJsonAsync(LlmStructuredRequest request, CancellationToken ct = default);
+    Task<LlmJsonResult> CompleteJsonAsync(LlmStructuredRequest request, CancellationToken ct = default);
 
     Task<LlmProviderHealth> CheckHealthAsync(CancellationToken ct = default);
 }

@@ -7,7 +7,7 @@ import { availabilityApi } from '../services/availabilityApi.js';
 import { locationsApi } from '../services/locationsApi.js';
 import { marketplaceApi } from '../services/marketplaceApi.js';
 import { providersApi } from '../services/providersApi.js';
-import { DAYS_OF_WEEK, formatDateTimePkt, formatPkr, getInitials } from '../utils/formatters.js';
+import { DAYS_OF_WEEK, defaultNextWeekdayWindowUtc, formatDateTimePkt, formatPkr, getInitials } from '../utils/formatters.js';
 
 function ArrowUpRightIcon({ size = 14 }) {
   return (
@@ -28,10 +28,23 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
+  const [actionSuccess, setActionSuccess] = useState('');
+  const [isDraftMode, setIsDraftMode] = useState(false);
 
   const [offerReqId, setOfferReqId] = useState(null);
   const [offerPrice, setOfferPrice] = useState('');
   const [offerNotes, setOfferNotes] = useState('');
+  const [offerSubmitting, setOfferSubmitting] = useState(false);
+
+  const [negotiationDetail, setNegotiationDetail] = useState(null);
+  const [counterOfferId, setCounterOfferId] = useState(null);
+  const [counterPrice, setCounterPrice] = useState('');
+  const [counterNotes, setCounterNotes] = useState('');
+
+  const [cancelJobId, setCancelJobId] = useState(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [busyJobId, setBusyJobId] = useState(null);
+
   const [directionsData, setDirectionsData] = useState(null);
   const [directionsLoadingId, setDirectionsLoadingId] = useState(null);
   const [jobFilter, setJobFilter] = useState('all');
@@ -40,18 +53,33 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
     setLoading(true);
     setError(null);
     try {
-      const [dash, prof, ruleList, reqInbox, jobList] = await Promise.all([
-        marketplaceApi.getProviderDashboard(),
-        providersApi.getMyProfile().catch(() => null),
-        availabilityApi.getRules().catch(() => []),
-        marketplaceApi.getInboxRequests(1, 50).catch(() => ({ items: [] })),
-        marketplaceApi.getMyJobs(1, 50).catch(() => ({ items: [] })),
-      ]);
-      setSummary(dash);
+      const prof = await providersApi.getMyProfile().catch((err) => {
+        if (err?.status === 404) return null;
+        throw err;
+      });
       setProfile(prof);
+
+      const draft = !prof || prof.profileStatus !== 'Active';
+      setIsDraftMode(draft);
+
+      const [ruleList, jobList] = await Promise.all([
+        prof ? availabilityApi.getRules() : Promise.resolve([]),
+        marketplaceApi.getMyJobs(1, 50),
+      ]);
       setRules(Array.isArray(ruleList) ? ruleList : []);
-      setInbox(reqInbox?.items || []);
       setJobs(jobList?.items || []);
+
+      if (!draft) {
+        const [dash, reqInbox] = await Promise.all([
+          marketplaceApi.getProviderDashboard(),
+          marketplaceApi.getInboxRequests(1, 50),
+        ]);
+        setSummary(dash);
+        setInbox(reqInbox?.items || []);
+      } else {
+        setSummary(null);
+        setInbox([]);
+      }
     } catch (err) {
       setError(err);
     } finally {
@@ -70,19 +98,18 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
     e.preventDefault();
     if (!offerReqId) return;
     setActionError(null);
+    setActionSuccess('');
+    setOfferSubmitting(true);
     try {
       const reqObj = inbox.find((r) => (r.requestId || r.id) === offerReqId);
-      const tomorrowUtc = new Date(Date.now() + 86400000);
-      tomorrowUtc.setUTCHours(5, 0, 0, 0); // 10:00 AM PKT
-      const defaultStart = tomorrowUtc.toISOString().replace(/\.\d{3}Z$/, 'Z');
-      const defaultEnd = new Date(tomorrowUtc.getTime() + 7200000).toISOString().replace(/\.\d{3}Z$/, 'Z'); // 12:00 PM PKT
+      const fallbackWin = defaultNextWeekdayWindowUtc();
       const ensureUtcIso = (val, fallback) => {
         if (!val) return fallback;
         const s = String(val);
         return /[Z+-]\d{0,2}:?\d{0,2}$/.test(s) ? s : `${s}Z`;
       };
-      const startUtc = ensureUtcIso(reqObj?.scheduledStartUtc, defaultStart);
-      const endUtc = ensureUtcIso(reqObj?.scheduledEndUtc, defaultEnd);
+      const startUtc = ensureUtcIso(reqObj?.scheduledStartUtc, fallbackWin.start);
+      const endUtc = ensureUtcIso(reqObj?.scheduledEndUtc, fallbackWin.end);
       await marketplaceApi.submitOffer(offerReqId, {
         priceAmount: Number(offerPrice),
         proposedStartUtc: startUtc,
@@ -92,21 +119,93 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
       setOfferReqId(null);
       setOfferPrice('');
       setOfferNotes('');
+      setActionSuccess('Offer submitted successfully.');
+      await loadData();
+    } catch (err) {
+      setActionError(err);
+    } finally {
+      setOfferSubmitting(false);
+    }
+  };
+
+  const handleOpenNegotiation = async (reqId) => {
+    setActionError(null);
+    try {
+      const detail = await marketplaceApi.getRequestDetail(reqId);
+      setNegotiationDetail(detail);
+      setCounterOfferId(null);
+    } catch (err) {
+      setActionError(err);
+    }
+  };
+
+  const handleOfferAction = async (offerId, action) => {
+    setActionError(null);
+    setActionSuccess('');
+    try {
+      if (action === 'accept') {
+        await marketplaceApi.acceptOffer(offerId);
+        setActionSuccess('Offer accepted and job booked.');
+        setNegotiationDetail(null);
+      } else if (action === 'reject') {
+        await marketplaceApi.rejectOffer(offerId);
+        setActionSuccess('Offer rejected.');
+        setNegotiationDetail(null);
+      } else if (action === 'withdraw') {
+        await marketplaceApi.withdrawOffer(offerId);
+        setActionSuccess('Offer withdrawn.');
+        setNegotiationDetail(null);
+      } else if (action === 'counter') {
+        const targetOffer = negotiationDetail?.offers?.find((o) => (o.offerId || o.id) === offerId);
+        const fallbackWin = defaultNextWeekdayWindowUtc();
+        const ensureUtcIso = (val, fallback) => {
+          if (!val) return fallback;
+          const s = String(val);
+          return /[Z+-]\d{0,2}:?\d{0,2}$/.test(s) ? s : `${s}Z`;
+        };
+        await marketplaceApi.counterOffer(offerId, {
+          priceAmount: Number(counterPrice),
+          proposedStartUtc: ensureUtcIso(targetOffer?.proposedStartUtc, fallbackWin.start),
+          proposedEndUtc: ensureUtcIso(targetOffer?.proposedEndUtc, fallbackWin.end),
+          scopeDescription: counterNotes.trim() || targetOffer?.scopeDescription || 'Provider counteroffer',
+        });
+        setCounterOfferId(null);
+        setCounterPrice('');
+        setCounterNotes('');
+        setActionSuccess('Counteroffer sent.');
+        if (negotiationDetail?.request?.requestId) {
+          const refreshed = await marketplaceApi.getRequestDetail(negotiationDetail.request.requestId);
+          setNegotiationDetail(refreshed);
+        }
+      }
       await loadData();
     } catch (err) {
       setActionError(err);
     }
   };
 
-  const handleJobAction = async (jobId, action) => {
+  const handleJobAction = async (jobId, action, reasonText = '') => {
     setActionError(null);
+    setActionSuccess('');
+    setBusyJobId(jobId);
     try {
-      if (action === 'start') await marketplaceApi.startJob(jobId);
-      else if (action === 'complete') await marketplaceApi.completeJob(jobId);
-      else if (action === 'cancel') await marketplaceApi.cancelJob(jobId, 'Cancelled by provider');
+      if (action === 'start') {
+        await marketplaceApi.startJob(jobId);
+        setActionSuccess(`Job #${jobId} started.`);
+      } else if (action === 'complete') {
+        await marketplaceApi.completeJob(jobId);
+        setActionSuccess(`Job #${jobId} marked completed.`);
+      } else if (action === 'cancel') {
+        await marketplaceApi.cancelJob(jobId, reasonText.trim() || 'Cancelled by provider');
+        setCancelJobId(null);
+        setCancelReason('');
+        setActionSuccess(`Job #${jobId} cancelled.`);
+      }
       await loadData();
     } catch (err) {
       setActionError(err);
+    } finally {
+      setBusyJobId(null);
     }
   };
 
@@ -189,6 +288,31 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
       {loading && <LoadingState message="Loading provider dashboard..." />}
       <ErrorBanner error={error} onRetry={loadData} />
       <ErrorBanner error={actionError} />
+      {actionSuccess && (
+        <div className="alert alert-success py-2 small" role="status">
+          {actionSuccess}
+        </div>
+      )}
+      {!loading && !error && isDraftMode && (
+        <div className="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4" role="status">
+          <div className="small">
+            <strong>Profile status: {profile?.profileStatus || 'Not created'}</strong> —{' '}
+            {profile?.profileStatus === 'Suspended'
+              ? 'Your provider profile is currently suspended.'
+              : 'Add at least one active listing and weekly availability rules to activate your profile and receive customer requests.'}
+          </div>
+          {profile?.profileStatus !== 'Suspended' && (
+            <div className="d-flex gap-2">
+              <Link to="/provider/listings" className="av-btn av-btn-aubergine btn-sm">
+                Manage listings
+              </Link>
+              <Link to="/provider/availability" className="av-btn av-btn-outline btn-sm">
+                Set availability
+              </Link>
+            </div>
+          )}
+        </div>
+      )}
 
       {!loading && !error && (
         <>
@@ -465,6 +589,15 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                                 Send offer
                               </button>
                             )}
+                            {(r.status === 'Negotiating' || r.activeOfferId) && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenNegotiation(rid)}
+                                className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                              >
+                                Review &amp; negotiate offer
+                              </button>
+                            )}
                             {r.conversationId && r.conversationStatus !== 'Cleared' && (
                               <Link
                                 to={`/messages/${r.conversationId}`}
@@ -512,8 +645,8 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                   />
                 </div>
                 <div className="col-md-3 d-flex gap-2">
-                  <button type="submit" className="av-btn av-btn-coral av-btn-press btn-sm">
-                    Send offer
+                  <button type="submit" disabled={offerSubmitting} className="av-btn av-btn-coral av-btn-press btn-sm">
+                    {offerSubmitting ? 'Sending...' : 'Send offer'}
                   </button>
                   <button
                     type="button"
@@ -524,6 +657,127 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                   </button>
                 </div>
               </form>
+            </div>
+          )}
+
+          {negotiationDetail && (
+            <div className="av-card p-4 mb-4">
+              <div className="d-flex justify-content-between align-items-center mb-3">
+                <h2 className="h6 fw-bold mb-0">
+                  Offer negotiation · Request #{negotiationDetail.request?.requestId}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setNegotiationDetail(null)}
+                  className="av-btn av-btn-ghost btn-sm"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="d-flex flex-column gap-2">
+                {(negotiationDetail.offers || []).map((o) => {
+                  const oid = o.offerId || o.id;
+                  const isMine = o.offeredByUserId === user?.id;
+                  return (
+                    <div key={oid} className="p-3 rounded-3 border" style={{ borderColor: 'var(--av-border)' }}>
+                      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div>
+                          <div className="fw-bold small">
+                            {formatPkr(o.priceAmount)} · {o.offeredByName || (isMine ? 'You' : 'Customer')}
+                          </div>
+                          <div className="small text-muted">
+                            {formatDateTimePkt(o.proposedStartUtc)} · {o.scopeDescription}
+                          </div>
+                        </div>
+                        <span className="av-tag av-tag-amber">{o.status}</span>
+                      </div>
+                      {o.status === 'Pending' && (
+                        <div className="d-flex flex-wrap gap-2 mt-2">
+                          {isMine ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOfferAction(oid, 'withdraw')}
+                              className="av-btn av-btn-outline btn-sm"
+                            >
+                              Withdraw offer
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOfferAction(oid, 'accept')}
+                                className="av-btn av-btn-aubergine btn-sm"
+                              >
+                                Accept
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCounterOfferId(oid);
+                                  setCounterPrice(String(o.priceAmount || ''));
+                                  setCounterNotes(o.scopeDescription || '');
+                                }}
+                                className="av-btn av-btn-outline btn-sm"
+                              >
+                                Counter
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOfferAction(oid, 'reject')}
+                                className="av-btn av-btn-outline btn-sm text-danger"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      {counterOfferId === oid && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleOfferAction(oid, 'counter');
+                          }}
+                          className="row g-2 mt-2 align-items-end"
+                        >
+                          <div className="col-md-4">
+                            <input
+                              type="number"
+                              min="1"
+                              required
+                              className="av-input av-input-rounded"
+                              placeholder="Counter price (PKR)"
+                              value={counterPrice}
+                              onChange={(e) => setCounterPrice(e.target.value)}
+                            />
+                          </div>
+                          <div className="col-md-5">
+                            <input
+                              type="text"
+                              className="av-input av-input-rounded"
+                              placeholder="Scope notes"
+                              value={counterNotes}
+                              onChange={(e) => setCounterNotes(e.target.value)}
+                            />
+                          </div>
+                          <div className="col-md-3 d-flex gap-2">
+                            <button type="submit" className="av-btn av-btn-coral btn-sm">
+                              Send counter
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCounterOfferId(null)}
+                              className="av-btn av-btn-ghost btn-sm"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -615,24 +869,68 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                             {j.status === 'Accepted' && (
                               <button
                                 type="button"
+                                disabled={busyJobId === jid}
                                 onClick={() => handleJobAction(jid, 'start')}
                                 className="av-btn av-btn-aubergine btn-sm py-1 px-2"
                                 style={{ fontSize: '0.78rem' }}
                               >
-                                Start
+                                {busyJobId === jid ? 'Working...' : 'Start'}
                               </button>
                             )}
                             {j.status === 'InProgress' && (
                               <button
                                 type="button"
+                                disabled={busyJobId === jid}
                                 onClick={() => handleJobAction(jid, 'complete')}
                                 className="av-btn av-btn-coral btn-sm py-1 px-2"
                                 style={{ fontSize: '0.78rem' }}
                               >
-                                Complete
+                                {busyJobId === jid ? 'Working...' : 'Complete'}
+                              </button>
+                            )}
+                            {(j.status === 'Accepted' || j.status === 'InProgress') && (
+                              <button
+                                type="button"
+                                disabled={busyJobId === jid}
+                                onClick={() => {
+                                  setCancelJobId(jid);
+                                  setCancelReason('');
+                                }}
+                                className="av-btn av-btn-outline btn-sm py-1 px-2 text-danger"
+                                style={{ fontSize: '0.78rem' }}
+                              >
+                                Cancel
                               </button>
                             )}
                           </div>
+                          {cancelJobId === jid && (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                handleJobAction(jid, 'cancel', cancelReason);
+                              }}
+                              className="w-100 d-flex flex-wrap gap-2 mt-2 pt-2 border-top"
+                            >
+                              <input
+                                type="text"
+                                required
+                                className="av-input av-input-rounded flex-grow-1"
+                                placeholder="Reason for cancelling job..."
+                                value={cancelReason}
+                                onChange={(e) => setCancelReason(e.target.value)}
+                              />
+                              <button type="submit" disabled={busyJobId === jid} className="av-btn av-btn-coral btn-sm">
+                                Confirm cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCancelJobId(null)}
+                                className="av-btn av-btn-ghost btn-sm"
+                              >
+                                Dismiss
+                              </button>
+                            </form>
+                          )}
                         </div>
                       );
                     })}

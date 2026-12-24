@@ -389,9 +389,19 @@ public sealed class NotificationRepository : INotificationRepository
 
         await using var conn = _connectionFactory.Create();
         await conn.OpenAsync(ct);
-        var items = await conn.QueryAsync<OutboxDispatchItem>(
-            new CommandDefinition(sql, new { BatchSize = batchSize }, cancellationToken: ct));
-        return items.AsList();
+        await using var trans = (SqlTransaction)await conn.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
+        try
+        {
+            var items = await conn.QueryAsync<OutboxDispatchItem>(
+                new CommandDefinition(sql, new { BatchSize = batchSize }, transaction: trans, cancellationToken: ct));
+            await trans.CommitAsync(ct);
+            return items.AsList();
+        }
+        catch
+        {
+            await trans.RollbackAsync(ct);
+            throw;
+        }
     }
 
     public async Task MarkOutboxDeliveredAsync(long outboxId, CancellationToken ct = default)

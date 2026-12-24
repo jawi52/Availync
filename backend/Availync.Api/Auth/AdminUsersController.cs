@@ -11,7 +11,9 @@ namespace Availync.Api.Auth;
 [Authorize(Policy = AuthPolicies.Admin)]
 public sealed class AdminUsersController(
     AccountService accounts,
-    UserManager<ApplicationUser> users) : ControllerBase
+    UserManager<ApplicationUser> users,
+    ICurrentUser currentUser,
+    IAdminAuditService? auditService = null) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> GetUsers(
@@ -87,9 +89,19 @@ public sealed class AdminUsersController(
     [HttpPost("{id:int}/deactivate")]
     public async Task<IActionResult> Deactivate(int id)
     {
+        int actorId = currentUser.RequireUserId();
+        if (actorId == id)
+            return BadRequest(new { error = "You cannot deactivate your own administrator account." });
+
         var result = await accounts.DeactivateAsync(
             id,
             HttpContext.RequestAborted);
+
+        if (result.Succeeded && auditService is not null)
+        {
+            await auditService.LogAsync(actorId, "UserDeactivated", "User", id,
+                $"Deactivated user account #{id}.", HttpContext.RequestAborted);
+        }
 
         return result.Succeeded
             ? NoContent()
@@ -101,7 +113,14 @@ public sealed class AdminUsersController(
     [HttpPost("{id:int}/reactivate")]
     public async Task<IActionResult> Reactivate(int id)
     {
+        int actorId = currentUser.RequireUserId();
         var result = await accounts.ReactivateAsync(id);
+
+        if (result.Succeeded && auditService is not null)
+        {
+            await auditService.LogAsync(actorId, "UserReactivated", "User", id,
+                $"Reactivated user account #{id}.", HttpContext.RequestAborted);
+        }
 
         return result.Succeeded
             ? NoContent()
@@ -109,7 +128,49 @@ public sealed class AdminUsersController(
                 statusCode: 404,
                 title: "The account operation could not be completed.");
     }
+
+    [HttpPost("{id:int}/roles")]
+    public async Task<IActionResult> UpdateRole(
+        int id,
+        [FromBody] UpdateUserRoleRequest? request,
+        CancellationToken ct)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Role))
+            return BadRequest(new { error = "Role is required." });
+
+        var allowedRoles = new[] { "Customer", "Provider", "Admin" };
+        var role = allowedRoles.FirstOrDefault(r => r.Equals(request.Role.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (role is null)
+            return BadRequest(new { error = "Role must be Customer, Provider, or Admin." });
+
+        int actorId = currentUser.RequireUserId();
+        if (actorId == id && role == "Admin" && !request.Assign)
+            return BadRequest(new { error = "You cannot remove your own Admin role." });
+
+        var target = await users.FindByIdAsync(id.ToString());
+        if (target is null)
+            return NotFound(new { error = "User not found." });
+
+        IdentityResult result = request.Assign
+            ? await users.AddToRoleAsync(target, role)
+            : await users.RemoveFromRoleAsync(target, role);
+
+        if (!result.Succeeded)
+            return BadRequest(new { error = string.Join(" ", result.Errors.Select(e => e.Description)) });
+
+        await users.UpdateSecurityStampAsync(target);
+        if (auditService is not null)
+        {
+            await auditService.LogAsync(actorId, request.Assign ? "RoleAssigned" : "RoleRevoked", "User", id,
+                $"{(request.Assign ? "Assigned" : "Revoked")} role '{role}' on user #{id}.", ct);
+        }
+
+        var updatedRoles = await users.GetRolesAsync(target);
+        return Ok(new { id = target.Id, roles = updatedRoles });
+    }
 }
+
+public sealed record UpdateUserRoleRequest(string Role, bool Assign);
 
 public sealed record AdminUserListItem(
     int Id,

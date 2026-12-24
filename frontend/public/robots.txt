@@ -1,0 +1,19 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin/
+Disallow: /customer/
+Disallow: /provider/
+Disallow: /account/
+Disallow: /messages
+Disallow: /notifications
+Disallow: /team-builder
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+Disallow: /reset-password
+Disallow: /verify-email
+Disallow: /auth/
+Disallow: /search?
+
+Sitemap: https://availync.com/sitemap.xml

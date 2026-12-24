@@ -137,6 +137,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
     { group: 'MENU', label: 'Notifications', to: '/notifications', icon: 'notifications', badge: unreadNotifications },
     { group: 'GENERAL', label: 'Find a provider', to: '/search', icon: 'search' },
     { group: 'GENERAL', label: 'Join as a pro', to: '/provider/onboarding', icon: 'pro' },
+    { group: 'GENERAL', label: 'Account & security', to: '/account/security', icon: 'pro' },
   ];
 
   const providerMenu = [
@@ -149,6 +150,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
     { group: 'MENU', label: 'Listings', to: '/provider/listings', icon: 'listings' },
     { group: 'MENU', label: 'Portfolio', to: '/provider/portfolio', icon: 'portfolio' },
     { group: 'GENERAL', label: 'Edit profile', to: '/provider/onboarding', icon: 'pro' },
+    { group: 'GENERAL', label: 'Account & security', to: '/account/security', icon: 'pro' },
     ...(user?.id ? [{ group: 'GENERAL', label: 'Public profile', to: `/providers/${user.id}`, icon: 'search' }] : []),
   ];
 
@@ -158,6 +160,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
     { group: 'MANAGE', label: 'Notifications', to: '/notifications', icon: 'notifications', badge: unreadNotifications },
     { group: 'MANAGE', label: 'Users', to: '/admin/users', icon: 'pro' },
     { group: 'MANAGE', label: 'Reviews', to: '/admin/reviews', icon: 'jobs' },
+    { group: 'MANAGE', label: 'AI & Limits', to: '/admin/ai', icon: 'search' },
   ];
 
   const items = isAdminLayout ? adminMenu : mode === 'provider' ? providerMenu : customerMenu;

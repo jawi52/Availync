@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ErrorBanner } from '../components/StateBanner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { authApi } from '../services/authApi.js';
@@ -15,31 +15,117 @@ function GoogleIcon() {
   );
 }
 
-export default function LoginPage() {
-  const { login } = useAuth();
-  const navigate = useNavigate();
+const OAUTH_STATUS_MESSAGES = {
+  terms_required: 'Please register and accept the Terms of Service before signing up with Google.',
+  account_exists_link_required: 'An account with this email already exists. Please log in with your password.',
+  admin_portal_required: 'Administrators must sign in through the dedicated Admin Portal (/admin/login) with MFA.',
+  google_email_not_verified: 'Your Google account email is not verified.',
+  account_unavailable: 'This account is inactive or unavailable.',
+  google_auth_failed: 'Google sign-in could not be completed. Please try again.',
+};
 
+export default function LoginPage() {
+  const { login, refreshUser } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const oauthStatus = searchParams.get('status');
+
+  const [authMode, setAuthMode] = useState('password'); // 'password' | 'otp' | 'verify-email'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [infoMessage, setInfoMessage] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(() => (oauthStatus ? OAUTH_STATUS_MESSAGES[oauthStatus] || null : null));
+
+  const redirectAfterSignIn = (me) => {
+    const roles = me?.roles || [];
+    if (roles.some((r) => r.toLowerCase() === 'admin')) {
+      navigate('/admin');
+    } else if (me?.hasProviderProfile) {
+      navigate('/provider/dashboard');
+    } else {
+      navigate('/customer/dashboard');
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
+    setInfoMessage(null);
     setLoading(true);
     try {
       const me = await login({ email: email.trim(), password, rememberMe });
-      const roles = me?.roles || [];
-      if (roles.some((r) => r.toLowerCase() === 'admin')) {
-        navigate('/admin');
-      } else if (me?.hasProviderProfile) {
-        navigate('/provider/dashboard');
-      } else {
-        navigate('/customer/dashboard');
+      redirectAfterSignIn(me);
+    } catch (err) {
+      if (err?.data?.error === 'email_verification_required') {
+        setAuthMode('verify-email');
       }
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRequestLoginOtp = async (e) => {
+    e.preventDefault();
+    setError(null);
+    setInfoMessage(null);
+    setLoading(true);
+    try {
+      const res = await authApi.requestLoginOtp(email.trim());
+      setOtpSent(true);
+      setOtpCode('');
+      setInfoMessage(res?.message || 'If an eligible account exists, a one-time code has been sent.');
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyLoginOtp = async (e) => {
+    e.preventDefault();
+    setError(null);
+    setInfoMessage(null);
+    setLoading(true);
+    try {
+      await authApi.verifyLoginOtp({ email: email.trim(), code: otpCode.trim(), rememberMe });
+      const me = await refreshUser();
+      redirectAfterSignIn(me);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyPendingEmail = async (e) => {
+    e.preventDefault();
+    setError(null);
+    setInfoMessage(null);
+    setLoading(true);
+    try {
+      await authApi.verifyEmailOtp({ email: email.trim(), code: otpCode.trim() });
+      const me = await refreshUser();
+      redirectAfterSignIn(me);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendEmailVerification = async () => {
+    setError(null);
+    setInfoMessage(null);
+    setLoading(true);
+    try {
+      const res = await authApi.resendVerificationOtp(email.trim());
+      setInfoMessage(res?.message || 'Verification code sent.');
     } catch (err) {
       setError(err);
     } finally {
@@ -57,7 +143,7 @@ export default function LoginPage() {
           boxShadow: '0 18px 46px rgba(19, 46, 38, 0.14), 0 4px 14px rgba(19, 46, 38, 0.06)',
         }}
       >
-        <div className="text-center mb-4">
+        <div className="text-center mb-3">
           <h1 className="h3 fw-bold mb-1" style={{ color: 'var(--av-dark)' }}>
             Log in
           </h1>
@@ -66,6 +152,164 @@ export default function LoginPage() {
           </p>
         </div>
 
+        <div className="d-flex gap-2 mb-4 p-1 rounded-3" style={{ backgroundColor: 'var(--av-bg)' }} role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={authMode === 'password'}
+            onClick={() => {
+              setAuthMode('password');
+              setError(null);
+              setInfoMessage(null);
+            }}
+            className={`btn btn-sm flex-grow-1 fw-semibold ${authMode === 'password' ? 'bg-white shadow-sm' : 'text-muted'}`}
+            style={{ borderRadius: '8px', color: authMode === 'password' ? 'var(--av-aubergine)' : undefined }}
+          >
+            Password
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={authMode === 'otp'}
+            onClick={() => {
+              setAuthMode('otp');
+              setOtpSent(false);
+              setOtpCode('');
+              setError(null);
+              setInfoMessage(null);
+            }}
+            className={`btn btn-sm flex-grow-1 fw-semibold ${authMode === 'otp' ? 'bg-white shadow-sm' : 'text-muted'}`}
+            style={{ borderRadius: '8px', color: authMode === 'otp' ? 'var(--av-aubergine)' : undefined }}
+          >
+            Email OTP
+          </button>
+        </div>
+
+        {infoMessage && (
+          <div className="alert alert-success py-2 small mb-3" role="status">
+            {infoMessage}
+          </div>
+        )}
+
+        {authMode === 'verify-email' ? (
+          <form onSubmit={handleVerifyPendingEmail} className="d-flex flex-column gap-3">
+            <input
+              type="email"
+              required
+              className="av-input-underline"
+              placeholder="Email"
+              aria-label="Email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              required
+              className="av-input av-input-pill text-center fw-bold"
+              style={{ letterSpacing: '0.3em' }}
+              placeholder="6-digit verification code"
+              aria-label="Email verification code"
+              value={otpCode}
+              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            />
+            <ErrorBanner error={error} />
+            <button
+              type="submit"
+              disabled={loading || otpCode.length !== 6}
+              className="av-btn av-btn-aubergine av-btn-press w-100"
+              style={{ borderRadius: '8px', padding: '0.72rem 1.25rem' }}
+            >
+              {loading ? 'Verifying...' : 'Verify email & log in'}
+            </button>
+            <button
+              type="button"
+              onClick={handleResendEmailVerification}
+              disabled={loading}
+              className="btn btn-link btn-sm text-decoration-underline fw-semibold"
+              style={{ color: 'var(--av-aubergine)' }}
+            >
+              Resend verification code
+            </button>
+          </form>
+        ) : authMode === 'otp' ? (
+          <form onSubmit={otpSent ? handleVerifyLoginOtp : handleRequestLoginOtp} className="d-flex flex-column gap-3">
+            <input
+              id="otp-login-email"
+              type="email"
+              required
+              disabled={otpSent}
+              className="av-input-underline"
+              placeholder="Email"
+              aria-label="Email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            {otpSent && (
+              <>
+                <input
+                  id="otp-login-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  required
+                  className="av-input av-input-pill text-center fw-bold fs-5"
+                  style={{ letterSpacing: '0.35em' }}
+                  placeholder="000000"
+                  aria-label="One-time sign-in code"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                />
+                <label className="d-flex align-items-center gap-2 small text-muted" style={{ cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    className="form-check-input mt-0"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                  />
+                  <span>Remember me</span>
+                </label>
+              </>
+            )}
+            <ErrorBanner error={error} />
+            <button
+              type="submit"
+              disabled={loading || (otpSent && otpCode.length !== 6)}
+              className="av-btn av-btn-aubergine av-btn-press w-100 mt-1"
+              style={{ borderRadius: '8px', padding: '0.72rem 1.25rem' }}
+            >
+              {loading ? 'Processing...' : otpSent ? 'Verify code & log in' : 'Send one-time code'}
+            </button>
+            {otpSent && (
+              <div className="d-flex justify-content-between small">
+                <button
+                  type="button"
+                  onClick={handleRequestLoginOtp}
+                  disabled={loading}
+                  className="btn btn-link btn-sm px-0 text-decoration-underline fw-semibold"
+                  style={{ color: 'var(--av-aubergine)' }}
+                >
+                  Resend code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpSent(false);
+                    setOtpCode('');
+                    setError(null);
+                    setInfoMessage(null);
+                  }}
+                  className="btn btn-link btn-sm px-0 text-muted"
+                >
+                  Change email
+                </button>
+              </div>
+            )}
+          </form>
+        ) : (
         <form onSubmit={handleSubmit} className="d-flex flex-column gap-3">
           <div>
             <input
@@ -128,6 +372,7 @@ export default function LoginPage() {
             </Link>
           </div>
         </form>
+        )}
 
         <div className="d-flex align-items-center gap-3 my-4">
           <hr className="flex-grow-1 my-0" style={{ borderColor: 'var(--av-border)' }} />
@@ -142,12 +387,12 @@ export default function LoginPage() {
 
         <button
           type="button"
-          onClick={() => authApi.googleSignIn()}
+          onClick={() => authApi.googleSignIn({ acceptTerms: false })}
           className="av-btn av-btn-outline av-btn-press w-100 d-flex align-items-center justify-content-center gap-2"
           style={{ borderRadius: '8px', borderColor: 'var(--av-border-strong)', color: 'var(--av-aubergine)' }}
         >
           <GoogleIcon />
-          <span>Google</span>
+          <span>Sign in with Google</span>
         </button>
       </div>
 

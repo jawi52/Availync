@@ -10,6 +10,7 @@ export default defineConfig({
     proxy: {
       '/api': { target: 'http://localhost:5002', changeOrigin: true },
       '/hubs': { target: 'http://localhost:5002', changeOrigin: true, ws: true },
+      '/signin-google': { target: 'http://localhost:5002', changeOrigin: true },
     },
   },
   test: {

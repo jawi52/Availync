@@ -44,7 +44,9 @@ public sealed class LiveAdminHandler(
         var user = await users.FindByIdAsync(userId.ToString());
 
         if (user is { IsActive: true, EmailConfirmed: true }
-            && await users.IsInRoleAsync(user, "Admin"))
+            && await users.IsInRoleAsync(user, "Admin")
+            && await users.GetTwoFactorEnabledAsync(user)
+            && context.User.HasClaim(AuthConstants.AdminMfaAmrClaimType, AuthConstants.AdminMfaAmrClaimValue))
         {
             context.Succeed(requirement);
         }
@@ -69,6 +71,28 @@ public sealed class ActiveProviderHandler(
         var user = await users.FindByIdAsync(userId.ToString());
         if (user is { IsActive: true, EmailConfirmed: true } &&
             await profiles.IsActiveProviderAsync(userId))
+            context.Succeed(requirement);
+    }
+}
+
+public sealed class ProviderOnboardingHandler(
+    IProviderProfileRepository profiles,
+    UserManager<ApplicationUser> users)
+    : AuthorizationHandler<ProviderOnboardingRequirement>
+{
+    protected override async Task HandleRequirementAsync(
+        AuthorizationHandlerContext context,
+        ProviderOnboardingRequirement requirement)
+    {
+        string? id = context.User.FindFirstValue(
+            ClaimTypes.NameIdentifier);
+
+        if (!int.TryParse(id, out int userId))
+            return;
+
+        var user = await users.FindByIdAsync(userId.ToString());
+        if (user is { IsActive: true, EmailConfirmed: true } &&
+            await profiles.HasNonSuspendedProviderProfileAsync(userId))
             context.Succeed(requirement);
     }
 }

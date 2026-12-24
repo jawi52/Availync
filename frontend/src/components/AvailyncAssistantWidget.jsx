@@ -1,30 +1,36 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext.jsx';
-import { aiApi } from '../services/aiApi.js';
-import { formatPkr } from '../utils/formatters.js';
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext.jsx";
+import { aiApi } from "../services/aiApi.js";
+import { formatPkr } from "../utils/formatters.js";
 
-const GUEST_ID_KEY = 'availync_ai_guest_id';
-const CONV_ID_KEY = 'availync_ai_conv_id';
+const GUEST_ID_KEY = "availync_ai_guest_id";
+const CONV_ID_KEY = "availync_ai_conv_id";
+
+let _idSeq = 0;
+function nextLocalId(prefix) {
+  _idSeq += 1;
+  return `${prefix}_${_idSeq}`;
+}
 
 function getOrCreateGuestId() {
   try {
     let id = sessionStorage.getItem(GUEST_ID_KEY);
     if (!id) {
-      id = `g_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+      id = `g_${globalThis.crypto?.randomUUID?.() || "browser"}`;
       sessionStorage.setItem(GUEST_ID_KEY, id);
     }
     return id;
   } catch {
-    return 'guest_browser';
+    return "guest_browser";
   }
 }
 
 const STARTER_PROMPTS = [
-  'I need an electrician near Johar Town Lahore under 3000',
-  'My washing machine stopped spinning — which category should I pick?',
-  'How do provider offers and counteroffers work?',
-  'How does Availync rank and match providers?',
+  "I need an electrician near Johar Town Lahore under 3000",
+  "My washing machine stopped spinning — which category should I pick?",
+  "How do provider offers and counteroffers work?",
+  "How does Availync rank and match providers?",
 ];
 
 export default function AvailyncAssistantWidget() {
@@ -34,16 +40,16 @@ export default function AvailyncAssistantWidget() {
 
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState([]);
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [lastFailedText, setLastFailedText] = useState('');
+  const [errorMsg, setErrorMsg] = useState("");
+  const [lastFailedText, setLastFailedText] = useState("");
   const [providerMeta, setProviderMeta] = useState(null);
   const [conversationId, setConversationId] = useState(() => {
     try {
-      return sessionStorage.getItem(CONV_ID_KEY) || '';
+      return sessionStorage.getItem(CONV_ID_KEY) || "";
     } catch {
-      return '';
+      return "";
     }
   });
 
@@ -52,13 +58,13 @@ export default function AvailyncAssistantWidget() {
   const inputRef = useRef(null);
 
   // Reset conversation binding when authenticated user changes so contexts never mix
-  const userKey = user?.id ? `u_${user.id}` : 'guest';
+  const userKey = user?.id ? `u_${user.id}` : "guest";
   const prevUserKeyRef = useRef(userKey);
   useEffect(() => {
     if (prevUserKeyRef.current !== userKey) {
       prevUserKeyRef.current = userKey;
       setMessages([]);
-      setConversationId('');
+      setConversationId("");
       setProviderMeta(null);
       try {
         sessionStorage.removeItem(CONV_ID_KEY);
@@ -70,7 +76,7 @@ export default function AvailyncAssistantWidget() {
 
   useEffect(() => {
     if (open) {
-      endRef.current?.scrollIntoView({ behavior: 'smooth' });
+      endRef.current?.scrollIntoView({ behavior: "smooth" });
       setTimeout(() => inputRef.current?.focus(), 60);
     }
   }, [open, messages, sending]);
@@ -78,23 +84,23 @@ export default function AvailyncAssistantWidget() {
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === "Escape") setOpen(false);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
   const sendMessage = async (rawText) => {
     const text = (rawText ?? input).trim();
     if (!text || sending) return;
 
-    setErrorMsg('');
-    setLastFailedText('');
-    if (!rawText) setInput('');
+    setErrorMsg("");
+    setLastFailedText("");
+    if (!rawText) setInput("");
 
     const userMsg = {
-      id: `u_${Date.now()}`,
-      role: 'user',
+      id: nextLocalId("u"),
+      role: "user",
       content: text,
       timestamp: new Date().toISOString(),
     };
@@ -102,7 +108,7 @@ export default function AvailyncAssistantWidget() {
     setSending(true);
 
     try {
-      const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const requestId = nextLocalId("req");
       const res = await aiApi.sendAssistantMessage({
         message: text,
         conversationId: conversationId || null,
@@ -131,8 +137,8 @@ export default function AvailyncAssistantWidget() {
         : [];
 
       const botMsg = {
-        id: `a_${Date.now()}`,
-        role: 'assistant',
+        id: nextLocalId("a"),
+        role: "assistant",
         content: res.reply,
         timestamp: res.timestampUtc || new Date().toISOString(),
         providerUsed: res.providerUsed,
@@ -142,7 +148,9 @@ export default function AvailyncAssistantWidget() {
       };
       setMessages((prev) => [...prev, botMsg]);
     } catch (err) {
-      setErrorMsg(err?.message || 'Unable to reach Availync AI Assistant right now.');
+      setErrorMsg(
+        err?.message || "Unable to reach Availync AI Assistant right now.",
+      );
       setLastFailedText(text);
     } finally {
       setSending(false);
@@ -158,10 +166,10 @@ export default function AvailyncAssistantWidget() {
       }
     }
     setMessages([]);
-    setConversationId('');
+    setConversationId("");
     setProviderMeta(null);
-    setErrorMsg('');
-    setLastFailedText('');
+    setErrorMsg("");
+    setLastFailedText("");
     try {
       sessionStorage.removeItem(CONV_ID_KEY);
     } catch {
@@ -175,7 +183,7 @@ export default function AvailyncAssistantWidget() {
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
     }
@@ -183,9 +191,12 @@ export default function AvailyncAssistantWidget() {
 
   const formatTime = (iso) => {
     try {
-      return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return new Date(iso).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
     } catch {
-      return '';
+      return "";
     }
   };
 
@@ -200,21 +211,39 @@ export default function AvailyncAssistantWidget() {
           <header className="av-ai-panel-header">
             <div className="d-flex align-items-center gap-2 min-w-0">
               <span className="av-ai-avatar" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
                   <path d="M12 2a7 7 0 0 1 7 7c0 2.5-1.3 4.7-3.3 5.9L15 21H9l-.7-6.1A7 7 0 0 1 12 2z" />
                   <path d="M9 17h6" />
                 </svg>
               </span>
               <div className="min-w-0">
-                <div className="fw-bold text-white text-truncate" style={{ fontSize: '0.94rem', lineHeight: 1.2 }}>
+                <div
+                  className="fw-bold text-white text-truncate"
+                  style={{ fontSize: "0.94rem", lineHeight: 1.2 }}
+                >
                   Availync AI Assistant
                 </div>
-                <div className="text-truncate" style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.75)' }}>
+                <div
+                  className="text-truncate"
+                  style={{
+                    fontSize: "0.72rem",
+                    color: "rgba(255,255,255,0.75)",
+                  }}
+                >
                   {providerMeta?.fallbackUsed
-                    ? `Local fallback (${providerMeta.providerUsed})`
+                    ? `Fallback (${providerMeta.providerUsed})`
                     : providerMeta?.providerUsed
                       ? `Powered by ${providerMeta.providerUsed}`
-                      : 'Platform guide & smart discovery'}
+                      : "Platform guide & smart discovery"}
                 </div>
               </div>
             </div>
@@ -228,7 +257,17 @@ export default function AvailyncAssistantWidget() {
                   title="Clear conversation"
                   aria-label="Clear conversation"
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
                     <polyline points="3 6 5 6 21 6" />
                     <path d="M19 6l-1 14H6L5 6" />
                     <path d="M10 11v6" />
@@ -243,7 +282,16 @@ export default function AvailyncAssistantWidget() {
                 title="Close assistant"
                 aria-label="Close assistant"
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
                   <line x1="6" y1="6" x2="18" y2="18" />
                   <line x1="18" y1="6" x2="6" y2="18" />
                 </svg>
@@ -255,12 +303,22 @@ export default function AvailyncAssistantWidget() {
             {messages.length === 0 ? (
               <div className="p-2">
                 <div className="av-ai-msg-bot mb-3">
-                  <div className="fw-semibold mb-1">Hi{user?.displayName ? `, ${user.displayName.split(' ')[0]}` : ''}!</div>
+                  <div className="fw-semibold mb-1">
+                    Hi
+                    {user?.displayName
+                      ? `, ${user.displayName.split(" ")[0]}`
+                      : ""}
+                    !
+                  </div>
                   <div className="small">
-                    Describe what you need fixed or ask anything about Availync categories, offers, bookings, or availability.
+                    Describe what you need fixed or ask anything about Availync
+                    categories, offers, bookings, or availability.
                   </div>
                 </div>
-                <div className="small fw-semibold text-muted mb-2" style={{ fontSize: '0.74rem' }}>
+                <div
+                  className="small fw-semibold text-muted mb-2"
+                  style={{ fontSize: "0.74rem" }}
+                >
                   Suggested questions
                 </div>
                 <div className="d-flex flex-column gap-2">
@@ -278,26 +336,56 @@ export default function AvailyncAssistantWidget() {
               </div>
             ) : (
               messages.map((m) => (
-                <div key={m.id} className={m.role === 'user' ? 'd-flex flex-column align-items-end' : 'd-flex flex-column align-items-start'}>
-                  <div className={m.role === 'user' ? 'av-ai-msg-user' : 'av-ai-msg-bot'}>
-                    <div style={{ whiteSpace: 'pre-wrap' }}>{m.content}</div>
+                <div
+                  key={m.id}
+                  className={
+                    m.role === "user"
+                      ? "d-flex flex-column align-items-end"
+                      : "d-flex flex-column align-items-start"
+                  }
+                >
+                  <div
+                    className={
+                      m.role === "user" ? "av-ai-msg-user" : "av-ai-msg-bot"
+                    }
+                  >
+                    <div style={{ whiteSpace: "pre-wrap" }}>{m.content}</div>
 
                     {m.topProviders && m.topProviders.length > 0 && (
-                      <div className="mt-2 pt-2 border-top d-flex flex-column gap-1" style={{ borderColor: 'rgba(19,46,38,0.12)' }}>
-                        <div className="fw-bold" style={{ fontSize: '0.72rem', color: 'var(--av-aubergine)' }}>
+                      <div
+                        className="mt-2 pt-2 border-top d-flex flex-column gap-1"
+                        style={{ borderColor: "rgba(19,46,38,0.12)" }}
+                      >
+                        <div
+                          className="fw-bold"
+                          style={{
+                            fontSize: "0.72rem",
+                            color: "var(--av-aubergine)",
+                          }}
+                        >
                           Top matching pros
                         </div>
                         {m.topProviders.map((hit) => (
                           <button
                             key={hit.provider?.id}
                             type="button"
-                            onClick={() => navigate(`/providers/${hit.provider?.id}`)}
+                            onClick={() =>
+                              navigate(`/providers/${hit.provider?.id}`)
+                            }
                             className="text-start border rounded-2 px-2 py-1 bg-white d-flex justify-content-between align-items-center gap-2"
-                            style={{ fontSize: '0.75rem', borderColor: 'var(--av-border)' }}
+                            style={{
+                              fontSize: "0.75rem",
+                              borderColor: "var(--av-border)",
+                            }}
                           >
-                            <span className="fw-semibold text-truncate">{hit.provider?.name}</span>
+                            <span className="fw-semibold text-truncate">
+                              {hit.provider?.name}
+                            </span>
                             <span className="text-muted flex-shrink-0">
-                              {hit.distanceKm?.toFixed(1)} km · {hit.quotedPrice ? formatPkr(hit.quotedPrice) : 'Quote'}
+                              {hit.distanceKm?.toFixed(1)} km ·{" "}
+                              {hit.quotedPrice
+                                ? formatPkr(hit.quotedPrice)
+                                : "Quote"}
                             </span>
                           </button>
                         ))}
@@ -312,7 +400,7 @@ export default function AvailyncAssistantWidget() {
                             type="button"
                             onClick={() => navigate(act.route)}
                             className="av-tag av-tag-aubergine border-0"
-                            style={{ cursor: 'pointer', fontSize: '0.72rem' }}
+                            style={{ cursor: "pointer", fontSize: "0.72rem" }}
                           >
                             {act.label} &rarr;
                           </button>
@@ -320,17 +408,27 @@ export default function AvailyncAssistantWidget() {
                       </div>
                     )}
                   </div>
-                  <div className="text-muted mt-1 px-1" style={{ fontSize: '0.66rem' }}>
+                  <div
+                    className="text-muted mt-1 px-1"
+                    style={{ fontSize: "0.66rem" }}
+                  >
                     {formatTime(m.timestamp)}
-                    {m.fallbackUsed ? ' · Local fallback' : ''}
+                    {m.fallbackUsed ? " · Local fallback" : ""}
                   </div>
                 </div>
               ))
             )}
 
             {sending && (
-              <div className="av-ai-msg-bot d-inline-flex align-items-center gap-2" aria-label="Assistant is typing">
-                <span className="spinner-border spinner-border-sm" style={{ color: 'var(--av-aubergine)' }} role="status" />
+              <div
+                className="av-ai-msg-bot d-inline-flex align-items-center gap-2"
+                aria-label="Assistant is typing"
+              >
+                <span
+                  className="spinner-border spinner-border-sm"
+                  style={{ color: "var(--av-aubergine)" }}
+                  role="status"
+                />
                 <span className="small text-muted">Thinking...</span>
               </div>
             )}
@@ -374,7 +472,17 @@ export default function AvailyncAssistantWidget() {
               className="av-ai-send-btn"
               aria-label="Send message"
             >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
                 <line x1="22" y1="2" x2="11" y2="13" />
                 <polygon points="22 2 15 22 11 13 2 9 22 2" />
               </svg>
@@ -387,17 +495,38 @@ export default function AvailyncAssistantWidget() {
         type="button"
         className="av-ai-fab av-btn-press"
         onClick={() => setOpen((v) => !v)}
-        aria-label={open ? 'Close Availync AI Assistant' : 'Open Availync AI Assistant'}
+        aria-label={
+          open ? "Close Availync AI Assistant" : "Open Availync AI Assistant"
+        }
         aria-expanded={open}
         title="Availync AI Assistant"
       >
         {open ? (
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
             <line x1="6" y1="6" x2="18" y2="18" />
             <line x1="18" y1="6" x2="6" y2="18" />
           </svg>
         ) : (
-          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg
+            width="23"
+            height="23"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             <circle cx="9" cy="10" r="1" fill="currentColor" />
             <circle cx="12" cy="10" r="1" fill="currentColor" />

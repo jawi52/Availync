@@ -294,7 +294,12 @@ export default function TeamBuilderPage() {
           {result.uncovered?.length > 0 && (
             <div className="alert alert-warning small">
               Not currently covered in this area/radius:{' '}
-              {result.uncovered.map((id) => categoryNameById(id)).join(', ')}
+              {result.uncovered
+                .map((item) => {
+                  const catId = typeof item === 'object' && item !== null ? item.categoryId : item;
+                  return categoryNameById(catId);
+                })
+                .join(', ')}
             </div>
           )}
 
