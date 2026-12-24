@@ -1,0 +1,273 @@
+name: Deploy Availync Candidate (v2) to Azure Container Apps (Manual)
+
+# Safety policy: NEVER auto-deploy on pushes to main or development branches.
+# Deploys ONLY the separate candidate app (availync-prod-app-v2) in availync-prod-wp-env.
+# Does NOT touch availync-prod-app, availync-prod-db, or DNS.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_deploy:
+        description: "Type DEPLOY to confirm deploying this build to availync-prod-app-v2"
+        required: true
+        type: string
+      environment_name:
+        description: "Target GitHub Environment (e.g. production or staging)"
+        required: false
+        default: "production"
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  validate-and-deploy-v2:
+    if: ${{ inputs.confirm_deploy == 'DEPLOY' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 and Node 22
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run frontend lint, test, and backend build/unit tests before packaging
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run lint
+          npm --prefix frontend test
+          npm --prefix frontend run build
+          dotnet restore Availync.slnx
+          dotnet build Availync.slnx -c Release --no-restore
+          dotnet test Availync.slnx -c Release --no-build --filter "FullyQualifiedName!~DatabaseIntegrationTests&FullyQualifiedName!~Marketplace&FullyQualifiedName!~NotificationsAndMessagingIntegrationTests&FullyQualifiedName!~ReviewsRepositoryIntegrationTests&FullyQualifiedName!~AvailabilityRepositoryIntegrationTests&FullyQualifiedName!~ProviderListingRepositoryTests&FullyQualifiedName!~ProviderLoaderTests&FullyQualifiedName!~LocationsSnapshotsAndAnnouncementsTests"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push immutable Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/availync:${{ github.sha }}
+
+      - name: Azure Login with OIDC (when configured)
+        if: ${{ vars.AZURE_CLIENT_ID != '' }}
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Azure Login with existing service-credential secret
+        if: ${{ vars.AZURE_CLIENT_ID == '' }}
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Create or update Azure Container App v2 (WorkloadProfiles Consumption, Key Vault references)
+        env:
+          ACA_NAME: availync-prod-app-v2
+          ACA_RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+          ACA_ENV: availync-prod-wp-env
+          ACA_IMAGE: ghcr.io/${{ github.repository_owner }}/availync:${{ github.sha }}
+          ACA_IDENTITY: /subscriptions/${{ vars.AZURE_SUBSCRIPTION_ID }}/resourcegroups/${{ vars.AZURE_RESOURCE_GROUP }}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/availync-backend-identity
+          KV_NAME: availync-prod-kv-9262
+          KV: https://availync-prod-kv-9262.vault.azure.net/secrets
+        run: |
+          set +x
+          cleanup_secrets() {
+            unset GHCR_TOKEN
+          }
+          trap cleanup_secrets EXIT
+
+          GHCR_TOKEN="$(az keyvault secret show --vault-name "$KV_NAME" --name "GHCR-Pull-Token" --query value -o tsv)"
+          if [ -z "$GHCR_TOKEN" ]; then
+            echo "::error::Required Key Vault secret 'GHCR-Pull-Token' is empty or could not be retrieved"
+            exit 1
+          fi
+          echo "::add-mask::$GHCR_TOKEN"
+
+          if ! az containerapp show --name "$ACA_NAME" --resource-group "$ACA_RG" >/dev/null 2>&1; then
+            az containerapp create \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --environment "$ACA_ENV" \
+              --workload-profile-name Consumption \
+              --image "$ACA_IMAGE" \
+              --ingress external \
+              --target-port 8080 \
+              --min-replicas 1 \
+              --max-replicas 1 \
+              --cpu 0.5 \
+              --memory 1Gi \
+              --user-assigned "$ACA_IDENTITY" \
+              --registry-server ghcr.io \
+              --registry-username "uzairumar1029-creator" \
+              --registry-password "$GHCR_TOKEN" \
+              --secrets \
+                sqlconnection="keyvaultref:$KV/SqlConnectionString,identityref:$ACA_IDENTITY" \
+                emailpassword="keyvaultref:$KV/Email--Password,identityref:$ACA_IDENTITY" \
+                emailuser="keyvaultref:$KV/Email--User,identityref:$ACA_IDENTITY" \
+                emailfrom="keyvaultref:$KV/Email--FromAddress,identityref:$ACA_IDENTITY" \
+                googleclientid="keyvaultref:$KV/Authentication--Google--ClientId,identityref:$ACA_IDENTITY" \
+                googleclientsecret="keyvaultref:$KV/Authentication--Google--ClientSecret,identityref:$ACA_IDENTITY" \
+                geminiapikey="keyvaultref:$KV/AI--Gemini--ApiKey,identityref:$ACA_IDENTITY" \
+                groqapikey="keyvaultref:$KV/AI--Groq--ApiKey,identityref:$ACA_IDENTITY" \
+                otppepper="keyvaultref:$KV/Otp--Pepper,identityref:$ACA_IDENTITY" \
+              --env-vars \
+                ASPNETCORE_ENVIRONMENT=Production \
+                ASPNETCORE_URLS=http://+:8080 \
+                Frontend__BaseUrl=https://availync.app \
+                Frontend__AllowedOrigins__0=https://availync.app \
+                Frontend__AllowedOrigins__1=https://availync-prod-app-v2.greenmushroom-67177108.centralindia.azurecontainerapps.io \
+                "AllowedHosts=availync.app;*.azurecontainerapps.io" \
+                Database__EnableStartupInitialization=false \
+                AdminSeed__EnableStartupProvisioning=false \
+                Email__Provider=Smtp \
+                Email__Host=smtp-relay.brevo.com \
+                Email__Port=587 \
+                Email__UseStartTls=true \
+                Email__FromName=Availync \
+                Authentication__RequireVerifiedEmailOtpOnRegister=true \
+                AI__PreferredProvider=Gemini \
+                AI__AutoFallbackEnabled=true \
+                AI__Gemini__Model=gemini-3.1-flash-lite \
+                AI__Groq__Model=openai/gpt-oss-120b \
+                AI__UsageStore__Mode=SqlServer \
+                Otp__StoreMode=SqlServer \
+                Routing__OsrmBaseUrl= \
+                DataProtection__BlobContainerUrl=https://availyncprodsa9262.blob.core.windows.net/dataprotection \
+                AZURE_CLIENT_ID=b71fc2c5-5e51-40e3-b82b-d14960ef2b7b \
+                ConnectionStrings__DefaultConnection=secretref:sqlconnection \
+                Email__Password=secretref:emailpassword \
+                Email__User=secretref:emailuser \
+                Email__FromAddress=secretref:emailfrom \
+                Authentication__Google__ClientId=secretref:googleclientid \
+                Authentication__Google__ClientSecret=secretref:googleclientsecret \
+                AI__Gemini__ApiKey=secretref:geminiapikey \
+                AI__Groq__ApiKey=secretref:groqapikey \
+                Otp__Pepper=secretref:otppepper
+          else
+            az containerapp identity assign \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --user-assigned "$ACA_IDENTITY"
+
+            az containerapp secret set \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --secrets \
+                sqlconnection="keyvaultref:$KV/SqlConnectionString,identityref:$ACA_IDENTITY" \
+                emailpassword="keyvaultref:$KV/Email--Password,identityref:$ACA_IDENTITY" \
+                emailuser="keyvaultref:$KV/Email--User,identityref:$ACA_IDENTITY" \
+                emailfrom="keyvaultref:$KV/Email--FromAddress,identityref:$ACA_IDENTITY" \
+                googleclientid="keyvaultref:$KV/Authentication--Google--ClientId,identityref:$ACA_IDENTITY" \
+                googleclientsecret="keyvaultref:$KV/Authentication--Google--ClientSecret,identityref:$ACA_IDENTITY" \
+                geminiapikey="keyvaultref:$KV/AI--Gemini--ApiKey,identityref:$ACA_IDENTITY" \
+                groqapikey="keyvaultref:$KV/AI--Groq--ApiKey,identityref:$ACA_IDENTITY" \
+                otppepper="keyvaultref:$KV/Otp--Pepper,identityref:$ACA_IDENTITY"
+
+            az containerapp registry set \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --server ghcr.io \
+              --username "uzairumar1029-creator" \
+              --password "$GHCR_TOKEN"
+
+            az containerapp ingress update \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --target-port 8080
+
+            az containerapp update \
+              --name "$ACA_NAME" \
+              --resource-group "$ACA_RG" \
+              --image "$ACA_IMAGE" \
+              --set-env-vars \
+                ASPNETCORE_ENVIRONMENT=Production \
+                ASPNETCORE_URLS=http://+:8080 \
+                Frontend__BaseUrl=https://availync.app \
+                Frontend__AllowedOrigins__0=https://availync.app \
+                Frontend__AllowedOrigins__1=https://availync-prod-app-v2.greenmushroom-67177108.centralindia.azurecontainerapps.io \
+                "AllowedHosts=availync.app;*.azurecontainerapps.io" \
+                Database__EnableStartupInitialization=false \
+                AdminSeed__EnableStartupProvisioning=false \
+                Email__Provider=Smtp \
+                Email__Host=smtp-relay.brevo.com \
+                Email__Port=587 \
+                Email__UseStartTls=true \
+                Email__FromName=Availync \
+                Authentication__RequireVerifiedEmailOtpOnRegister=true \
+                AI__PreferredProvider=Gemini \
+                AI__AutoFallbackEnabled=true \
+                AI__Gemini__Model=gemini-3.1-flash-lite \
+                AI__Groq__Model=openai/gpt-oss-120b \
+                AI__UsageStore__Mode=SqlServer \
+                Otp__StoreMode=SqlServer \
+                Routing__OsrmBaseUrl= \
+                DataProtection__BlobContainerUrl=https://availyncprodsa9262.blob.core.windows.net/dataprotection \
+                AZURE_CLIENT_ID=b71fc2c5-5e51-40e3-b82b-d14960ef2b7b \
+                ConnectionStrings__DefaultConnection=secretref:sqlconnection \
+                Email__Password=secretref:emailpassword \
+                Email__User=secretref:emailuser \
+                Email__FromAddress=secretref:emailfrom \
+                Authentication__Google__ClientId=secretref:googleclientid \
+                Authentication__Google__ClientSecret=secretref:googleclientsecret \
+                AI__Gemini__ApiKey=secretref:geminiapikey \
+                AI__Groq__ApiKey=secretref:groqapikey \
+                Otp__Pepper=secretref:otppepper
+          fi
+          cleanup_secrets
+
+      - name: Verify Container App v2 revision readiness and health
+        env:
+          ACA_NAME: availync-prod-app-v2
+          ACA_RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          REV_NAME="$(az containerapp show --name "$ACA_NAME" --resource-group "$ACA_RG" --query "properties.latestRevisionName" -o tsv)"
+          if [ -z "$REV_NAME" ]; then echo "::error::Could not determine latest revision name"; exit 1; fi
+          echo "Waiting for revision $REV_NAME..."
+
+          for i in $(seq 1 24); do
+            STATE_JSON="$(az containerapp revision show --name "$ACA_NAME" --resource-group "$ACA_RG" --revision "$REV_NAME" --query "{prov:properties.provisioningState,health:properties.healthState,fqdn:properties.fqdn}" -o json)"
+            PROV="$(echo "$STATE_JSON" | jq -r '.prov // ""')"
+            HEALTH="$(echo "$STATE_JSON" | jq -r '.health // ""')"
+            REV_FQDN="$(echo "$STATE_JSON" | jq -r '.fqdn // ""')"
+            echo "Attempt $i: provisioningState=$PROV healthState=$HEALTH"
+            if [ "$PROV" = "Provisioned" ] && { [ "$HEALTH" = "Healthy" ] || [ "$HEALTH" = "None" ]; }; then
+              break
+            fi
+            if [ "$PROV" = "Failed" ] || [ "$HEALTH" = "Unhealthy" ]; then
+              echo "::error::Revision $REV_NAME failed (prov=$PROV, health=$HEALTH)"
+              exit 1
+            fi
+            sleep 5
+          done
+
+          if [ "$PROV" != "Provisioned" ] || { [ "$HEALTH" != "Healthy" ] && [ "$HEALTH" != "None" ]; }; then
+            echo "::error::Revision $REV_NAME did not become ready (prov=$PROV, health=$HEALTH)"
+            exit 1
+          fi
+
+          curl --fail --silent --show-error "https://$REV_FQDN/api/health/live"
+          echo ""
+          DB_CODE="$(curl -s -o /dev/null -w "%{http_code}" "https://$REV_FQDN/api/health/db")"
+          echo "Database health endpoint status: HTTP $DB_CODE"
+          az containerapp ingress traffic show --name "$ACA_NAME" --resource-group "$ACA_RG" -o table
