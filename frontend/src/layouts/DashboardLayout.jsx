@@ -119,7 +119,7 @@ function SidebarIcon({ name }) {
 }
 
 export default function DashboardLayout({ mode = 'customer', children }) {
-  const { user, isAdmin, hasProviderProfile, logout } = useAuth();
+  const { user, isAdmin, hasProviderProfile, setActiveMode, logout } = useAuth();
   const { unreadNotifications, unreadMessages } = useRealtime();
   const location = useLocation();
   const navigate = useNavigate();
@@ -300,16 +300,24 @@ export default function DashboardLayout({ mode = 'customer', children }) {
                 <button
                   type="button"
                   className={mode === 'customer' ? 'active' : ''}
-                  onClick={() => navigate('/customer/dashboard')}
+                  onClick={() => {
+                    setActiveMode('customer');
+                    navigate('/customer/dashboard');
+                  }}
                 >
                   Customer
                 </button>
                 <button
                   type="button"
                   className={mode === 'provider' ? 'active' : ''}
-                  onClick={() =>
-                    navigate(hasProviderProfile ? '/provider/dashboard' : '/provider/onboarding')
-                  }
+                  onClick={() => {
+                    if (hasProviderProfile) {
+                      setActiveMode('provider');
+                      navigate('/provider/dashboard');
+                    } else {
+                      navigate('/provider/onboarding');
+                    }
+                  }}
                 >
                   Provider
                 </button>

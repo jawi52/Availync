@@ -1,9 +1,26 @@
 /**
- * Shared Availync brand logo wordmark.
+ * Shared Availync brand logo combining the brand symbol and wordmark.
  */
-export default function BrandLogo({ suffix = '', inverted = false, height = 40 }) {
+export default function BrandLogo({ suffix = '', inverted = false, height = 38, showSymbol = true }) {
+  const iconSize = Math.round(height * 0.84);
   return (
     <span className="d-inline-flex align-items-center gap-2" style={{ lineHeight: 1 }}>
+      {showSymbol && (
+        <img
+          src="/favicon.png"
+          alt=""
+          aria-hidden="true"
+          style={{
+            height: `${iconSize}px`,
+            width: `${iconSize}px`,
+            objectFit: 'contain',
+            display: 'block',
+            borderRadius: '8px',
+            flexShrink: 0,
+            filter: inverted ? 'brightness(0) invert(1)' : undefined,
+          }}
+        />
+      )}
       <img
         src="/logo.png"
         alt="Availync"
@@ -11,7 +28,7 @@ export default function BrandLogo({ suffix = '', inverted = false, height = 40 }
           height: `${height}px`,
           width: 'auto',
           display: 'block',
-          transform: 'translateY(3px)',
+          transform: 'translateY(2px)',
           filter: inverted ? 'brightness(0) invert(1)' : undefined,
         }}
       />

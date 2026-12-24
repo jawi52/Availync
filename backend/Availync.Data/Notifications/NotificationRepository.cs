@@ -277,6 +277,35 @@ public sealed class NotificationRepository : INotificationRepository
         return affected > 0;
     }
 
+    public async Task<int> DeleteAllAsync(int userId, CancellationToken ct = default)
+    {
+        const string sql = @"
+            DELETE FROM Notifications
+            WHERE recipient_user_id = @UserId;";
+
+        await using var conn = _connectionFactory.Create();
+        await conn.OpenAsync(ct);
+        await using var trans = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+        try
+        {
+            const string outboxSql = @"
+                DELETE FROM NotificationOutbox
+                WHERE recipient_user_id = @UserId;";
+            await conn.ExecuteAsync(
+                new CommandDefinition(outboxSql, new { UserId = userId }, trans, cancellationToken: ct));
+
+            int affected = await conn.ExecuteAsync(
+                new CommandDefinition(sql, new { UserId = userId }, trans, cancellationToken: ct));
+            await trans.CommitAsync(ct);
+            return affected;
+        }
+        catch
+        {
+            await trans.RollbackAsync(ct);
+            throw;
+        }
+    }
+
     public async Task<NotificationPreferencesDto> GetPreferencesAsync(int userId, CancellationToken ct = default)
     {
         const string sql = @"

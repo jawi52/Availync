@@ -38,6 +38,8 @@ public interface INotificationRepository
 
     Task<bool> DeleteAsync(int notificationId, int userId, CancellationToken ct = default);
 
+    Task<int> DeleteAllAsync(int userId, CancellationToken ct = default);
+
     Task<NotificationPreferencesDto> GetPreferencesAsync(int userId, CancellationToken ct = default);
 
     Task<NotificationPreferencesDto> UpdatePreferencesAsync(

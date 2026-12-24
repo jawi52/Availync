@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo.jsx';
 import LocationSelector from '../components/LocationSelector.jsx';
 import { ErrorBanner } from '../components/StateBanner.jsx';
-import { findAreaCoordinates } from '../data/pakistanLocations.js';
+import { findAreaCoordinates, findNearestCityArea } from '../data/pakistanLocations.js';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { formatPkr } from '../utils/formatters.js';
 
@@ -77,9 +77,16 @@ export default function CustomerOnboardingPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const nearest = findNearestCityArea(lat, lng);
+        if (nearest) {
+          setSelectedCity(nearest.city);
+          setSelectedArea(nearest.area);
+        }
         setLocationMode('coords');
-        setLatitude(pos.coords.latitude.toFixed(6));
-        setLongitude(pos.coords.longitude.toFixed(6));
+        setLatitude(lat.toFixed(6));
+        setLongitude(lng.toFixed(6));
         setValidationError(null);
       },
       () => setValidationError('Could not retrieve GPS coordinates. Please select your city and area.')

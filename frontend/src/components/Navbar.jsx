@@ -6,7 +6,7 @@ import { useRealtime } from '../context/RealtimeContext.jsx';
 import { getInitials } from '../utils/formatters.js';
 
 export default function Navbar() {
-  const { user, isAuthenticated, isAdmin, hasProviderProfile, logout } = useAuth();
+  const { user, isAuthenticated, isAdmin, hasProviderProfile, activeMode, logout } = useAuth();
   const { unreadNotifications, unreadMessages } = useRealtime();
   const navigate = useNavigate();
   const location = useLocation();
@@ -19,7 +19,11 @@ export default function Navbar() {
     navigate('/');
   };
 
-  const dashboardHref = isAdmin ? '/admin' : hasProviderProfile ? '/provider/dashboard' : '/customer/dashboard';
+  const dashboardHref = isAdmin
+    ? '/admin'
+    : hasProviderProfile && activeMode === 'provider'
+      ? '/provider/dashboard'
+      : '/customer/dashboard';
   const navClass = ({ isActive }) => `av-nav-link${isActive ? ' active' : ''}`;
 
   const primaryLinks = (

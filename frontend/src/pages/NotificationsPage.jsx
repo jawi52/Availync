@@ -51,7 +51,7 @@ export default function NotificationsPage() {
   const pageSize = 20;
 
   const loadNotifications = useCallback(
-    async (targetPage = page, append = false) => {
+    async (targetPage = 1, append = false) => {
       setLoading(true);
       setError(null);
       try {
@@ -62,7 +62,12 @@ export default function NotificationsPage() {
           pageSize,
         });
         const nextItems = res?.items || [];
-        setItems((prev) => (append ? [...prev, ...nextItems] : nextItems));
+        setItems((prev) => {
+          if (!append) return nextItems;
+          const seen = new Set(prev.map((n) => n.notificationId));
+          const uniqueNext = nextItems.filter((n) => !seen.has(n.notificationId));
+          return [...prev, ...uniqueNext];
+        });
         setTotalCount(Number(res?.totalCount || 0));
       } catch (err) {
         setError(err);
@@ -70,7 +75,7 @@ export default function NotificationsPage() {
         setLoading(false);
       }
     },
-    [unreadOnly, eventTypeFilter, page]
+    [unreadOnly, eventTypeFilter]
   );
 
   useEffect(() => {
@@ -78,7 +83,7 @@ export default function NotificationsPage() {
       loadNotifications(1, false);
     }, 0);
     return () => clearTimeout(id);
-  }, [unreadOnly, eventTypeFilter, loadNotifications]);
+  }, [loadNotifications]);
 
   useEffect(() => {
     return subscribeNotifications((incoming) => {
@@ -185,6 +190,29 @@ export default function NotificationsPage() {
     }
   };
 
+  const handleClearAll = async () => {
+    if (items.length === 0 && totalCount === 0) return;
+    const confirmed = window.confirm(
+      'Clear all notifications? This permanently deletes all notifications in your inbox.'
+    );
+    if (!confirmed) return;
+
+    setError(null);
+    setBusyId('clear-all');
+    try {
+      await notificationsApi.clearAll();
+      setItems([]);
+      setTotalCount(0);
+      setPage(1);
+      setUnreadNotifications(0);
+      await refreshUnreadCounts();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const hasMore = items.length < totalCount;
 
   return (
@@ -198,14 +226,25 @@ export default function NotificationsPage() {
             Real-time updates for your requests, offers, jobs, messages, and account activity.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleMarkAllRead}
-          className="av-btn av-btn-outline av-btn-press btn-sm px-3 py-2"
-          disabled={items.every((i) => i.isRead)}
-        >
-          Mark all as read
-        </button>
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <button
+            type="button"
+            onClick={handleMarkAllRead}
+            className="av-btn av-btn-outline av-btn-press btn-sm px-3 py-2"
+            disabled={items.length === 0 || items.every((i) => i.isRead)}
+          >
+            Mark all as read
+          </button>
+          <button
+            type="button"
+            onClick={handleClearAll}
+            className="av-btn av-btn-outline av-btn-press btn-sm px-3 py-2"
+            style={{ color: 'var(--av-danger)', borderColor: 'rgba(180, 35, 24, 0.35)' }}
+            disabled={(items.length === 0 && totalCount === 0) || busyId === 'clear-all'}
+          >
+            {busyId === 'clear-all' ? 'Clearing...' : 'Clear all'}
+          </button>
+        </div>
       </div>
 
       <div className="av-card p-3 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-3">

@@ -35,6 +35,7 @@ export default function MessagesPage() {
   const [convFilter, setConvFilter] = useState('');
 
   const messagesEndRef = useRef(null);
+  const threadSeqRef = useRef(0);
 
   const loadConversations = useCallback(async () => {
     setLoadingList(true);
@@ -58,6 +59,7 @@ export default function MessagesPage() {
 
   const loadThread = useCallback(
     async (convId) => {
+      const seq = ++threadSeqRef.current;
       if (!convId) {
         setSelectedConv(null);
         setMessages([]);
@@ -69,24 +71,33 @@ export default function MessagesPage() {
       setChatError(null);
       setClearedNotice(null);
       try {
-        const conv = await messagingApi.getConversation(convId);
+        const [conv, msgRes] = await Promise.all([
+          messagingApi.getConversation(convId),
+          messagingApi.getMessages(convId, 1, 50).catch((err) => {
+            if (err?.status === 410) return { __cleared: true };
+            throw err;
+          }),
+        ]);
+
+        if (seq !== threadSeqRef.current) return;
         setSelectedConv(conv);
 
-        if (conv?.status === 'Cleared') {
+        if (conv?.status === 'Cleared' || msgRes?.__cleared) {
           setMessages([]);
           setClearedNotice('This conversation was cleared after the job was completed.');
           return;
         }
 
-        const msgRes = await messagingApi.getMessages(convId, 1, 50);
         setMessages(msgRes?.items || []);
 
         await messagingApi.markRead(convId).catch(() => null);
+        if (seq !== threadSeqRef.current) return;
         setConversations((prev) =>
           prev.map((c) => (c.conversationId === convId ? { ...c, unreadCount: 0 } : c))
         );
         await refreshUnreadCounts();
       } catch (err) {
+        if (seq !== threadSeqRef.current) return;
         if (err?.status === 410) {
           setMessages([]);
           setClearedNotice('This conversation was cleared after the job was completed.');
@@ -94,7 +105,9 @@ export default function MessagesPage() {
           setChatError(err);
         }
       } finally {
-        setLoadingMessages(false);
+        if (seq === threadSeqRef.current) {
+          setLoadingMessages(false);
+        }
       }
     },
     [refreshUnreadCounts]
@@ -264,24 +277,20 @@ export default function MessagesPage() {
 
       {/* Unified Split-Pane Messaging Shell */}
       <div
-        className="bg-white border rounded-4 overflow-hidden d-flex"
+        className="bg-white border rounded-4 overflow-hidden d-flex av-messages-shell"
         style={{
           borderColor: 'var(--av-border-strong)',
           boxShadow: 'var(--av-shadow-md)',
-          height: 'calc(100vh - 185px)',
-          minHeight: 540,
+          height: 'min(calc(100svh - 190px), 760px)',
+          minHeight: '380px',
         }}
       >
         {/* Left Pane: Thread List */}
         <aside
-          className={`d-flex flex-column border-end ${
+          className={`d-flex flex-column border-end av-messages-sidebar ${
             activeConversationId ? 'd-none d-lg-flex' : 'd-flex w-100'
           }`}
           style={{
-            width: '100%',
-            maxWidth: '100%',
-            flexBasis: '340px',
-            flexShrink: 0,
             backgroundColor: '#F8FBF9',
             borderColor: 'var(--av-border)',
           }}
@@ -431,13 +440,13 @@ export default function MessagesPage() {
             <>
               {/* Thread Top Bar */}
               <div
-                className="px-4 py-3 border-bottom d-flex align-items-center justify-content-between gap-2 bg-white"
+                className="px-3 px-md-4 py-3 border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2 bg-white"
                 style={{ borderColor: 'var(--av-border)' }}
               >
-                <div className="d-flex align-items-center gap-3 min-w-0">
+                <div className="d-flex align-items-center gap-2 gap-md-3 min-w-0 flex-grow-1">
                   <Link
                     to="/messages"
-                    className="av-btn av-btn-outline py-1 px-2 d-lg-none"
+                    className="av-btn av-btn-outline py-1 px-2 d-lg-none flex-shrink-0"
                     style={{ fontSize: '0.8rem' }}
                   >
                     Back
@@ -445,14 +454,14 @@ export default function MessagesPage() {
                   <span className="av-avatar flex-shrink-0" style={{ width: 38, height: 38, fontSize: '0.82rem' }}>
                     {getInitials(getOtherParticipant(selectedConv))}
                   </span>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-grow-1">
                     <strong className="d-block text-truncate" style={{ color: 'var(--av-dark)', fontSize: '0.95rem' }}>
                       {getOtherParticipant(selectedConv)}
                     </strong>
                     {selectedConv && (
-                      <div className="d-flex align-items-center gap-2 small text-muted" style={{ fontSize: '0.76rem' }}>
-                        <span className="text-truncate">{selectedConv.serviceTitle}</span>
-                        <span>&middot;</span>
+                      <div className="d-flex flex-wrap align-items-center gap-1 gap-md-2 small text-muted" style={{ fontSize: '0.76rem' }}>
+                        <span className="text-truncate" style={{ maxWidth: 220 }}>{selectedConv.serviceTitle}</span>
+                        <span className="d-none d-sm-inline">&middot;</span>
                         <span className="av-tag av-tag-aubergine py-0 px-2" style={{ fontSize: '0.68rem' }}>
                           {selectedConv.jobId
                             ? `Job #${selectedConv.jobId} · ${selectedConv.jobStatus}`
@@ -465,7 +474,7 @@ export default function MessagesPage() {
 
                 <button
                   type="button"
-                  className="av-btn av-btn-ghost btn-sm px-2 text-muted"
+                  className="av-btn av-btn-ghost btn-sm px-2 text-muted flex-shrink-0"
                   style={{ fontSize: '0.8rem' }}
                   onClick={() => setShowReport((v) => !v)}
                 >
@@ -474,19 +483,20 @@ export default function MessagesPage() {
               </div>
 
               {reportMsg && (
-                <div className="alert alert-success py-2 px-4 rounded-0 border-0 small mb-0">{reportMsg}</div>
+                <div className="alert alert-success py-2 px-3 px-md-4 rounded-0 border-0 small mb-0">{reportMsg}</div>
               )}
 
               {showReport && (
                 <form
                   onSubmit={handleReport}
-                  className="px-4 py-2 border-bottom bg-light"
+                  className="px-3 px-md-4 py-2 border-bottom bg-light"
                   style={{ borderColor: 'var(--av-border)' }}
                 >
-                  <div className="d-flex gap-2 align-items-center">
+                  <div className="d-flex flex-wrap gap-2 align-items-center">
                     <input
                       type="text"
-                      className="av-input py-1"
+                      className="av-input py-1 flex-grow-1"
+                      style={{ minWidth: 180 }}
                       placeholder="Describe the issue (max 500 chars)..."
                       maxLength={500}
                       value={reportReason}
@@ -569,13 +579,13 @@ export default function MessagesPage() {
                   </div>
 
                   {/* Pill Composer */}
-                  <div className="p-3 border-top bg-white" style={{ borderColor: 'var(--av-border)' }}>
-                    <form onSubmit={handleSend} className="d-flex align-items-center gap-2">
+                  <div className="p-2 p-sm-3 border-top bg-white" style={{ borderColor: 'var(--av-border)' }}>
+                    <form onSubmit={handleSend} className="d-flex align-items-center gap-2 min-w-0">
                       <input
                         type="text"
-                        className="av-input av-input-pill flex-grow-1"
+                        className="av-input av-input-pill flex-grow-1 min-w-0"
                         style={{ backgroundColor: '#F8FBF9' }}
-                        placeholder="Write a message to coordinate arrival or details..."
+                        placeholder="Write a message..."
                         maxLength={2000}
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
@@ -584,11 +594,11 @@ export default function MessagesPage() {
                       />
                       <button
                         type="submit"
-                        className="av-btn av-btn-aubergine av-btn-press px-4 d-inline-flex align-items-center gap-2"
+                        className="av-btn av-btn-aubergine av-btn-press px-3 px-sm-4 d-inline-flex align-items-center gap-1 flex-shrink-0"
                         style={{ height: 42 }}
                         disabled={sending || !draft.trim() || Boolean(clearedNotice)}
                       >
-                        <span>{sending ? 'Sending...' : 'Send'}</span>
+                        <span className="d-none d-sm-inline">{sending ? 'Sending...' : 'Send'}</span>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <line x1="22" y1="2" x2="11" y2="13" />
                           <polygon points="22 2 15 22 11 13 2 9 22 2" />

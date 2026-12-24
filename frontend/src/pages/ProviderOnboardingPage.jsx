@@ -5,6 +5,7 @@ import { ErrorBanner } from '../components/StateBanner.jsx';
 import LocationSelector from '../components/LocationSelector.jsx';
 import {
   findAreaCoordinates,
+  findNearestCityArea,
   inferCityAndAreaFromProfile,
   resolveBackendAreaId,
 } from '../data/pakistanLocations.js';
@@ -172,9 +173,16 @@ export default function ProviderOnboardingPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const nearest = findNearestCityArea(lat, lng);
+        if (nearest) {
+          setSelectedCity(nearest.city);
+          setSelectedArea(nearest.area);
+        }
         setLocationMode('coords');
-        setLatitude(pos.coords.latitude.toFixed(6));
-        setLongitude(pos.coords.longitude.toFixed(6));
+        setLatitude(lat.toFixed(6));
+        setLongitude(lng.toFixed(6));
         setValidationError(null);
       },
       () => setValidationError('Could not retrieve GPS coordinates. Please select an area or enter coordinates.')

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import AvailyncMap from '../components/AvailyncMap.jsx';
 import StarRating from '../components/StarRating.jsx';
 import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
-import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
+import { findAreaCoordinates, findNearestCityArea, getAreasForCity, getCities } from '../data/pakistanLocations.js';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { aiApi } from '../services/aiApi.js';
 import { searchApi } from '../services/searchApi.js';
@@ -237,11 +237,19 @@ export default function SearchResultsPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const nearest = findNearestCityArea(lat, lng);
+        if (nearest) {
+          setSelectedCity(nearest.city);
+          setSelectedArea(nearest.area);
+        }
         setCustomCoords({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          label: 'Your current location',
+          lat,
+          lng,
+          label: nearest ? nearest.label : 'Your current location',
         });
+        setError(null);
       },
       () => setError('Unable to access your GPS location. Please choose an area instead.')
     );

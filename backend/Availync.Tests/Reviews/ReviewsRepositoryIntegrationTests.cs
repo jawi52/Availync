@@ -188,7 +188,7 @@ public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
 
         var hiddenItem = Assert.Single(hiddenOnly.Items);
         Assert.Equal(hidden.ReviewId, hiddenItem.ReviewId);
-        dotnet run --project backend / Availync.Api--launch - profile http Assert.Equal("Hidden", hiddenItem.Visibility);
+        Assert.Equal("Hidden", hiddenItem.Visibility);
         Assert.Equal("Review Test Customer", hiddenItem.CustomerName);
         Assert.Equal("Review Test Provider", hiddenItem.ProviderName);
     }
