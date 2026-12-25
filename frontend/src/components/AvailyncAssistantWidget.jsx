@@ -6,6 +6,53 @@ import { formatPkr } from "../utils/formatters.js";
 
 const GUEST_ID_KEY = "availync_ai_guest_id";
 const CONV_ID_KEY = "availync_ai_conv_id";
+const FAB_POS_KEY = "availync_ai_fab_pos_v1";
+const FAB_EDGE_MARGIN = 12;
+const DRAG_THRESHOLD_PX = 5;
+
+function getFabSize() {
+  return typeof window !== "undefined" && window.innerWidth < 576 ? 48 : 54;
+}
+
+function clampFabPosition(pos, fabSize = getFabSize()) {
+  if (!pos || typeof window === "undefined") return null;
+  const maxX = Math.max(FAB_EDGE_MARGIN, window.innerWidth - fabSize - FAB_EDGE_MARGIN);
+  const maxY = Math.max(FAB_EDGE_MARGIN, window.innerHeight - fabSize - FAB_EDGE_MARGIN);
+  return {
+    x: Math.round(Math.min(Math.max(FAB_EDGE_MARGIN, Number(pos.x)), maxX)),
+    y: Math.round(Math.min(Math.max(FAB_EDGE_MARGIN, Number(pos.y)), maxY)),
+  };
+}
+
+function loadSavedFabPosition() {
+  try {
+    const raw = localStorage.getItem(FAB_POS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      Number.isFinite(Number(parsed.x)) &&
+      Number.isFinite(Number(parsed.y))
+    ) {
+      return clampFabPosition({ x: Number(parsed.x), y: Number(parsed.y) });
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveFabPosition(pos) {
+  try {
+    if (!pos) {
+      localStorage.removeItem(FAB_POS_KEY);
+    } else {
+      localStorage.setItem(FAB_POS_KEY, JSON.stringify({ x: pos.x, y: pos.y }));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 let _idSeq = 0;
 function nextLocalId(prefix) {
@@ -53,9 +100,162 @@ export default function AvailyncAssistantWidget() {
     }
   });
 
+  const [fabPos, setFabPos] = useState(() => loadSavedFabPosition());
+  const [dragging, setDragging] = useState(false);
+
   const guestSessionId = useMemo(() => getOrCreateGuestId(), []);
   const endRef = useRef(null);
   const inputRef = useRef(null);
+  const fabRef = useRef(null);
+  const dragStateRef = useRef({
+    active: false,
+    moved: false,
+    pointerId: null,
+    startClientX: 0,
+    startClientY: 0,
+    originX: 0,
+    originY: 0,
+  });
+  const suppressClickRef = useRef(false);
+
+  // Re-clamp persisted position whenever viewport resizes or rotates
+  useEffect(() => {
+    const handleResize = () => {
+      setFabPos((prev) => {
+        if (!prev) return prev;
+        const clamped = clampFabPosition(prev);
+        if (clamped && (clamped.x !== prev.x || clamped.y !== prev.y)) {
+          saveFabPosition(clamped);
+          return clamped;
+        }
+        return prev;
+      });
+    };
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("orientationchange", handleResize);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("orientationchange", handleResize);
+    };
+  }, []);
+
+  const handleResetPosition = () => {
+    setFabPos(null);
+    saveFabPosition(null);
+  };
+
+  const handleFabPointerDown = (e) => {
+    // Ignore non-primary mouse buttons
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.pointerType !== "touch") e.preventDefault();
+    const rect = fabRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dragStateRef.current = {
+      active: true,
+      moved: false,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+    };
+    suppressClickRef.current = false;
+
+    const onMove = (moveEvt) => {
+      const ds = dragStateRef.current;
+      if (!ds.active || moveEvt.pointerId !== ds.pointerId) return;
+      const dx = moveEvt.clientX - ds.startClientX;
+      const dy = moveEvt.clientY - ds.startClientY;
+      if (!ds.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      if (!ds.moved) {
+        ds.moved = true;
+        suppressClickRef.current = true;
+        setDragging(true);
+        document.body.classList.add("av-is-dragging-fab");
+      }
+      const next = clampFabPosition({ x: ds.originX + dx, y: ds.originY + dy });
+      if (next) setFabPos(next);
+    };
+
+    const finishDrag = (endEvt) => {
+      const ds = dragStateRef.current;
+      if (!ds.active || (endEvt.pointerId != null && endEvt.pointerId !== ds.pointerId)) return;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finishDrag);
+      window.removeEventListener("pointercancel", finishDrag);
+      const didMove = ds.moved;
+      ds.active = false;
+      ds.moved = false;
+      ds.pointerId = null;
+      setDragging(false);
+      document.body.classList.remove("av-is-dragging-fab");
+      if (didMove) {
+        const dx = endEvt.clientX - ds.startClientX;
+        const dy = endEvt.clientY - ds.startClientY;
+        const finalPos = clampFabPosition({ x: ds.originX + dx, y: ds.originY + dy });
+        if (finalPos) {
+          setFabPos(finalPos);
+          saveFabPosition(finalPos);
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", finishDrag);
+  };
+
+  const handleFabClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    setOpen((v) => !v);
+  };
+
+  const handleFabKeyDown = (e) => {
+    if (e.altKey && e.key === "Home") {
+      e.preventDefault();
+      handleResetPosition();
+    }
+  };
+
+  const fabStyle = fabPos
+    ? {
+        left: `${fabPos.x}px`,
+        top: `${fabPos.y}px`,
+        right: "auto",
+        bottom: "auto",
+      }
+    : undefined;
+
+  const panelStyle = useMemo(() => {
+    if (!fabPos || typeof window === "undefined" || window.innerWidth < 576) {
+      return undefined;
+    }
+    const fabSize = getFabSize();
+    const panelWidth = Math.min(390, window.innerWidth - 24);
+    const panelHeight = Math.min(540, window.innerHeight - 168);
+    const gap = 12;
+
+    let left = fabPos.x + fabSize - panelWidth;
+    if (left < FAB_EDGE_MARGIN) left = fabPos.x;
+    left = Math.min(Math.max(FAB_EDGE_MARGIN, left), Math.max(FAB_EDGE_MARGIN, window.innerWidth - panelWidth - FAB_EDGE_MARGIN));
+
+    let top = fabPos.y - panelHeight - gap;
+    if (top < FAB_EDGE_MARGIN) {
+      top = fabPos.y + fabSize + gap;
+    }
+    top = Math.min(Math.max(FAB_EDGE_MARGIN, top), Math.max(FAB_EDGE_MARGIN, window.innerHeight - panelHeight - FAB_EDGE_MARGIN));
+
+    return {
+      left: `${Math.round(left)}px`,
+      top: `${Math.round(top)}px`,
+      right: "auto",
+      bottom: "auto",
+      height: `${Math.round(panelHeight)}px`,
+    };
+  }, [fabPos]);
 
   // Reset conversation binding when authenticated user changes so contexts never mix
   const userKey = user?.id ? `u_${user.id}` : "guest";
@@ -205,6 +405,7 @@ export default function AvailyncAssistantWidget() {
       {open && (
         <section
           className="av-ai-panel"
+          style={panelStyle}
           role="dialog"
           aria-label="Availync AI Assistant"
         >
@@ -249,6 +450,30 @@ export default function AvailyncAssistantWidget() {
             </div>
 
             <div className="d-flex align-items-center gap-1">
+              {fabPos && (
+                <button
+                  type="button"
+                  onClick={handleResetPosition}
+                  className="av-ai-icon-btn"
+                  title="Reset assistant position"
+                  aria-label="Reset assistant position"
+                >
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                    <polyline points="3 3 3 8 8 8" />
+                  </svg>
+                </button>
+              )}
               {messages.length > 0 && (
                 <button
                   type="button"
@@ -492,14 +717,18 @@ export default function AvailyncAssistantWidget() {
       )}
 
       <button
+        ref={fabRef}
         type="button"
-        className="av-ai-fab av-btn-press"
-        onClick={() => setOpen((v) => !v)}
+        className={`av-ai-fab av-btn-press${dragging ? " is-dragging" : ""}`}
+        style={fabStyle}
+        onPointerDown={handleFabPointerDown}
+        onClick={handleFabClick}
+        onKeyDown={handleFabKeyDown}
         aria-label={
           open ? "Close Availync AI Assistant" : "Open Availync AI Assistant"
         }
         aria-expanded={open}
-        title="Availync AI Assistant"
+        title="Availync AI Assistant (drag to move, Alt+Home to reset)"
       >
         {open ? (
           <svg
