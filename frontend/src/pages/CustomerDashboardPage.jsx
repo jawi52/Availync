@@ -33,6 +33,8 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [reviewDoneMsg, setReviewDoneMsg] = useState(null);
+  const [reviewError, setReviewError] = useState(null);
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
   const [jobFilter, setJobFilter] = useState(initialTab === 'jobs' ? 'all' : 'all');
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState(null);
@@ -133,11 +135,25 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
     }
   };
 
+  const openReviewModal = (jobId) => {
+    setReviewError(null);
+    setReviewDoneMsg(null);
+    setReviewRating(5);
+    setReviewComment('');
+    setReviewJobId(jobId);
+  };
+
+  const closeReviewModal = () => {
+    setReviewError(null);
+    setReviewJobId(null);
+  };
+
   const handleSubmitReview = async (e) => {
     e.preventDefault();
-    if (!reviewJobId) return;
-    setActionError(null);
+    if (!reviewJobId || reviewSubmitting) return;
+    setReviewError(null);
     setReviewDoneMsg(null);
+    setReviewSubmitting(true);
     try {
       await marketplaceApi.submitReview(reviewJobId, Number(reviewRating), reviewComment.trim() || null);
       setReviewDoneMsg('Review submitted! Thank you for your feedback.');
@@ -145,11 +161,14 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
       setReviewComment('');
       await loadData();
     } catch (err) {
-      setActionError(err);
+      setReviewError(err);
+    } finally {
+      setReviewSubmitting(false);
     }
   };
 
   const completedJobs = useMemo(() => jobs.filter((j) => j.status === 'Completed'), [jobs]);
+  const unreviewedCompletedJobs = useMemo(() => completedJobs.filter((j) => !j.hasReview), [completedJobs]);
   const activeOrUpcomingJobs = useMemo(
     () => jobs.filter((j) => j.status === 'Accepted' || j.status === 'InProgress'),
     [jobs]
@@ -725,10 +744,10 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                           {reviewDoneMsg}
                         </div>
                       )}
-                      {completedJobs.length > 0 && (
+                      {unreviewedCompletedJobs.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setReviewJobId(completedJobs[0].jobId || completedJobs[0].id)}
+                          onClick={() => openReviewModal(unreviewedCompletedJobs[0].jobId || unreviewedCompletedJobs[0].id)}
                           className="av-btn av-btn-white av-btn-press btn-sm w-100 justify-content-center"
                         >
                           Write a review
@@ -1072,14 +1091,23 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                               </Link>
                             )}
                             {j.status === 'Completed' && (
-                              <button
-                                type="button"
-                                onClick={() => setReviewJobId(jid)}
-                                className="av-btn av-btn-aubergine py-1 px-2"
-                                style={{ fontSize: '0.78rem' }}
-                              >
-                                Review
-                              </button>
+                              j.hasReview ? (
+                                <span
+                                  className="av-badge av-badge-success"
+                                  style={{ fontSize: '0.72rem' }}
+                                >
+                                  Reviewed
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openReviewModal(jid)}
+                                  className="av-btn av-btn-aubergine py-1 px-2"
+                                  style={{ fontSize: '0.78rem' }}
+                                >
+                                  Review
+                                </button>
+                              )
                             )}
                             {(j.status === 'Accepted' || j.status === 'InProgress') && (
                               <button
@@ -1114,7 +1142,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setReviewJobId(null)}
+                    onClick={closeReviewModal}
                     className="btn-close"
                     aria-label="Close review modal"
                   />
@@ -1128,9 +1156,12 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                       id="review-job-select"
                       className="form-select av-select"
                       value={reviewJobId}
-                      onChange={(e) => setReviewJobId(Number(e.target.value))}
+                      onChange={(e) => {
+                        setReviewError(null);
+                        setReviewJobId(Number(e.target.value));
+                      }}
                     >
-                      {completedJobs.map((j) => {
+                      {(unreviewedCompletedJobs.length > 0 ? unreviewedCompletedJobs : completedJobs).map((j) => {
                         const jid = j.jobId || j.id;
                         return (
                           <option key={jid} value={jid}>
@@ -1170,16 +1201,22 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                       onChange={(e) => setReviewComment(e.target.value)}
                     />
                   </div>
+                  <ErrorBanner error={reviewError} />
                   <div className="d-flex justify-content-end gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setReviewJobId(null)}
+                      onClick={closeReviewModal}
+                      disabled={reviewSubmitting}
                       className="av-btn av-btn-ghost btn-sm px-3"
                     >
                       Cancel
                     </button>
-                    <button type="submit" className="av-btn av-btn-aubergine av-btn-press btn-sm px-4">
-                      Submit review
+                    <button
+                      type="submit"
+                      disabled={reviewSubmitting}
+                      className="av-btn av-btn-aubergine av-btn-press btn-sm px-4"
+                    >
+                      {reviewSubmitting ? 'Submitting...' : 'Submit review'}
                     </button>
                   </div>
                 </form>

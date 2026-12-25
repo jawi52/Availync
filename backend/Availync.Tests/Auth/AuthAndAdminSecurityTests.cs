@@ -206,7 +206,30 @@ public sealed class AuthAndAdminSecurityTests
         // Step 2: Fetch setup key/uri using setupToken
         var setupInit = await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(setupToken));
         var setupOk = Assert.IsType<OkObjectResult>(setupInit);
-        Assert.Contains("otpauth://totp/Availync:", ExtractStringProperty(setupOk.Value!, "authenticatorUri"));
+        var uri = ExtractStringProperty(setupOk.Value!, "authenticatorUri");
+        var qrDataUrl = ExtractStringProperty(setupOk.Value!, "qrCodeDataUrl");
+        var sharedKey = ExtractStringProperty(setupOk.Value!, "sharedKey");
+        Assert.Contains("otpauth://totp/Availync:", uri);
+        Assert.Contains("issuer=Availync", uri);
+        Assert.Contains("algorithm=SHA1", uri);
+        Assert.Contains("digits=6", uri);
+        Assert.Contains("period=30", uri);
+        Assert.StartsWith("data:image/svg+xml;base64,", qrDataUrl);
+        Assert.Equal("Availync", ExtractStringProperty(setupOk.Value!, "issuer"));
+        Assert.Equal("admin@availync.pk", ExtractStringProperty(setupOk.Value!, "accountEmail"));
+        Assert.False(string.IsNullOrWhiteSpace(sharedKey));
+
+        // Step 2b: Calling GetMfaSetup again preserves the existing key (no unnecessary rotation)
+        var setupInitAgain = await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(setupToken));
+        var setupAgainOk = Assert.IsType<OkObjectResult>(setupInitAgain);
+        Assert.Equal(sharedKey, ExtractStringProperty(setupAgainOk.Value!, "sharedKey"));
+
+        // Step 2c: Invalid TOTP during enrollment does NOT enable TwoFactorEnabled
+        var badConfirm = await controller.ConfirmMfaSetup(
+            new AdminAuthController.MfaConfirmRequest("999999", setupToken),
+            CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(badConfirm);
+        Assert.False(admin.TwoFactorEnabled);
 
         // Step 3: Invalid setupToken rejected
         var invalidSetup = await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest("tampered-token"));
@@ -249,6 +272,50 @@ public sealed class AuthAndAdminSecurityTests
             new AdminAuthController.MfaVerifyRequest(RecoveryCode: recovery),
             CancellationToken.None);
         Assert.IsType<UnauthorizedObjectResult>(reuseVerify);
+
+        // Step 6: Already-enrolled admin CANNOT use GetMfaSetup with old setupToken
+        var postEnrollSetup = await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(setupToken));
+        Assert.IsType<UnauthorizedObjectResult>(postEnrollSetup);
+
+        // Step 7: Authenticated MFA-verified admin can regenerate recovery codes and re-enroll
+        controller.ControllerContext.HttpContext.User = authService.LastSignedInPrincipal!;
+        var regenBad = await controller.RegenerateRecoveryCodes(
+            new AdminAuthController.MfaRegenerateRequest("000000"),
+            CancellationToken.None);
+        Assert.IsType<UnauthorizedObjectResult>(regenBad);
+
+        var regenOk = Assert.IsType<OkObjectResult>(await controller.RegenerateRecoveryCodes(
+            new AdminAuthController.MfaRegenerateRequest("123456"),
+            CancellationToken.None));
+        var newCodes = ExtractStringArrayProperty(regenOk.Value!, "recoveryCodes");
+        Assert.Equal(10, newCodes.Length);
+
+        var reenrollRes = Assert.IsType<OkObjectResult>(await controller.StartMfaReenroll(
+            new AdminAuthController.MfaReenrollStartRequest("AdminSecret#123"),
+            CancellationToken.None));
+        Assert.Equal("mfa_setup_required", ExtractStringProperty(reenrollRes.Value!, "status"));
+        Assert.False(admin.TwoFactorEnabled);
+        Assert.True(await userManager.IsInRoleAsync(admin, "Admin"));
+    }
+
+    [Fact]
+    public async Task AdminMfa_unauthorized_reset_and_regen_are_rejected()
+    {
+        var admin = MakeUser(2, "admin@availync.pk", isActive: true, emailConfirmed: true, twoFactorEnabled: true);
+        var userManager = new TestUserManager(admin, "Admin") { ValidTotpCode = "123456" };
+        var authService = new FakeAuthService();
+        var signInManager = new TestSignInManager(userManager, authService) { PasswordCheckSucceeded = true };
+        var audit = new FakeAdminAuditService();
+        var controller = BuildAdminAuthController(userManager, signInManager, authService, audit);
+
+        // Unauthenticated requests rejected
+        Assert.IsType<UnauthorizedObjectResult>(await controller.RegenerateRecoveryCodes(
+            new AdminAuthController.MfaRegenerateRequest("123456"), CancellationToken.None));
+        Assert.IsType<UnauthorizedObjectResult>(await controller.StartMfaReenroll(
+            new AdminAuthController.MfaReenrollStartRequest("AdminSecret#123"), CancellationToken.None));
+        Assert.IsType<UnauthorizedObjectResult>(await controller.GetMfaSetup(
+            new AdminAuthController.MfaSetupInitRequest(null)));
+        Assert.True(admin.TwoFactorEnabled);
     }
 
     [Fact]
@@ -613,6 +680,12 @@ public sealed class AuthAndAdminSecurityTests
         public override Task<IdentityResult> ResetAccessFailedCountAsync(ApplicationUser user)
         {
             user.AccessFailedCount = 0;
+            return Task.FromResult(IdentityResult.Success);
+        }
+
+        public override Task<IdentityResult> UpdateSecurityStampAsync(ApplicationUser user)
+        {
+            user.SecurityStamp = $"stamp-{user.Id}-{Guid.NewGuid():N}";
             return Task.FromResult(IdentityResult.Success);
         }
     }

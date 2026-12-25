@@ -18,8 +18,20 @@ export default function AdminLoginPage() {
   const [recoveryCode, setRecoveryCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState([]);
   const [rememberMe, setRememberMe] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedCodes, setCopiedCodes] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  const handleCopyText = async (text, onDone) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onDone(true);
+      setTimeout(() => onDone(false), 2000);
+    } catch {
+      // Clipboard API may be unavailable in restricted browser contexts
+    }
+  };
 
   if (isAuthenticated && isAdmin && step === 'credentials') {
     return (
@@ -69,6 +81,7 @@ export default function AdminLoginPage() {
         setupToken,
       });
       setRecoveryCodes(res?.recoveryCodes || []);
+      setTotpCode('');
       await refreshUser();
       setStep('recovery_codes');
     } catch (err) {
@@ -114,10 +127,18 @@ export default function AdminLoginPage() {
         <div className="text-center mb-4">
           <span className="av-tag av-tag-aubergine mb-2">Restricted Portal</span>
           <h1 className="h3 fw-bold mb-1" style={{ color: 'var(--av-dark)' }}>
-            Administrator Sign In
+            {step === 'mfa_setup'
+              ? 'Secure Your Administrator Account'
+              : step === 'recovery_codes'
+                ? 'Save Your Recovery Codes'
+                : 'Administrator Sign In'}
           </h1>
           <p className="small text-muted mb-0">
-            Requires an authorized Admin account and TOTP multi-factor authentication.
+            {step === 'mfa_setup'
+              ? 'Set up an authenticator app (Google Authenticator, Microsoft Authenticator, or 2FAS) to protect your admin account.'
+              : step === 'recovery_codes'
+                ? 'Authenticator enrollment is complete. Store these one-time recovery codes offline before continuing.'
+                : 'Requires an authorized Admin account and authenticator-app TOTP verification.'}
           </p>
         </div>
 
@@ -167,35 +188,74 @@ export default function AdminLoginPage() {
         {step === 'mfa_setup' && mfaSetupInfo && (
           <form onSubmit={handleConfirmSetup} className="d-flex flex-column gap-3">
             <div className="alert alert-info small mb-0">
-              <strong>First-time MFA enrollment required.</strong> Add this key in Google Authenticator, Microsoft Authenticator, or Authy, then enter the 6-digit code.
+              <strong>Step 1:</strong> Open <strong>Google Authenticator</strong>, <strong>Microsoft Authenticator</strong>, or <strong>2FAS</strong> and scan the QR code below. Codes are generated locally in the app (not sent by email).
             </div>
+
+            {mfaSetupInfo.qrCodeDataUrl && (
+              <div className="text-center p-3 rounded-3 border bg-white">
+                <img
+                  src={mfaSetupInfo.qrCodeDataUrl}
+                  alt="Scan this QR code with your authenticator app"
+                  width={210}
+                  height={210}
+                  className="img-fluid d-block mx-auto"
+                  style={{ maxWidth: 210, height: 'auto' }}
+                />
+                <div className="small text-muted mt-2">
+                  Issuer: <strong className="text-dark">{mfaSetupInfo.issuer || 'Availync'}</strong>
+                  {mfaSetupInfo.accountEmail ? (
+                    <>
+                      {' · '}Account: <strong className="text-dark text-break">{mfaSetupInfo.accountEmail}</strong>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            )}
+
             <div className="p-3 rounded-3 border bg-light small">
-              <div className="text-muted mb-1">Authenticator secret key</div>
-              <code className="fw-bold text-dark d-block" style={{ wordBreak: 'break-all' }}>
+              <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
+                <span className="text-muted fw-semibold">Can&apos;t scan? Enter setup key manually</span>
+                <button
+                  type="button"
+                  onClick={() => handleCopyText(mfaSetupInfo.sharedKey.replace(/\s+/g, ''), setCopiedKey)}
+                  className="btn btn-link btn-sm p-0 fw-semibold text-decoration-none"
+                  style={{ color: 'var(--av-aubergine)' }}
+                >
+                  {copiedKey ? 'Copied!' : 'Copy key'}
+                </button>
+              </div>
+              <code className="fw-bold text-dark d-block fs-6" style={{ wordBreak: 'break-all', letterSpacing: '0.06em' }}>
                 {mfaSetupInfo.sharedKey}
               </code>
-              <div className="text-muted mt-2 mb-1">OTPAuth URI</div>
-              <code className="small text-break d-block">{mfaSetupInfo.authenticatorUri}</code>
             </div>
+
             <div>
               <label htmlFor="admin-setup-code" className="form-label small fw-semibold">
-                6-digit verification code
+                Step 2: Enter the 6-digit code from your authenticator app
               </label>
               <input
                 id="admin-setup-code"
                 type="text"
                 inputMode="numeric"
+                autoComplete="one-time-code"
                 required
-                maxLength={8}
-                className="av-input av-input-pill"
-                placeholder="123456"
+                maxLength={6}
+                className="av-input av-input-pill text-center fw-bold fs-5"
+                style={{ letterSpacing: '0.32em' }}
+                placeholder="000000"
                 value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value)}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
               />
             </div>
+
             <ErrorBanner error={error} />
-            <button type="submit" disabled={loading} className="av-btn av-btn-aubergine av-btn-press w-100">
-              {loading ? 'Confirming MFA...' : 'Enable MFA & Sign In'}
+
+            <button
+              type="submit"
+              disabled={loading || totpCode.length !== 6}
+              className="av-btn av-btn-aubergine av-btn-press w-100"
+            >
+              {loading ? 'Verifying code...' : 'Verify and Continue'}
             </button>
           </form>
         )}
@@ -203,23 +263,25 @@ export default function AdminLoginPage() {
         {step === 'mfa_verify' && (
           <form onSubmit={handleVerifyMfa} className="d-flex flex-column gap-3">
             <div className="alert alert-info small mb-0">
-              <strong>Authenticator app required.</strong> Enter the 6-digit code from Google Authenticator, Microsoft Authenticator, or Authy (or switch to a saved recovery code). Admin MFA codes are <strong>not sent by email</strong>.
+              <strong>Authenticator app required.</strong> Enter the 6-digit code from your authenticator app (such as Google Authenticator, Microsoft Authenticator, or 2FAS) or use a saved recovery code. Codes are <strong>not sent by email</strong>.
             </div>
             {!useRecovery ? (
               <div>
                 <label htmlFor="admin-totp-code" className="form-label small fw-semibold">
-                  Authenticator 6-digit code
+                  Enter the 6-digit code from your authenticator app
                 </label>
                 <input
                   id="admin-totp-code"
                   type="text"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
                   required
-                  maxLength={8}
-                  className="av-input av-input-pill"
-                  placeholder="123456"
+                  maxLength={6}
+                  className="av-input av-input-pill text-center fw-bold fs-5"
+                  style={{ letterSpacing: '0.32em' }}
+                  placeholder="000000"
                   value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 />
               </div>
             ) : (
@@ -273,9 +335,19 @@ export default function AdminLoginPage() {
         {step === 'recovery_codes' && (
           <div className="d-flex flex-column gap-3">
             <div className="alert alert-success small mb-0">
-              <strong>MFA Enabled.</strong> Save these one-time recovery codes offline before continuing:
+              <strong>MFA Enrollment Complete.</strong> Save these 10 single-use recovery codes offline in a password manager or printed copy. They are shown <strong>only once</strong> and can be used if you lose access to your authenticator app.
             </div>
             <div className="p-3 rounded-3 border bg-light">
+              <div className="d-flex justify-content-end mb-2">
+                <button
+                  type="button"
+                  onClick={() => handleCopyText(recoveryCodes.join('\n'), setCopiedCodes)}
+                  className="btn btn-link btn-sm p-0 fw-semibold text-decoration-none"
+                  style={{ color: 'var(--av-aubergine)' }}
+                >
+                  {copiedCodes ? 'Copied!' : 'Copy all codes'}
+                </button>
+              </div>
               <div className="row g-2 small font-monospace">
                 {recoveryCodes.map((code) => (
                   <div key={code} className="col-6">

@@ -330,7 +330,10 @@ public class MarketplaceRepository : IMarketplaceRepository
                 j.cancelled_at_utc AS CancelledAtUtc,
                 j.cancellation_reason AS CancellationReason,
                 conv.conversation_id AS ConversationId,
-                conv.status AS ConversationStatus
+                conv.status AS ConversationStatus,
+                CASE WHEN EXISTS (
+                    SELECT 1 FROM dbo.Reviews rv WHERE rv.job_id = j.job_id
+                ) THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS HasReview
             FROM dbo.Jobs j
             INNER JOIN dbo.ServiceRequests r
                 ON r.request_id = j.request_id
@@ -392,7 +395,8 @@ public class MarketplaceRepository : IMarketplaceRepository
                 row.CancelledAtUtc,
                 row.CancellationReason,
                 row.ConversationId,
-                row.ConversationStatus))
+                row.ConversationStatus,
+                row.HasReview))
             .ToList();
 
         return new PagedResult<JobListItemDto>(items, totalCount, page, pageSize);
@@ -1678,6 +1682,7 @@ public class MarketplaceRepository : IMarketplaceRepository
         public string? CancellationReason { get; set; }
         public int? ConversationId { get; set; }
         public string? ConversationStatus { get; set; }
+        public bool HasReview { get; set; }
     }
 
     private sealed class RawRequestSummaryRow

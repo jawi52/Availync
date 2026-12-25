@@ -80,4 +80,6 @@ export const authApi = {
     clearCsrfToken();
     return res;
   },
+  adminRegenerateRecoveryCodes: (code) => api.post('/api/admin/auth/mfa/recovery-codes/regenerate', { code }),
+  adminStartMfaReenroll: (password) => api.post('/api/admin/auth/mfa/reenroll/start', { password }),
 };

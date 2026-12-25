@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using QRCoder;
 
 namespace Availync.Api.Auth;
 
@@ -84,10 +85,13 @@ public sealed class AdminAuthController(
     [AllowAnonymous]
     public async Task<IActionResult> GetMfaSetup([FromBody] MfaSetupInitRequest? request)
     {
+        SetNoCacheHeaders();
+
         var user = await ResolveUserFromSetupTokenOrAdminSessionAsync(request?.SetupToken);
         if (user is null)
             return Unauthorized(new { error = "Valid administrator authentication or setup token is required." });
 
+        // Preserve any existing valid authenticator key so we never unnecessarily rotate keys.
         var key = await users.GetAuthenticatorKeyAsync(user);
         if (string.IsNullOrWhiteSpace(key))
         {
@@ -95,14 +99,19 @@ public sealed class AdminAuthController(
             key = await users.GetAuthenticatorKeyAsync(user);
         }
 
-        var formattedKey = FormatKey(key!);
+        var normalizedSecret = key!.Replace(" ", string.Empty).ToUpperInvariant();
+        var formattedKey = FormatKey(normalizedSecret);
         var email = user.Email ?? user.UserName ?? $"admin-{user.Id}";
-        var uri = $"otpauth://totp/Availync:{Uri.EscapeDataString(email)}?secret={key}&issuer=Availync&digits=6";
+        var uri = BuildTotpProvisioningUri(email, normalizedSecret);
+        var qrCodeDataUrl = GenerateQrCodeSvgDataUrl(uri);
 
         return Ok(new
         {
+            accountEmail = email,
+            issuer = "Availync",
             sharedKey = formattedKey,
-            authenticatorUri = uri
+            authenticatorUri = uri,
+            qrCodeDataUrl
         });
     }
 
@@ -110,6 +119,8 @@ public sealed class AdminAuthController(
     [AllowAnonymous]
     public async Task<IActionResult> ConfirmMfaSetup([FromBody] MfaConfirmRequest? request, CancellationToken ct)
     {
+        SetNoCacheHeaders();
+
         if (request is null || string.IsNullOrWhiteSpace(request.Code))
             return BadRequest(new { error = "Verification code is required." });
 
@@ -125,11 +136,13 @@ public sealed class AdminAuthController(
 
         if (!valid)
         {
+            await users.AccessFailedAsync(user);
             await auditService.LogAsync(user.Id, "AdminMfaEnrollFailed", "User", user.Id,
                 "Invalid TOTP code during admin MFA enrollment.", ct);
             return BadRequest(new { error = "Invalid authenticator code. Please try again." });
         }
 
+        await users.ResetAccessFailedCountAsync(user);
         await users.SetTwoFactorEnabledAsync(user, true);
         var recoveryCodes = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10))?.ToArray()
             ?? Array.Empty<string>();
@@ -143,6 +156,79 @@ public sealed class AdminAuthController(
             status = "authenticated",
             recoveryCodes,
             message = "Administrator MFA enabled. Store your recovery codes in a safe place."
+        });
+    }
+
+    [HttpPost("mfa/recovery-codes/regenerate")]
+    [Authorize(Policy = AuthPolicies.Admin)]
+    public async Task<IActionResult> RegenerateRecoveryCodes([FromBody] MfaRegenerateRequest? request, CancellationToken ct)
+    {
+        SetNoCacheHeaders();
+
+        if (request is null || string.IsNullOrWhiteSpace(request.Code))
+            return BadRequest(new { error = "Your current 6-digit authenticator code is required." });
+
+        var user = await ResolveAuthenticatedAdminAsync();
+        if (user is null)
+            return Unauthorized(new { error = "Valid MFA-verified administrator session is required." });
+
+        var cleanCode = request.Code.Replace(" ", string.Empty).Replace("-", string.Empty);
+        var valid = await users.VerifyTwoFactorTokenAsync(
+            user,
+            users.Options.Tokens.AuthenticatorTokenProvider,
+            cleanCode);
+
+        if (!valid)
+        {
+            await auditService.LogAsync(user.Id, "AdminRecoveryRegenFailed", "User", user.Id,
+                "Invalid TOTP code while attempting recovery-code regeneration.", ct);
+            return Unauthorized(new { error = "Invalid authenticator code." });
+        }
+
+        var recoveryCodes = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10))?.ToArray()
+            ?? Array.Empty<string>();
+        await auditService.LogAsync(user.Id, "AdminRecoveryCodesRegenerated", "User", user.Id,
+            "Administrator regenerated 10 single-use recovery codes.", ct);
+
+        return Ok(new
+        {
+            recoveryCodes,
+            message = "New recovery codes generated. Previous recovery codes are no longer valid."
+        });
+    }
+
+    [HttpPost("mfa/reenroll/start")]
+    [Authorize(Policy = AuthPolicies.Admin)]
+    public async Task<IActionResult> StartMfaReenroll([FromBody] MfaReenrollStartRequest? request, CancellationToken ct)
+    {
+        SetNoCacheHeaders();
+
+        if (request is null || string.IsNullOrEmpty(request.Password))
+            return BadRequest(new { error = "Your current administrator password is required." });
+
+        var user = await ResolveAuthenticatedAdminAsync();
+        if (user is null)
+            return Unauthorized(new { error = "Valid MFA-verified administrator session is required." });
+
+        var passwordCheck = await signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true);
+        if (!passwordCheck.Succeeded)
+            return Unauthorized(new { error = "Invalid administrator password." });
+
+        await users.ResetAuthenticatorKeyAsync(user);
+        await users.SetTwoFactorEnabledAsync(user, false);
+        await users.UpdateSecurityStampAsync(user);
+
+        var setupPayload = $"{user.Id}|{user.SecurityStamp}";
+        var setupToken = _setupProtector.Protect(setupPayload, TimeSpan.FromMinutes(10));
+        await auditService.LogAsync(user.Id, "AdminMfaReenrollStarted", "User", user.Id,
+            "MFA-verified administrator initiated secure authenticator re-enrollment.", ct);
+
+        return Ok(new
+        {
+            status = "mfa_setup_required",
+            mfaEnrolled = false,
+            setupToken,
+            message = "Scan the new QR code in your authenticator app and enter the 6-digit code to finish re-enrollment."
         });
     }
 
@@ -266,8 +352,52 @@ public sealed class AdminAuthController(
         return result.ToString().ToLowerInvariant();
     }
 
+    private void SetNoCacheHeaders()
+    {
+        if (Response?.Headers is null) return;
+        Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+        Response.Headers["Pragma"] = "no-cache";
+    }
+
+    private async Task<ApplicationUser?> ResolveAuthenticatedAdminAsync()
+    {
+        if (User.Identity?.IsAuthenticated != true ||
+            !User.HasClaim(AuthConstants.AdminMfaAmrClaimType, AuthConstants.AdminMfaAmrClaimValue) ||
+            !int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out int authUid))
+        {
+            return null;
+        }
+
+        var user = await users.FindByIdAsync(authUid.ToString());
+        if (user is not { IsActive: true, EmailConfirmed: true } ||
+            !await users.IsInRoleAsync(user, "Admin"))
+        {
+            return null;
+        }
+
+        return user;
+    }
+
+    private static string BuildTotpProvisioningUri(string email, string base32Secret)
+    {
+        var label = $"Availync:{Uri.EscapeDataString(email)}";
+        return $"otpauth://totp/{label}?secret={base32Secret}&issuer=Availync&algorithm=SHA1&digits=6&period=30";
+    }
+
+    private static string GenerateQrCodeSvgDataUrl(string provisioningUri)
+    {
+        using var generator = new QRCodeGenerator();
+        using var qrData = generator.CreateQrCode(provisioningUri, QRCodeGenerator.ECCLevel.M);
+        var svgQr = new SvgQRCode(qrData);
+        var svg = svgQr.GetGraphic(pixelsPerModule: 6, darkColorHex: "#132E26", lightColorHex: "#FFFFFF", drawQuietZones: true);
+        var base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(svg));
+        return $"data:image/svg+xml;base64,{base64}";
+    }
+
     public sealed record AdminLoginRequest(string Email, string Password);
     public sealed record MfaSetupInitRequest(string? SetupToken = null);
     public sealed record MfaConfirmRequest(string Code, string? SetupToken = null);
     public sealed record MfaVerifyRequest(string? Code = null, string? RecoveryCode = null, bool RememberMe = false);
+    public sealed record MfaRegenerateRequest(string Code);
+    public sealed record MfaReenrollStartRequest(string Password);
 }
