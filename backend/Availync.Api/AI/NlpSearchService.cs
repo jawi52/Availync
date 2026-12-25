@@ -740,7 +740,25 @@ public sealed partial class NlpSearchService : INlpSearchService
         else if (romanUrduTimeMatch.Success && int.TryParse(romanUrduTimeMatch.Groups[1].Value, out var rHr))
         {
             var rMin = romanUrduTimeMatch.Groups[2].Success && int.TryParse(romanUrduTimeMatch.Groups[2].Value, out var rm) ? rm : 0;
-            if (rHr is < 0 or > 23 || rMin is < 0 or > 59)
+            var explicitAmPm = romanUrduTimeMatch.Groups[3].Success
+                ? romanUrduTimeMatch.Groups[3].Value.ToLowerInvariant()
+                : null;
+
+            if (!string.IsNullOrEmpty(explicitAmPm))
+            {
+                if (rHr is < 1 or > 12 || rMin is < 0 or > 59)
+                {
+                    needsClarification = true;
+                    clarificationQuestion = "That time does not look valid. Please enter a valid time such as 10:00 AM, 3:00 PM, subah 10 baje, or shaam 5 baje.";
+                }
+                else
+                {
+                    if (explicitAmPm == "pm" && rHr < 12) rHr += 12;
+                    else if (explicitAmPm == "am" && rHr == 12) rHr = 0;
+                    time = new TimeOnly(rHr, rMin);
+                }
+            }
+            else if (rHr is < 0 or > 23 || rMin is < 0 or > 59)
             {
                 needsClarification = true;
                 clarificationQuestion = "That time does not look valid. Please enter a valid time such as 10:00 AM, 3:00 PM, subah 10 baje, or shaam 5 baje.";
@@ -910,6 +928,6 @@ public sealed partial class NlpSearchService : INlpSearchService
     [GeneratedRegex(@"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ExplicitTimeRegex();
 
-    [GeneratedRegex(@"\b(\d{1,2})(?::(\d{2}))?\s*(?:bje|baje|bajay|bajey|bjy)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(\d{1,2})(?::(\d{2}))?\s*(?:bje|baje|bajay|bajey|baja|bjy)\b(?:\s*(am|pm)\b)?", RegexOptions.IgnoreCase)]
     private static partial Regex RomanUrduTimeRegex();
 }

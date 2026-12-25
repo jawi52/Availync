@@ -3,12 +3,31 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo.jsx';
 import Footer from '../components/Footer.jsx';
+import Navbar from '../components/Navbar.jsx';
+import DashboardLayout from '../layouts/DashboardLayout.jsx';
 import AdminLoginPage from '../pages/AdminLoginPage.jsx';
+import LandingPage from '../pages/LandingPage.jsx';
+import LegalPages from '../pages/LegalPages.jsx';
 import { AuthProvider, useAuth } from '../context/AuthContext.jsx';
 import { CookieConsentProvider } from '../context/CookieConsentContext.jsx';
+import { RealtimeProvider } from '../context/RealtimeContext.jsx';
 import { findNearestCityArea } from '../data/pakistanLocations.js';
 import { api, clearCsrfToken } from '../services/apiClient.js';
 import { mergeAreaLists, mergeCityLists } from '../utils/usePakistanLocations.js';
+
+vi.mock('../context/RealtimeContext.jsx', () => ({
+  RealtimeProvider: ({ children }) => children,
+  useRealtime: () => ({
+    unreadNotifications: 0,
+    unreadMessages: 0,
+    subscribeNotifications: () => () => {},
+    subscribeMessages: () => () => {},
+    subscribeReadReceipts: () => () => {},
+    subscribeConversationCleared: () => () => {},
+    refreshUnreadCounts: vi.fn(),
+    setUnreadNotifications: vi.fn(),
+  }),
+}));
 
 describe('Core Availync Repairs', () => {
   beforeEach(() => {
@@ -238,5 +257,117 @@ describe('Core Availync Repairs', () => {
       expect(screen.getByText(/not sent by email/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/authenticator app required/i)).toBeInTheDocument();
+  });
+
+  it('LegalPages renders all 11 policy links with light-surface .av-legal-nav-item class', () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/legal/terms']}>
+        <CookieConsentProvider>
+          <LegalPages />
+        </CookieConsentProvider>
+      </MemoryRouter>
+    );
+    const legalLinks = container.querySelectorAll('.av-legal-nav-item');
+    expect(legalLinks.length).toBe(11);
+    expect(container.querySelectorAll('.av-sidebar-item').length).toBe(0);
+  });
+
+  it('LandingPage Find a service rejects full NLP sentences and offers switch to Describe your problem', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (String(url).includes('/api/catalogue/categories')) {
+          return new Response(
+            JSON.stringify([
+              { id: 1, name: 'Electrician' },
+              { id: 2, name: 'Plumber' },
+              { id: 3, name: 'AC & Appliances' },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ suggestions: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <LandingPage />
+      </MemoryRouter>
+    );
+
+    const input = await screen.findByPlaceholderText(/electrician, plumber/i);
+    fireEvent.change(input, { target: { value: 'My AC is not cooling tomorrow 3 bje chahiye' } });
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/category only/i);
+    const switchBtn = screen.getByRole('button', { name: /switch to describe your problem/i });
+    fireEvent.click(switchBtn);
+
+    expect(screen.getByRole('tab', { name: /describe your problem/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByLabelText(/describe your problem/i)).toHaveValue('My AC is not cooling tomorrow 3 bje chahiye');
+  });
+
+  it('DashboardLayout and Navbar scope messages and notifications links to active customer/provider mode', async () => {
+    const dualUser = { id: 42, displayName: 'Dual User', roles: ['Customer', 'Provider'], hasProviderProfile: true };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (String(url).includes('/api/auth/me')) {
+          return new Response(JSON.stringify(dualUser), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ unreadCount: 0, count: 0 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      })
+    );
+
+    const customerView = render(
+      <MemoryRouter initialEntries={['/customer/dashboard']}>
+        <AuthProvider>
+          <RealtimeProvider>
+            <DashboardLayout mode="customer">
+              <div>Customer content</div>
+            </DashboardLayout>
+          </RealtimeProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText('Customer content')).toBeInTheDocument());
+    expect(customerView.container.querySelector('aside a[href="/customer/messages"]')).not.toBeNull();
+    expect(customerView.container.querySelector('aside a[href="/customer/notifications"]')).not.toBeNull();
+    expect(customerView.container.querySelector('aside a[href="/provider/messages"]')).toBeNull();
+    expect(customerView.container.querySelector('header a[href="/customer/messages"]')).not.toBeNull();
+    expect(customerView.container.querySelector('header a[href="/customer/notifications"]')).not.toBeNull();
+    customerView.unmount();
+
+    localStorage.setItem('availync_active_mode:42', 'provider');
+    const providerView = render(
+      <MemoryRouter initialEntries={['/provider/dashboard']}>
+        <AuthProvider>
+          <RealtimeProvider>
+            <Navbar />
+            <DashboardLayout mode="provider">
+              <div>Provider content</div>
+            </DashboardLayout>
+          </RealtimeProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText('Provider content')).toBeInTheDocument());
+    expect(providerView.container.querySelector('aside a[href="/provider/messages"]')).not.toBeNull();
+    expect(providerView.container.querySelector('aside a[href="/provider/notifications"]')).not.toBeNull();
+    expect(providerView.container.querySelector('aside a[href="/customer/messages"]')).toBeNull();
+    expect(providerView.container.querySelector('.av-navbar a[href="/provider/messages"]')).not.toBeNull();
+    expect(providerView.container.querySelector('.av-navbar a[href="/provider/notifications"]')).not.toBeNull();
   });
 });

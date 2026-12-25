@@ -52,10 +52,54 @@ const FAQS = [
   },
 ];
 
+const STRICT_CATEGORY_ALIASES = [
+  { tokens: ['electrician', 'electrical', 'electric'], match: 'electric' },
+  { tokens: ['plumber', 'plumbing'], match: 'plumb' },
+  { tokens: ['ac', 'ac technician', 'ac repair', 'aircon', 'air conditioner', 'appliances', 'ac & appliances', 'fridge repair', 'refrigerator repair'], match: 'ac' },
+  { tokens: ['carpenter', 'carpentry', 'woodwork'], match: 'carpent' },
+  { tokens: ['painter', 'painting'], match: 'paint' },
+  { tokens: ['mechanic', 'car mechanic', 'bike mechanic', 'auto mechanic'], match: 'mechanic' },
+  { tokens: ['computer', 'computer repair', 'laptop repair', 'pc repair', 'it repair'], match: 'computer' },
+  { tokens: ['tutor', 'tuition', 'math tutor', 'home tutor'], match: 'tutor' },
+  { tokens: ['designer', 'graphic designer', 'ui designer', 'logo designer'], match: 'design' },
+  { tokens: ['tiler', 'tile', 'tiles', 'marble'], match: 'tile' },
+];
+
+const NLP_STATEMENT_PATTERN =
+  /\d|\b(i need|need a|need an|looking for|want a|my |not |is not|are not|leaking|broken|kharab|chahiye|chahye|chaheye|kal|aaj|parso|tomorrow|today|morning|afternoon|evening|night|subah|shaam|sham|raat|rat|dopahar|dopehar|bje|baje|bajay|bajey|baja|bjy|under|below|less than|within|near|around|mein|main|aana|karna|karwana|karwani|mujhe|mujhy|please|help me|someone|who can)\b/i;
+
+function matchStrictCategory(categories, rawText) {
+  const cleaned = String(rawText || '').trim();
+  if (!cleaned) return { ok: false, reason: 'empty' };
+  const lower = cleaned.toLowerCase();
+  const wordCount = lower.split(/\s+/).filter(Boolean).length;
+
+  if (wordCount > 3 || NLP_STATEMENT_PATTERN.test(lower) || /[.?!,]/.test(cleaned)) {
+    return { ok: false, reason: 'nlp' };
+  }
+
+  const exact = categories.find((c) => c.name.toLowerCase() === lower);
+  if (exact) return { ok: true, category: exact };
+
+  const substr = categories.find(
+    (c) => c.name.toLowerCase().includes(lower) || lower.includes(c.name.toLowerCase())
+  );
+  if (substr) return { ok: true, category: substr };
+
+  const alias = STRICT_CATEGORY_ALIASES.find((entry) => entry.tokens.includes(lower));
+  if (alias) {
+    const found = categories.find((c) => c.name.toLowerCase().includes(alias.match));
+    if (found) return { ok: true, category: found };
+  }
+
+  return { ok: false, reason: 'unknown' };
+}
+
 export default function LandingPage() {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [searchError, setSearchError] = useState('');
+  const [searchSuggestDescribe, setSearchSuggestDescribe] = useState(false);
   const [suggestions, setSuggestions] = useState([]);
   const [categories, setCategories] = useState([]);
   const [problemText, setProblemText] = useState('');
@@ -105,13 +149,26 @@ export default function LandingPage() {
 
     const target = (catName || query).trim();
     if (!target) {
-      setSearchError('Please type something to search.');
+      setSearchError('Please type a service category to search.');
+      setSearchSuggestDescribe(false);
+      return;
+    }
+
+    const strict = matchStrictCategory(categories, target);
+    if (!strict.ok) {
+      if (strict.reason === 'nlp') {
+        setSearchError('Find a service searches by category only (e.g. Electrician, Plumber, AC & Appliances). Use "Describe your problem" for full sentences, times, or Roman Urdu requests.');
+        setSearchSuggestDescribe(true);
+      } else {
+        setSearchError(`"${target}" didn't match a service category. Try Electrician, Plumber, AC & Appliances, or switch to "Describe your problem".`);
+        setSearchSuggestDescribe(true);
+      }
       return;
     }
 
     setSearchError('');
-    // Find a service performs straightforward keyword/category discovery without routing to NLP.
-    navigate(`/search?q=${encodeURIComponent(target)}`);
+    setSearchSuggestDescribe(false);
+    navigate(`/search?categoryId=${strict.category.id}`);
   };
 
   const handleSearchSubmit = (e) => {
@@ -237,7 +294,10 @@ export default function LandingPage() {
                         value={query}
                         onChange={(e) => {
                           setQuery(e.target.value);
-                          if (searchError) setSearchError('');
+                          if (searchError) {
+                            setSearchError('');
+                            setSearchSuggestDescribe(false);
+                          }
                         }}
                       />
                       <button type="submit" className="av-btn av-btn-coral av-btn-press">
@@ -246,7 +306,22 @@ export default function LandingPage() {
                     </div>
                     {searchError && (
                       <div className="small text-danger mt-2 px-2 fw-medium" role="alert">
-                        {searchError}
+                        <div>{searchError}</div>
+                        {searchSuggestDescribe && query.trim().length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProblemText(query.trim());
+                              setHeroMode('describe');
+                              setSearchError('');
+                              setSearchSuggestDescribe(false);
+                            }}
+                            className="btn btn-link btn-sm p-0 mt-1 fw-bold text-decoration-underline"
+                            style={{ color: 'var(--av-aubergine)' }}
+                          >
+                            Switch to Describe your problem &rarr;
+                          </button>
+                        )}
                       </div>
                     )}
                     {suggestions.length > 0 && (

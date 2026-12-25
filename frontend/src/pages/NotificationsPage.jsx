@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useRealtime } from '../context/RealtimeContext.jsx';
@@ -35,10 +35,22 @@ const EVENT_BADGE_MAP = {
   NewMessage: { label: 'Message', cls: 'av-badge-aubergine' },
 };
 
-export default function NotificationsPage() {
+export default function NotificationsPage({ workspaceMode = null }) {
   const { isAdmin, hasProviderProfile, activeMode } = useAuth();
   const { subscribeNotifications, refreshUnreadCounts, setUnreadNotifications } = useRealtime();
   const navigate = useNavigate();
+  const location = useLocation();
+  const resolvedMode =
+    workspaceMode ||
+    (location.pathname.startsWith('/provider/notifications')
+      ? 'provider'
+      : location.pathname.startsWith('/customer/notifications')
+        ? 'customer'
+        : hasProviderProfile && activeMode === 'provider'
+          ? 'provider'
+          : 'customer');
+  const messagesBasePath =
+    resolvedMode === 'provider' ? '/provider/messages' : '/customer/messages';
 
   const [items, setItems] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -100,10 +112,10 @@ export default function NotificationsPage() {
   const resolveDestination = (n) => {
     const type = n.relatedEntityType;
     const id = n.relatedEntityId;
-    const isProviderContext = hasProviderProfile && activeMode === 'provider';
+    const isProviderContext = resolvedMode === 'provider' && hasProviderProfile;
 
     if (type === 'Conversation' && id) {
-      return `/messages/${id}`;
+      return `${messagesBasePath}/${id}`;
     }
     if (type === 'ServiceRequest' || type === 'RequestOffer') {
       if (isAdmin && n.eventType?.endsWith('Admin')) return '/admin';

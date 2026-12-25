@@ -6,12 +6,24 @@ import { useRealtime } from '../context/RealtimeContext.jsx';
 import { messagingApi } from '../services/messagingApi.js';
 import { formatDateTimePkt, getInitials } from '../utils/formatters.js';
 
-export default function MessagesPage() {
+export default function MessagesPage({ workspaceMode = null }) {
   const { conversationId: paramConvId } = useParams();
   const activeConversationId = paramConvId ? Number(paramConvId) : null;
   const navigate = useNavigate();
   const location = useLocation();
-  const messagesBasePath = location.pathname.startsWith('/provider/messages') ? '/provider/messages' : '/messages';
+  const resolvedMode =
+    workspaceMode ||
+    (location.pathname.startsWith('/provider/messages')
+      ? 'provider'
+      : location.pathname.startsWith('/customer/messages')
+        ? 'customer'
+        : null);
+  const messagesBasePath =
+    resolvedMode === 'provider'
+      ? '/provider/messages'
+      : resolvedMode === 'customer'
+        ? '/customer/messages'
+        : '/messages';
   const { user } = useAuth();
   const {
     subscribeMessages,
@@ -254,7 +266,14 @@ export default function MessagesPage() {
     return conv.customerUserId === user?.id ? conv.providerName : conv.customerName;
   };
 
-  const filteredConversations = conversations.filter((c) => {
+  const scopedConversations = conversations.filter((c) => {
+    if (!user?.id || !resolvedMode) return true;
+    if (resolvedMode === 'customer') return c.customerUserId === user.id;
+    if (resolvedMode === 'provider') return c.providerUserId === user.id;
+    return true;
+  });
+
+  const filteredConversations = scopedConversations.filter((c) => {
     if (!convFilter.trim()) return true;
     const q = convFilter.toLowerCase();
     const other = (getOtherParticipant(c) || '').toLowerCase();
@@ -265,9 +284,13 @@ export default function MessagesPage() {
   return (
     <div className="av-page-enter">
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-        <div>
+        <div className="d-flex align-items-center gap-2 flex-wrap">
           <h1 className="av-serif-heading h2 mb-0" style={{ color: 'var(--av-dark)' }}>
-            Messages
+            {resolvedMode === 'provider'
+              ? 'Provider Messages'
+              : resolvedMode === 'customer'
+                ? 'Customer Messages'
+                : 'Messages'}
           </h1>
         </div>
         <span className="small text-muted">
@@ -306,7 +329,7 @@ export default function MessagesPage() {
                 className="badge rounded-pill px-2"
                 style={{ backgroundColor: 'var(--av-aubergine-soft)', color: 'var(--av-aubergine)', fontSize: '0.72rem' }}
               >
-                {conversations.length}
+                {scopedConversations.length}
               </span>
             </div>
             <input
@@ -328,9 +351,9 @@ export default function MessagesPage() {
             ) : filteredConversations.length === 0 ? (
               <div className="p-3 my-auto">
                 <EmptyState
-                  title={conversations.length === 0 ? 'No active chats' : 'No matching chats'}
+                  title={scopedConversations.length === 0 ? 'No active chats' : 'No matching chats'}
                   description={
-                    conversations.length === 0
+                    scopedConversations.length === 0
                       ? 'Chats open automatically when an offer is sent on a request.'
                       : 'Try another search term.'
                   }

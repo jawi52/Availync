@@ -600,7 +600,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                             )}
                             {r.conversationId && r.conversationStatus !== 'Cleared' && (
                               <Link
-                                to={`/messages/${r.conversationId}`}
+                                to={`/provider/messages/${r.conversationId}`}
                                 className="av-btn av-btn-outline btn-sm"
                               >
                                 Message customer
@@ -848,7 +848,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                             </span>
                             {j.conversationId && j.conversationStatus !== 'Cleared' && (
                               <Link
-                                to={`/messages/${j.conversationId}`}
+                                to={`/provider/messages/${j.conversationId}`}
                                 className="av-btn av-btn-outline py-1 px-2"
                                 style={{ fontSize: '0.78rem' }}
                               >

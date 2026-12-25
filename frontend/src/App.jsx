@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useLayoutEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { CookieConsentProvider } from './context/CookieConsentContext.jsx';
 import { RealtimeProvider } from './context/RealtimeContext.jsx';
@@ -75,22 +75,36 @@ function RequireAdmin({ children }) {
 }
 
 function ScrollToTop() {
-  const { pathname, hash } = useLocation();
+  const { pathname, search, hash, key } = useLocation();
+  const navigationType = useNavigationType();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (hash) {
       const target = document.getElementById(hash.slice(1));
       if (target) {
         target.scrollIntoView({ behavior: 'smooth' });
-        return;
+        return undefined;
       }
     }
-    try {
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-    } catch {
-      window.scrollTo(0, 0);
+
+    if (navigationType === 'POP') {
+      return undefined;
     }
-  }, [pathname, hash]);
+
+    const resetScroll = () => {
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      try {
+        window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      } catch {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    resetScroll();
+    const rafId = window.requestAnimationFrame(resetScroll);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pathname, search, hash, key, navigationType]);
 
   return null;
 }
@@ -273,6 +287,36 @@ export default function App() {
               </RequireAuth>
             }
           />
+          <Route
+            path="/customer/messages"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <MessagesPage workspaceMode="customer" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/customer/messages/:conversationId"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <MessagesPage workspaceMode="customer" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/customer/notifications"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <NotificationsPage workspaceMode="customer" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
 
           <Route
             path="/provider/dashboard"
@@ -339,7 +383,7 @@ export default function App() {
             element={
               <RequireAuth>
                 <DashboardLayout mode="provider">
-                  <MessagesPage />
+                  <MessagesPage workspaceMode="provider" />
                 </DashboardLayout>
               </RequireAuth>
             }
@@ -349,7 +393,7 @@ export default function App() {
             element={
               <RequireAuth>
                 <DashboardLayout mode="provider">
-                  <MessagesPage />
+                  <MessagesPage workspaceMode="provider" />
                 </DashboardLayout>
               </RequireAuth>
             }
@@ -359,7 +403,7 @@ export default function App() {
             element={
               <RequireAuth>
                 <DashboardLayout mode="provider">
-                  <NotificationsPage />
+                  <NotificationsPage workspaceMode="provider" />
                 </DashboardLayout>
               </RequireAuth>
             }

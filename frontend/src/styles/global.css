@@ -552,6 +552,33 @@ select.av-filter-pill {
   background: var(--av-coral);
 }
 
+/* Dedicated light-surface navigation items for Legal & Policy Hub */
+.av-legal-nav-item {
+  display: block;
+  width: 100%;
+  padding: 0.52rem 0.85rem;
+  border-radius: var(--av-radius-sm);
+  font-weight: 500;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  white-space: normal;
+  color: var(--av-dark);
+  background: transparent;
+  text-decoration: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.av-legal-nav-item:hover {
+  background-color: #EEF6F1;
+  color: var(--av-aubergine);
+}
+
+.av-legal-nav-item.active {
+  background-color: var(--av-aubergine);
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
 .av-dash-main {
   flex: 1;
   min-width: 0;
@@ -816,9 +843,12 @@ select.av-filter-pill {
 }
 
 /* Site-wide Motion: Smooth scroll, frosted sticky navbar, scroll reveal, spotlight & back-to-top */
-html,
-body {
+html {
   scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+body {
   overflow-x: clip;
 }
 

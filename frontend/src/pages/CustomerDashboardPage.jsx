@@ -475,7 +475,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                     <div className="mt-3">
                       {nextJob?.conversationId && nextJob.conversationStatus !== 'Cleared' ? (
                         <Link
-                          to={`/messages/${nextJob.conversationId}`}
+                          to={`/customer/messages/${nextJob.conversationId}`}
                           className="av-btn av-btn-aubergine av-btn-press btn-sm w-100 justify-content-center"
                         >
                           Message Provider
@@ -861,7 +861,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                     {selectedRequest?.request?.conversationId &&
                       selectedRequest.request.conversationStatus !== 'Cleared' && (
                         <Link
-                          to={`/messages/${selectedRequest.request.conversationId}`}
+                          to={`/customer/messages/${selectedRequest.request.conversationId}`}
                           className="av-btn av-btn-outline py-1 px-2"
                           style={{ fontSize: '0.78rem' }}
                         >
@@ -1064,7 +1064,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                             </span>
                             {j.conversationId && j.conversationStatus !== 'Cleared' && (
                               <Link
-                                to={`/messages/${j.conversationId}`}
+                                to={`/customer/messages/${j.conversationId}`}
                                 className="av-btn av-btn-outline py-1 px-2"
                                 style={{ fontSize: '0.78rem' }}
                               >

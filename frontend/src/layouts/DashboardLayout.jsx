@@ -128,6 +128,12 @@ export default function DashboardLayout({ mode = 'customer', children }) {
   const menuOpen = openPath === location.pathname;
 
   const isAdminLayout = mode === 'admin';
+  const notificationsHref = isAdminLayout
+    ? '/notifications'
+    : mode === 'provider'
+      ? '/provider/notifications'
+      : '/customer/notifications';
+  const messagesHref = mode === 'provider' ? '/provider/messages' : '/customer/messages';
 
   // Keep activeMode synchronized with explicit customer/provider layout routes
   // so navigating directly to /provider/messages or refreshing preserves context.
@@ -144,8 +150,8 @@ export default function DashboardLayout({ mode = 'customer', children }) {
     { group: 'MENU', label: 'Dashboard', to: '/customer/dashboard', icon: 'dashboard' },
     { group: 'MENU', label: 'My requests', to: '/customer/requests', icon: 'requests' },
     { group: 'MENU', label: 'Jobs', to: '/customer/jobs', icon: 'jobs' },
-    { group: 'MENU', label: 'Messages', to: '/provider/messages', icon: 'messages', badge: unreadMessages },
-    { group: 'MENU', label: 'Notifications', to: '/provider/notifications', icon: 'notifications', badge: unreadNotifications },
+    { group: 'MENU', label: 'Messages', to: '/customer/messages', icon: 'messages', badge: unreadMessages },
+    { group: 'MENU', label: 'Notifications', to: '/customer/notifications', icon: 'notifications', badge: unreadNotifications },
     { group: 'GENERAL', label: 'Find a provider', to: '/search', icon: 'search' },
     { group: 'GENERAL', label: 'Join as a pro', to: '/provider/onboarding', icon: 'pro' },
     { group: 'GENERAL', label: 'Account & security', to: '/account/security', icon: 'pro' },
@@ -342,7 +348,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
             )}
 
             <Link
-              to="/notifications"
+              to={notificationsHref}
               className="position-relative d-inline-flex align-items-center justify-content-center p-1 text-decoration-none"
               style={{ color: 'var(--av-dark)' }}
               aria-label={`Notifications (${unreadNotifications} unread)`}
@@ -364,7 +370,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
 
             {!isAdminLayout && (
               <Link
-                to="/messages"
+                to={messagesHref}
                 className="position-relative d-inline-flex align-items-center justify-content-center p-1 text-decoration-none"
                 style={{ color: 'var(--av-dark)' }}
                 aria-label={`Messages (${unreadMessages} unread)`}

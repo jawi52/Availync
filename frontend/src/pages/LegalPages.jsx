@@ -186,8 +186,7 @@ export default function LegalPages() {
                 <Link
                   key={p.slug}
                   to={`/legal/${p.slug}`}
-                  className={`av-sidebar-item text-decoration-none ${active.slug === p.slug ? 'active' : ''}`}
-                  style={{ whiteSpace: 'normal', lineHeight: 1.35 }}
+                  className={`av-legal-nav-item ${active.slug === p.slug ? 'active' : ''}`}
                 >
                   {p.title}
                 </Link>

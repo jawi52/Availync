@@ -111,7 +111,7 @@ test('Live repairs: no public admin link, ScrollToTop, Find vs Describe separati
     await page.waitForTimeout(150);
   }
 
-  // 7. Public footer has no Admin Portal link & ScrollToTop works from footer
+  // 7. Public footer has no Admin Portal link, ScrollToTop works from footer, and Legal menu is visible (not white-on-white)
   await expect(page.locator('footer a[href="/admin/login"]')).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(250);
@@ -121,19 +121,44 @@ test('Live repairs: no public admin link, ScrollToTop, Find vs Describe separati
   const termsScrollY = await page.evaluate(() => window.scrollY);
   expect(termsScrollY).toBeLessThanOrEqual(5);
 
-  // 8. Find a service routes to ?q=... (no unnecessary NLP), Describe your problem routes to ?nlq=...
-  await page.goto('/', { waitUntil: 'networkidle' });
-  await page.locator('#hero-search').fill('Electrician near Johar Town');
-  await page.getByRole('button', { name: /search/i }).first().click();
-  await page.waitForURL(/\/search\?q=/);
-  expect(page.url()).toContain('/search?q=');
+  const legalItems = await page.locator('.av-legal-nav-item').evaluateAll((els) =>
+    els.map((el) => ({
+      text: el.textContent?.trim(),
+      color: getComputedStyle(el).color,
+      bg: getComputedStyle(el).backgroundColor,
+    }))
+  );
+  expect(legalItems.length).toBe(11);
+  // Active item has white text on dark green bg; inactive items must NOT have white text on white bg
+  for (const item of legalItems.slice(1)) {
+    expect(item.color).not.toBe('rgb(255, 255, 255)');
+    expect(item.color).not.toBe('rgba(255, 255, 255, 0.82)');
+  }
 
+  // 8. Find a service strictly accepts categories only; sentences offer switch to Describe your problem (NLP)
   await page.goto('/', { waitUntil: 'networkidle' });
-  await page.getByRole('tab', { name: /describe your problem/i }).click();
-  await page.locator('#hero-describe').fill('AC kharab hai, shaam 5 baje technician chahiye');
+  await page.locator('#hero-search').fill('Electrician near Johar Town 3 bje chahiye');
+  await page.getByRole('button', { name: /search/i }).first().click();
+  await expect(page.getByRole('alert')).toContainText(/category only/i);
+  expect(page.url()).not.toContain('/search');
+
+  await page.getByRole('button', { name: /switch to describe your problem/i }).click();
+  await expect(page.locator('#hero-describe')).toHaveValue('Electrician near Johar Town 3 bje chahiye');
   await page.getByRole('button', { name: /find with ai/i }).click();
   await page.waitForURL(/\/search\?nlq=/);
   expect(page.url()).toContain('/search?nlq=');
+
+  // Ambiguous Roman Urdu time ("3 bje chahiye") offers clickable AM/PM clarification buttons
+  await expect(page.getByRole('group', { name: /choose am or pm/i })).toBeVisible();
+  await page.getByRole('button', { name: '3:00 PM' }).click();
+  await expect(page.locator('input[type="time"]')).toHaveValue('15:00');
+
+  // Valid category in Find a service routes straight to /search?categoryId=... (zero NLP)
+  await page.goto('/', { waitUntil: 'networkidle' });
+  await page.locator('#hero-search').fill('Electrician');
+  await page.getByRole('button', { name: /search/i }).first().click();
+  await page.waitForURL(/\/search\?categoryId=/);
+  expect(page.url()).toContain('/search?categoryId=');
 
   // 9. Guided Request (/request/new) and /search expose matching area counts for Lahore
   await page.goto('/request/new', { waitUntil: 'networkidle' });

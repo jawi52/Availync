@@ -876,11 +876,28 @@ public sealed class AiAndNlpTests
         Assert.False(engPm.Extracted.NeedsClarification);
         Assert.Equal("15:00", engPm.Extracted.RequestedTime);
 
+        var romanPm = await nlp.ProcessAsync(new NlpSearchRequest("3 bje pm electrician chahiye", ExecuteSearch: false));
+        Assert.False(romanPm.Extracted.NeedsClarification);
+        Assert.Equal("15:00", romanPm.Extracted.RequestedTime);
+
+        var romanAm = await nlp.ProcessAsync(new NlpSearchRequest("10 baje am plumber chahiye", ExecuteSearch: false));
+        Assert.False(romanAm.Extracted.NeedsClarification);
+        Assert.Equal("10:00", romanAm.Extracted.RequestedTime);
+
+        var romanEveningKo = await nlp.ProcessAsync(new NlpSearchRequest("shaam ko 5 bje electrician chahiye", ExecuteSearch: false));
+        Assert.False(romanEveningKo.Extracted.NeedsClarification);
+        Assert.Equal("17:00", romanEveningKo.Extracted.RequestedTime);
+
         // Ambiguous Roman Urdu hour without AM/PM or period must ask for clarification
         var ambiguous = await nlp.ProcessAsync(new NlpSearchRequest("3 bje chahiye electrician", ExecuteSearch: false));
         Assert.True(ambiguous.Extracted.NeedsClarification);
         Assert.Null(ambiguous.Extracted.RequestedTime);
         Assert.Contains("AM or 3:00 PM", ambiguous.Extracted.ClarificationQuestion, StringComparison.OrdinalIgnoreCase);
+
+        var ambiguousMins = await nlp.ProcessAsync(new NlpSearchRequest("3:30 bje plumber chahiye", ExecuteSearch: false));
+        Assert.True(ambiguousMins.Extracted.NeedsClarification);
+        Assert.Null(ambiguousMins.Extracted.RequestedTime);
+        Assert.Contains("3:30 AM or 3:30 PM", ambiguousMins.Extracted.ClarificationQuestion, StringComparison.OrdinalIgnoreCase);
 
         // Invalid time must not silently succeed
         var invalid = await nlp.ProcessAsync(new NlpSearchRequest("25 bje electrician chahiye", ExecuteSearch: false));
