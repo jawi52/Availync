@@ -160,6 +160,20 @@ select.av-filter-pill {
   padding-right: 2.25rem;
 }
 
+.av-input-compact {
+  padding: 0.45rem 0.85rem;
+  min-width: 0;
+}
+
+.av-select-compact,
+.form-select.av-select.av-select-compact {
+  padding: 0.45rem 2.1rem 0.45rem 0.85rem;
+  background-position: right 0.65rem center;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .av-input-rounded,
 .av-textarea {
   border-radius: var(--av-radius-sm);
@@ -1042,8 +1056,23 @@ body {
   align-items: center;
   justify-content: center;
   box-shadow: 0 14px 30px rgba(19, 46, 38, 0.28);
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   transition: transform 180ms var(--av-ease), box-shadow 180ms ease;
+}
+
+.av-ai-fab.is-dragging {
+  cursor: grabbing;
+  transform: scale(1.06);
+  box-shadow: 0 22px 42px rgba(19, 46, 38, 0.4);
+  transition: none;
+}
+
+body.av-is-dragging-fab {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .av-ai-fab:hover {

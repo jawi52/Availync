@@ -176,3 +176,79 @@ test('Live repairs: no public admin link, ScrollToTop, Find vs Describe separati
   const csrfRes = await page.request.get('/api/auth/csrf');
   expect(csrfRes.headers()['x-robots-tag']).toContain('noindex');
 });
+
+test('Live features: search radius visibility across viewports and draggable persistent AI chatbot', async ({
+  page,
+}) => {
+  // 1. Search radius control is wide enough and unclipped across mobile, tablet, laptop, desktop
+  const radiusViewports = [
+    { width: 360, height: 800, minWidth: 180 },
+    { width: 768, height: 1024, minWidth: 180 },
+    { width: 1024, height: 768, minWidth: 180 },
+    { width: 1280, height: 800, minWidth: 150 },
+    { width: 1920, height: 1080, minWidth: 150 },
+  ];
+  await page.goto('/search', { waitUntil: 'networkidle' });
+  for (const vp of radiusViewports) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.waitForTimeout(120);
+    const box = await page.locator('#filter-radius').boundingBox();
+    expect(box, `radius box @ ${vp.width}`).not.toBeNull();
+    expect(box.width, `radius width @ ${vp.width}`).toBeGreaterThanOrEqual(vp.minWidth);
+    expect(box.height, `radius height @ ${vp.width}`).toBeGreaterThanOrEqual(40);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(overflow, `no overflow @ ${vp.width}`).toBe(false);
+  }
+
+  // 2. Drag AI chatbot, verify it does NOT open, persists across navigation & reload, and stays in viewport
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/', { waitUntil: 'networkidle' });
+  await page.evaluate(() => localStorage.removeItem('availync_ai_fab_pos_v1'));
+  await page.reload({ waitUntil: 'networkidle' });
+
+  const fab = page.locator('.av-ai-fab');
+  const startBox = await fab.boundingBox();
+  expect(startBox).not.toBeNull();
+
+  await page.mouse.move(startBox.x + startBox.width / 2, startBox.y + startBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(320, 260, { steps: 8 });
+  await page.mouse.up();
+  await page.mouse.move(10, 10);
+  await page.waitForTimeout(250);
+
+  // Dragging must not open chat panel
+  await expect(page.getByRole('dialog', { name: /availync ai assistant/i })).toHaveCount(0);
+
+  const movedBox = await fab.boundingBox();
+  expect(Math.abs(movedBox.x - startBox.x)).toBeGreaterThan(200);
+  expect(Math.abs(movedBox.y - startBox.y)).toBeGreaterThan(200);
+
+  // Navigate to /explore and verify position persists
+  await page.goto('/explore', { waitUntil: 'networkidle' });
+  const navBox = await fab.boundingBox();
+  expect(Math.abs(navBox.x - movedBox.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(navBox.y - movedBox.y)).toBeLessThanOrEqual(2);
+
+  // Reload and verify position persists
+  await page.reload({ waitUntil: 'networkidle' });
+  const reloadBox = await fab.boundingBox();
+  expect(Math.abs(reloadBox.x - movedBox.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(reloadBox.y - movedBox.y)).toBeLessThanOrEqual(2);
+
+  // Mobile resize keeps FAB clamped inside viewport bounds
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(150);
+  const mobileBox = await fab.boundingBox();
+  expect(mobileBox.x).toBeGreaterThanOrEqual(0);
+  expect(mobileBox.x + mobileBox.width).toBeLessThanOrEqual(390);
+  expect(mobileBox.y).toBeGreaterThanOrEqual(0);
+  expect(mobileBox.y + mobileBox.height).toBeLessThanOrEqual(844);
+
+  // Reset via Alt+Home keyboard shortcut
+  await fab.focus();
+  await page.keyboard.press('Alt+Home');
+  await page.waitForTimeout(100);
+  const savedAfterReset = await page.evaluate(() => localStorage.getItem('availync_ai_fab_pos_v1'));
+  expect(savedAfterReset).toBeNull();
+});

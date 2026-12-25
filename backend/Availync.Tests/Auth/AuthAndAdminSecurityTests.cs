@@ -319,6 +319,64 @@ public sealed class AuthAndAdminSecurityTests
     }
 
     [Fact]
+    public async Task AdminMfa_expired_setup_token_and_non_admin_user_are_rejected()
+    {
+        var admin = MakeUser(3, "uzairumar.1029@gmail.com", isActive: true, emailConfirmed: true, twoFactorEnabled: false);
+        var userManager = new TestUserManager(admin, "Admin") { ValidTotpCode = "123456" };
+        var authService = new FakeAuthService();
+        var signInManager = new TestSignInManager(userManager, authService) { PasswordCheckSucceeded = true };
+        var audit = new FakeAdminAuditService();
+        var controller = BuildAdminAuthController(userManager, signInManager, authService, audit);
+
+        // Generate a setupToken with an already-expired lifetime using a separate protector
+        var services = new ServiceCollection();
+        services.AddDataProtection();
+        var dp = services.BuildServiceProvider().GetRequiredService<IDataProtectionProvider>();
+        var protector = dp.CreateProtector(AuthConstants.MfaSetupPurpose).ToTimeLimitedDataProtector();
+        var expiredToken = protector.Protect($"{admin.Id}|{admin.SecurityStamp}", DateTimeOffset.UtcNow.AddMinutes(-1));
+
+        Assert.IsType<UnauthorizedObjectResult>(await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(expiredToken)));
+        Assert.IsType<UnauthorizedObjectResult>(await controller.ConfirmMfaSetup(new AdminAuthController.MfaConfirmRequest("123456", expiredToken), CancellationToken.None));
+        Assert.False(admin.TwoFactorEnabled);
+
+        // Non-admin authenticated user cannot access admin MFA setup, confirm, regen, or reenroll endpoints
+        var customer = MakeUser(44, "customer@availync.pk", isActive: true, emailConfirmed: true, twoFactorEnabled: false);
+        var custManager = new TestUserManager(customer, "Customer");
+        var custController = BuildAdminAuthController(custManager, new TestSignInManager(custManager, authService), authService, audit);
+        custController.ControllerContext.HttpContext.User = new ClaimsPrincipal(
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, customer.Id.ToString())], IdentityConstants.ApplicationScheme));
+
+        Assert.IsType<UnauthorizedObjectResult>(await custController.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(null)));
+        Assert.IsType<UnauthorizedObjectResult>(await custController.ConfirmMfaSetup(new AdminAuthController.MfaConfirmRequest("123456", null), CancellationToken.None));
+        Assert.IsType<UnauthorizedObjectResult>(await custController.RegenerateRecoveryCodes(new AdminAuthController.MfaRegenerateRequest("123456"), CancellationToken.None));
+        Assert.IsType<UnauthorizedObjectResult>(await custController.StartMfaReenroll(new AdminAuthController.MfaReenrollStartRequest("Pass#1234"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task AdminMfa_preserves_preexisting_key_when_enrollment_not_yet_completed()
+    {
+        var admin = MakeUser(4, "uzairumar.1029@gmail.com", isActive: true, emailConfirmed: true, twoFactorEnabled: false);
+        var userManager = new TestUserManager(admin, "Admin") { ValidTotpCode = "123456" };
+        // Simulate an authenticator key already generated during provisioning before QR scan
+        await userManager.ResetAuthenticatorKeyAsync(admin);
+        var originalKey = await userManager.GetAuthenticatorKeyAsync(admin);
+
+        var authService = new FakeAuthService();
+        var signInManager = new TestSignInManager(userManager, authService) { PasswordCheckSucceeded = true };
+        var controller = BuildAdminAuthController(userManager, signInManager, authService, new FakeAdminAuditService());
+
+        var loginOk = Assert.IsType<OkObjectResult>(await controller.Login(
+            new AdminAuthController.AdminLoginRequest("uzairumar.1029@gmail.com", "AdminSecret#123"), CancellationToken.None));
+        Assert.Equal("mfa_setup_required", ExtractStringProperty(loginOk.Value!, "status"));
+        var setupToken = ExtractStringProperty(loginOk.Value!, "setupToken");
+
+        var setupOk = Assert.IsType<OkObjectResult>(await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(setupToken)));
+        var uri = ExtractStringProperty(setupOk.Value!, "authenticatorUri");
+        Assert.Contains($"secret={originalKey}", uri);
+        Assert.Equal(originalKey, await userManager.GetAuthenticatorKeyAsync(admin));
+    }
+
+    [Fact]
     public async Task LiveAdminHandler_requires_role_twoFactorEnabled_and_amr_mfa_claim()
     {
         var admin = MakeUser(5, "admin@availync.pk", isActive: true, emailConfirmed: true, twoFactorEnabled: true);

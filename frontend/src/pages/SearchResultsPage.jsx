@@ -746,7 +746,7 @@ export default function SearchResultsPage() {
 
           <div className="mt-2 pt-2 border-top" style={{ borderColor: 'var(--av-border)' }}>
             <div className="row g-2 align-items-center">
-              <div className="col-6 col-sm-3 col-lg-2">
+              <div className="col-12 col-sm-6 col-lg-4 col-xl-2">
                 <label htmlFor="filter-budget" className="visually-hidden">
                   Max budget (PKR)
                 </label>
@@ -756,7 +756,7 @@ export default function SearchResultsPage() {
                   min="0"
                   step="500"
                   placeholder="Max budget (PKR)"
-                  className="av-input"
+                  className="av-input av-input-compact"
                   style={{ height: 42, fontSize: '0.88rem' }}
                   value={budget}
                   onChange={(e) => setBudget(e.target.value)}
@@ -765,13 +765,13 @@ export default function SearchResultsPage() {
                 />
               </div>
 
-              <div className="col-6 col-sm-3 col-lg-2">
+              <div className="col-12 col-sm-6 col-lg-4 col-xl-2">
                 <label htmlFor="filter-rating" className="visually-hidden">
                   Min rating
                 </label>
                 <select
                   id="filter-rating"
-                  className="form-select av-select"
+                  className="form-select av-select av-select-compact"
                   style={{ height: 42, fontSize: '0.88rem' }}
                   aria-label="Minimum rating"
                   title="Minimum rating"
@@ -785,13 +785,13 @@ export default function SearchResultsPage() {
                 </select>
               </div>
 
-              <div className="col-4 col-sm-2 col-lg-2">
+              <div className="col-12 col-sm-6 col-lg-4 col-xl-2">
                 <label htmlFor="filter-radius" className="visually-hidden">
                   Search radius
                 </label>
                 <select
                   id="filter-radius"
-                  className="form-select av-select"
+                  className="form-select av-select av-select-compact"
                   style={{ height: 42, fontSize: '0.88rem' }}
                   aria-label="Search radius"
                   title="Search radius"
@@ -805,7 +805,7 @@ export default function SearchResultsPage() {
                 </select>
               </div>
 
-              <div className="col-8 col-sm-4 col-lg-6">
+              <div className="col-12 col-sm-6 col-lg-12 col-xl-6">
                 <div className="row g-2">
                   <div className="col-6">
                     <label htmlFor="filter-date" className="visually-hidden">
@@ -821,7 +821,7 @@ export default function SearchResultsPage() {
                       onBlur={(e) => {
                         if (!e.target.value) e.target.type = 'text';
                       }}
-                      className="av-input"
+                      className="av-input av-input-compact"
                       style={{ height: 42, fontSize: '0.88rem' }}
                       value={whenDate}
                       onChange={(e) => setWhenDate(e.target.value)}
@@ -843,7 +843,7 @@ export default function SearchResultsPage() {
                       onBlur={(e) => {
                         if (!e.target.value) e.target.type = 'text';
                       }}
-                      className="av-input"
+                      className="av-input av-input-compact"
                       style={{ height: 42, fontSize: '0.88rem' }}
                       value={whenTime}
                       onChange={(e) => setWhenTime(e.target.value)}

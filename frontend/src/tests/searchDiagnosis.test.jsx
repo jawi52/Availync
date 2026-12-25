@@ -138,4 +138,22 @@ describe('SearchResultsPage zero-result diagnosis and relaxation apply', () => {
     );
     expect(await screen.findByText('Bilal Electric')).toBeInTheDocument();
   });
+
+  it('renders search radius select with full options and roomy non-clipping responsive column classes', async () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/search']}>
+        <SearchResultsPage />
+      </MemoryRouter>
+    );
+
+    const radiusSelect = await screen.findByLabelText(/search radius/i);
+    expect(radiusSelect).toHaveClass('av-select-compact');
+    expect(radiusSelect.parentElement.className).toContain('col-12');
+    expect(radiusSelect.parentElement.className).toContain('col-sm-6');
+    expect(radiusSelect.parentElement.className).not.toContain('col-4');
+    expect(radiusSelect.parentElement.className).not.toContain('col-sm-2');
+
+    const values = Array.from(container.querySelectorAll('#filter-radius option')).map((o) => o.value);
+    expect(values).toEqual(['5', '10', '20', '50']);
+  });
 });
