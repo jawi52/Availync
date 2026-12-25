@@ -137,7 +137,7 @@ jobs:
                 Frontend__BaseUrl=https://availync.app \
                 Frontend__AllowedOrigins__0=https://availync.app \
                 Frontend__AllowedOrigins__1=https://availync-prod-app-v2.greenmushroom-67177108.centralindia.azurecontainerapps.io \
-                "AllowedHosts=availync.app;*.azurecontainerapps.io" \
+                "AllowedHosts=availync.app;www.availync.app;*.azurecontainerapps.io" \
                 Database__EnableStartupInitialization=false \
                 AdminSeed__EnableStartupProvisioning=false \
                 Email__Provider=Smtp \
@@ -206,7 +206,7 @@ jobs:
                 Frontend__BaseUrl=https://availync.app \
                 Frontend__AllowedOrigins__0=https://availync.app \
                 Frontend__AllowedOrigins__1=https://availync-prod-app-v2.greenmushroom-67177108.centralindia.azurecontainerapps.io \
-                "AllowedHosts=availync.app;*.azurecontainerapps.io" \
+                "AllowedHosts=availync.app;www.availync.app;*.azurecontainerapps.io" \
                 Database__EnableStartupInitialization=false \
                 AdminSeed__EnableStartupProvisioning=false \
                 Email__Provider=Smtp \
