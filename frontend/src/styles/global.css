@@ -552,6 +552,33 @@ select.av-filter-pill {
   background: var(--av-coral);
 }
 
+/* Dedicated light-surface navigation items for Legal & Policy Hub */
+.av-legal-nav-item {
+  display: block;
+  width: 100%;
+  padding: 0.52rem 0.85rem;
+  border-radius: var(--av-radius-sm);
+  font-weight: 500;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  white-space: normal;
+  color: var(--av-dark);
+  background: transparent;
+  text-decoration: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.av-legal-nav-item:hover {
+  background-color: #EEF6F1;
+  color: var(--av-aubergine);
+}
+
+.av-legal-nav-item.active {
+  background-color: var(--av-aubergine);
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
 .av-dash-main {
   flex: 1;
   min-width: 0;
@@ -816,9 +843,12 @@ select.av-filter-pill {
 }
 
 /* Site-wide Motion: Smooth scroll, frosted sticky navbar, scroll reveal, spotlight & back-to-top */
-html,
-body {
+html {
   scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+body {
   overflow-x: clip;
 }
 
@@ -886,8 +916,8 @@ body {
 
 .av-back-to-top {
   position: fixed;
-  right: 22px;
-  bottom: 22px;
+  right: calc(22px + env(safe-area-inset-right, 0px));
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
   z-index: 1035;
   width: 44px;
   height: 44px;
@@ -999,8 +1029,8 @@ body {
 /* Availync AI Assistant Floating Widget */
 .av-ai-fab {
   position: fixed;
-  right: 22px;
-  bottom: 76px;
+  right: calc(17px + env(safe-area-inset-right, 0px));
+  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
   z-index: 1045;
   width: 54px;
   height: 54px;
@@ -1023,13 +1053,13 @@ body {
 
 .av-ai-panel {
   position: fixed;
-  right: 22px;
-  bottom: 140px;
+  right: calc(22px + env(safe-area-inset-right, 0px));
+  bottom: calc(148px + env(safe-area-inset-bottom, 0px));
   z-index: 1046;
   width: 390px;
   max-width: calc(100vw - 24px);
   height: 540px;
-  max-height: calc(100svh - 160px);
+  max-height: calc(100svh - 168px - env(safe-area-inset-bottom, 0px));
   background: #ffffff;
   border: 1px solid var(--av-border-strong);
   border-radius: var(--av-radius-lg);
@@ -1173,20 +1203,26 @@ body {
 }
 
 @media (max-width: 575.98px) {
+  .av-back-to-top {
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    width: 40px;
+    height: 40px;
+  }
   .av-ai-fab {
-    right: 14px;
-    bottom: 62px;
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
     width: 48px;
     height: 48px;
   }
   .av-ai-panel {
-    right: 8px;
-    left: 8px;
-    bottom: 118px;
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    left: calc(8px + env(safe-area-inset-left, 0px));
+    bottom: calc(128px + env(safe-area-inset-bottom, 0px));
     width: auto;
     max-width: none;
-    height: 68svh;
-    max-height: calc(100svh - 132px);
+    height: 64svh;
+    max-height: calc(100svh - 144px - env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -1205,4 +1241,26 @@ body {
   border: 3px solid #ffffff;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   animation: av-gps-pulse 1.8s infinite;
+}
+
+/* Responsive Messaging Shell */
+.av-messages-sidebar {
+  width: 100%;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+@media (min-width: 992px) {
+  .av-messages-sidebar {
+    width: 340px;
+    flex: 0 0 340px;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .av-messages-shell {
+    height: calc(100svh - 160px) !important;
+    min-height: 320px !important;
+    border-radius: 14px !important;
+  }
 }

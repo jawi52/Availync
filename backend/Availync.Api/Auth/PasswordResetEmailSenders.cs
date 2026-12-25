@@ -121,19 +121,47 @@ public sealed class SmtpAuthEmailSender(
             ? (settings.Port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls)
             : SecureSocketOptions.Auto;
 
-        await client.ConnectAsync(
-            settings.Host!,
-            settings.Port,
-            socketOptions,
-            cancellationToken);
-        await client.AuthenticateAsync(
-            settings.User!,
-            settings.Password!,
-            cancellationToken);
-        await client.SendAsync(message, cancellationToken);
-        await client.DisconnectAsync(true, cancellationToken);
+        try
+        {
+            await client.ConnectAsync(
+                settings.Host!,
+                settings.Port,
+                socketOptions,
+                cancellationToken);
+            await client.AuthenticateAsync(
+                settings.User!,
+                settings.Password!,
+                cancellationToken);
+            await client.SendAsync(message, cancellationToken);
+            await client.DisconnectAsync(true, cancellationToken);
 
-        logger?.LogInformation("Transactional email dispatched via SMTP: Subject={Subject}", content.Subject);
+            logger?.LogInformation(
+                "Transactional email accepted by SMTP server {Host}:{Port} Subject={Subject}",
+                settings.Host,
+                settings.Port,
+                content.Subject);
+        }
+        catch (SmtpCommandException ex)
+        {
+            logger?.LogError(ex,
+                "SMTP command failed on {Host}:{Port} StatusCode={StatusCode} ErrorCode={ErrorCode} Subject={Subject}",
+                settings.Host,
+                settings.Port,
+                ex.StatusCode,
+                ex.ErrorCode,
+                content.Subject);
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogError(ex,
+                "SMTP delivery failed on {Host}:{Port} ExceptionType={ExceptionType} Subject={Subject}",
+                settings.Host,
+                settings.Port,
+                ex.GetType().Name,
+                content.Subject);
+            throw;
+        }
     }
 
     private string ResolveBaseUrl() =>

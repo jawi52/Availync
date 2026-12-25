@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useLayoutEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { CookieConsentProvider } from './context/CookieConsentContext.jsx';
 import { RealtimeProvider } from './context/RealtimeContext.jsx';
@@ -74,8 +74,43 @@ function RequireAdmin({ children }) {
   return children;
 }
 
+function ScrollToTop() {
+  const { pathname, search, hash, key } = useLocation();
+  const navigationType = useNavigationType();
+
+  useLayoutEffect(() => {
+    if (hash) {
+      const target = document.getElementById(hash.slice(1));
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth' });
+        return undefined;
+      }
+    }
+
+    if (navigationType === 'POP') {
+      return undefined;
+    }
+
+    const resetScroll = () => {
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      try {
+        window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      } catch {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    resetScroll();
+    const rafId = window.requestAnimationFrame(resetScroll);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pathname, search, hash, key, navigationType]);
+
+  return null;
+}
+
 function AuthCallbackPage() {
-  const { refreshUser } = useAuth();
+  const { refreshUser, setActiveMode } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const status = searchParams.get('status');
@@ -94,12 +129,14 @@ function AuthCallbackPage() {
       if (roles.some((r) => r.toLowerCase() === 'admin')) {
         navigate('/admin', { replace: true });
       } else if (me.hasProviderProfile) {
+        setActiveMode('provider');
         navigate('/provider/dashboard', { replace: true });
       } else {
+        setActiveMode('customer');
         navigate('/customer/dashboard', { replace: true });
       }
     });
-  }, [status, refreshUser, navigate]);
+  }, [status, refreshUser, setActiveMode, navigate]);
 
   return (
     <div className="container py-5">
@@ -120,6 +157,7 @@ export default function App() {
       <AuthProvider>
         <RealtimeProvider>
           <BrowserRouter>
+            <ScrollToTop />
             <RouteSeoManager />
             <MotionController />
             <CookieConsentBanner />
@@ -249,6 +287,36 @@ export default function App() {
               </RequireAuth>
             }
           />
+          <Route
+            path="/customer/messages"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <MessagesPage workspaceMode="customer" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/customer/messages/:conversationId"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <MessagesPage workspaceMode="customer" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/customer/notifications"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="customer">
+                  <NotificationsPage workspaceMode="customer" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
 
           <Route
             path="/provider/dashboard"
@@ -306,6 +374,36 @@ export default function App() {
               <RequireAuth>
                 <DashboardLayout mode="provider">
                   <ProviderPortfolioPage />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/messages"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <MessagesPage workspaceMode="provider" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/messages/:conversationId"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <MessagesPage workspaceMode="provider" />
+                </DashboardLayout>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/provider/notifications"
+            element={
+              <RequireAuth>
+                <DashboardLayout mode="provider">
+                  <NotificationsPage workspaceMode="provider" />
                 </DashboardLayout>
               </RequireAuth>
             }

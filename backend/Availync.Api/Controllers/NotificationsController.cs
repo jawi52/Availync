@@ -74,6 +74,14 @@ public sealed class NotificationsController : ControllerBase
         return NoContent();
     }
 
+    [HttpDelete]
+    public async Task<IActionResult> ClearAll(CancellationToken ct = default)
+    {
+        int userId = _currentUser.RequireUserId();
+        int deletedCount = await _notifications.DeleteAllAsync(userId, ct);
+        return Ok(new { deletedCount });
+    }
+
     [HttpGet("preferences")]
     public async Task<IActionResult> GetPreferences(CancellationToken ct = default)
     {

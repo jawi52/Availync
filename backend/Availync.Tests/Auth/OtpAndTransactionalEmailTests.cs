@@ -94,6 +94,9 @@ public sealed class OtpAndTransactionalEmailTests
         Assert.Equal("Welcome to Availync", welcome.Subject);
         Assert.DoesNotContain("<script>", welcome.HtmlBody);
         Assert.Contains("&lt;script&gt;", welcome.HtmlBody);
+        Assert.Contains("https://availync.app/favicon.png", welcome.HtmlBody);
+        Assert.Contains("alt=\"Availync\"", welcome.HtmlBody);
+        Assert.Contains("#1F4B3F", welcome.HtmlBody);
         Assert.Contains("support@availync.app", welcome.HtmlBody);
         Assert.Contains("Welcome to Availync", welcome.TextBody);
 
@@ -107,6 +110,39 @@ public sealed class OtpAndTransactionalEmailTests
         Assert.Contains("old@availync.pk", emailChanged.HtmlBody);
         Assert.Contains("new@availync.pk", emailChanged.HtmlBody);
         Assert.Contains("SECURITY ALERT", emailChanged.TextBody);
+    }
+
+    [Fact]
+    public void SqlOtpStore_OtpRow_uses_DateTime_for_SQL_DATETIME2_columns()
+    {
+        var otpRowType = typeof(SqlOtpStore).GetNestedType("OtpRow", System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(otpRowType);
+        Assert.Equal(typeof(DateTime), otpRowType!.GetProperty("IssuedAtUtc")!.PropertyType);
+        Assert.Equal(typeof(DateTime), otpRowType.GetProperty("ExpiresAtUtc")!.PropertyType);
+    }
+
+    [Fact]
+    public async Task Register_returns_email_verification_required_for_existing_unverified_active_account()
+    {
+        var emailService = new CapturingEmailService();
+        var userManager = new InMemoryUserManager();
+        userManager.Seed(new ApplicationUser
+        {
+            Id = 88,
+            Email = "unverified@availync.pk",
+            UserName = "unverified@availync.pk",
+            DisplayName = "Unverified",
+            IsActive = true,
+            EmailConfirmed = false,
+            SecurityStamp = "s-88"
+        }, "Customer");
+
+        var controller = BuildController(userManager, new StubAuthService(), new OtpService(new ConfigurationBuilder().Build()), emailService, requireEmailOtpOnRegister: true);
+        var res = await controller.Register(new AuthController.RegisterRequest(
+            "Unverified", "unverified@availync.pk", "StrongPass#1234", "StrongPass#1234", AcceptTerms: true));
+
+        var conflict = Assert.IsType<ConflictObjectResult>(res);
+        Assert.Equal("email_verification_required", conflict.Value!.GetType().GetProperty("error")!.GetValue(conflict.Value));
     }
 
     [Fact]

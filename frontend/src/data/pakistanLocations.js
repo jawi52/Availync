@@ -274,3 +274,40 @@ export function inferCityAndAreaFromProfile(profile, backendAreas = []) {
 
   return { city: '', area: '' };
 }
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function findNearestCityArea(lat, lng, maxDistanceKm = 50) {
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return null;
+  if (numLat < -90 || numLat > 90 || numLng < -180 || numLng > 180) return null;
+
+  let best = null;
+  let bestDistKm = Infinity;
+  for (const city of PAKISTAN_CITIES) {
+    for (const area of city.areas) {
+      const distKm = haversineKm(numLat, numLng, area.latitude, area.longitude);
+      if (distKm < bestDistKm) {
+        bestDistKm = distKm;
+        best = {
+          city: city.name,
+          area: area.name,
+          label: `${area.name}, ${city.name}`,
+          distanceKm: Number(distKm.toFixed(2)),
+        };
+      }
+    }
+  }
+
+  return best && bestDistKm <= maxDistanceKm ? best : null;
+}
