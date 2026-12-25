@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -119,7 +119,7 @@ function SidebarIcon({ name }) {
 }
 
 export default function DashboardLayout({ mode = 'customer', children }) {
-  const { user, isAdmin, hasProviderProfile, logout } = useAuth();
+  const { user, isAdmin, hasProviderProfile, activeMode, setActiveMode, logout } = useAuth();
   const { unreadNotifications, unreadMessages } = useRealtime();
   const location = useLocation();
   const navigate = useNavigate();
@@ -128,27 +128,46 @@ export default function DashboardLayout({ mode = 'customer', children }) {
   const menuOpen = openPath === location.pathname;
 
   const isAdminLayout = mode === 'admin';
+  const notificationsHref = isAdminLayout
+    ? '/notifications'
+    : mode === 'provider'
+      ? '/provider/notifications'
+      : '/customer/notifications';
+  const messagesHref = mode === 'provider' ? '/provider/messages' : '/customer/messages';
+
+  // Keep activeMode synchronized with explicit customer/provider layout routes
+  // so navigating directly to /provider/messages or refreshing preserves context.
+  useEffect(() => {
+    if (isAdminLayout) return;
+    if (mode === 'provider' && hasProviderProfile && activeMode !== 'provider') {
+      setActiveMode('provider');
+    } else if (mode === 'customer' && location.pathname.startsWith('/customer/') && activeMode !== 'customer') {
+      setActiveMode('customer');
+    }
+  }, [isAdminLayout, mode, hasProviderProfile, activeMode, setActiveMode, location.pathname]);
 
   const customerMenu = [
     { group: 'MENU', label: 'Dashboard', to: '/customer/dashboard', icon: 'dashboard' },
     { group: 'MENU', label: 'My requests', to: '/customer/requests', icon: 'requests' },
     { group: 'MENU', label: 'Jobs', to: '/customer/jobs', icon: 'jobs' },
-    { group: 'MENU', label: 'Messages', to: '/messages', icon: 'messages', badge: unreadMessages },
-    { group: 'MENU', label: 'Notifications', to: '/notifications', icon: 'notifications', badge: unreadNotifications },
+    { group: 'MENU', label: 'Messages', to: '/customer/messages', icon: 'messages', badge: unreadMessages },
+    { group: 'MENU', label: 'Notifications', to: '/customer/notifications', icon: 'notifications', badge: unreadNotifications },
     { group: 'GENERAL', label: 'Find a provider', to: '/search', icon: 'search' },
     { group: 'GENERAL', label: 'Join as a pro', to: '/provider/onboarding', icon: 'pro' },
+    { group: 'GENERAL', label: 'Account & security', to: '/account/security', icon: 'pro' },
   ];
 
   const providerMenu = [
     { group: 'MENU', label: 'Dashboard', to: '/provider/dashboard', icon: 'dashboard' },
     { group: 'MENU', label: 'Requests', to: '/provider/requests', icon: 'requests' },
     { group: 'MENU', label: 'Jobs', to: '/provider/jobs', icon: 'jobs' },
-    { group: 'MENU', label: 'Messages', to: '/messages', icon: 'messages', badge: unreadMessages },
-    { group: 'MENU', label: 'Notifications', to: '/notifications', icon: 'notifications', badge: unreadNotifications },
+    { group: 'MENU', label: 'Messages', to: '/provider/messages', icon: 'messages', badge: unreadMessages },
+    { group: 'MENU', label: 'Notifications', to: '/provider/notifications', icon: 'notifications', badge: unreadNotifications },
     { group: 'MENU', label: 'Availability', to: '/provider/availability', icon: 'calendar' },
     { group: 'MENU', label: 'Listings', to: '/provider/listings', icon: 'listings' },
     { group: 'MENU', label: 'Portfolio', to: '/provider/portfolio', icon: 'portfolio' },
     { group: 'GENERAL', label: 'Edit profile', to: '/provider/onboarding', icon: 'pro' },
+    { group: 'GENERAL', label: 'Account & security', to: '/account/security', icon: 'pro' },
     ...(user?.id ? [{ group: 'GENERAL', label: 'Public profile', to: `/providers/${user.id}`, icon: 'search' }] : []),
   ];
 
@@ -158,6 +177,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
     { group: 'MANAGE', label: 'Notifications', to: '/notifications', icon: 'notifications', badge: unreadNotifications },
     { group: 'MANAGE', label: 'Users', to: '/admin/users', icon: 'pro' },
     { group: 'MANAGE', label: 'Reviews', to: '/admin/reviews', icon: 'jobs' },
+    { group: 'MANAGE', label: 'AI & Limits', to: '/admin/ai', icon: 'search' },
   ];
 
   const items = isAdminLayout ? adminMenu : mode === 'provider' ? providerMenu : customerMenu;
@@ -267,7 +287,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
                   : 'Get matched with verified pros in minutes.'}
               </p>
               <Link
-                to={mode === 'provider' ? '/provider/services' : '/request/new'}
+                to={mode === 'provider' ? '/provider/listings' : '/request/new'}
                 className="av-btn av-btn-coral av-btn-press btn-sm w-100 justify-content-center"
                 style={{ fontSize: '0.78rem', padding: '0.4rem 0.75rem' }}
               >
@@ -297,16 +317,24 @@ export default function DashboardLayout({ mode = 'customer', children }) {
                 <button
                   type="button"
                   className={mode === 'customer' ? 'active' : ''}
-                  onClick={() => navigate('/customer/dashboard')}
+                  onClick={() => {
+                    setActiveMode('customer');
+                    navigate('/customer/dashboard');
+                  }}
                 >
                   Customer
                 </button>
                 <button
                   type="button"
                   className={mode === 'provider' ? 'active' : ''}
-                  onClick={() =>
-                    navigate(hasProviderProfile ? '/provider/dashboard' : '/provider/onboarding')
-                  }
+                  onClick={() => {
+                    if (hasProviderProfile) {
+                      setActiveMode('provider');
+                      navigate('/provider/dashboard');
+                    } else {
+                      navigate('/provider/onboarding');
+                    }
+                  }}
                 >
                   Provider
                 </button>
@@ -320,7 +348,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
             )}
 
             <Link
-              to="/notifications"
+              to={notificationsHref}
               className="position-relative d-inline-flex align-items-center justify-content-center p-1 text-decoration-none"
               style={{ color: 'var(--av-dark)' }}
               aria-label={`Notifications (${unreadNotifications} unread)`}
@@ -342,7 +370,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
 
             {!isAdminLayout && (
               <Link
-                to="/messages"
+                to={messagesHref}
                 className="position-relative d-inline-flex align-items-center justify-content-center p-1 text-decoration-none"
                 style={{ color: 'var(--av-dark)' }}
                 aria-label={`Messages (${unreadMessages} unread)`}

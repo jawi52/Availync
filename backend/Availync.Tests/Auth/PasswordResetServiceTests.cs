@@ -16,13 +16,26 @@ namespace Availync.Tests.Auth;
 public sealed class PasswordResetServiceTests
 {
     [Fact]
-    public void Forgot_password_endpoint_returns_gone()
+    public async Task Forgot_password_endpoint_returns_accepted_without_enumerating_users()
     {
-        var controller = new PasswordResetController();
-        var result = Assert.IsAssignableFrom<IStatusCodeActionResult>(
-            controller.EmailPasswordRecoveryDisabled());
+        var manager = new FakeUserManager();
+        var sender = new FakeResetEmailSender();
+        var service = CreateService(manager, sender);
+        var controller = new PasswordResetController(service)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext()
+            }
+        };
 
-        Assert.Equal(410, result.StatusCode);
+        var result = await controller.ForgotPassword(
+            new ForgotPasswordRequest("nobody@example.com"),
+            CancellationToken.None);
+
+        var accepted = Assert.IsType<AcceptedResult>(result);
+        Assert.Equal(202, accepted.StatusCode);
+        Assert.Empty(sender.ResetLinks);
     }
 
     [Theory]

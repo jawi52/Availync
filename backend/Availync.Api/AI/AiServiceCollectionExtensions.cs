@@ -11,12 +11,25 @@ public static class AiServiceCollectionExtensions
         services.Configure<AiOptions>(configuration.GetSection(AiOptions.SectionName));
 
         services.AddHttpClient(nameof(GeminiLlmProvider));
-        services.AddHttpClient(nameof(OllamaLlmProvider));
+        services.AddHttpClient(nameof(GroqLlmProvider));
 
+        var storeMode = configuration["AI:UsageStore:Mode"]?.Trim();
+        if (string.Equals(storeMode, "SqlServer", StringComparison.OrdinalIgnoreCase))
+        {
+            services.AddSingleton<IAiUsageStore, SqlAiUsageStore>();
+        }
+        else
+        {
+            services.AddSingleton<IAiUsageStore, InMemoryAiUsageStore>();
+        }
+        services.AddSingleton<IAiUsageTracker, AiUsageTracker>();
+        services.AddSingleton<IAiRateLimiter, SlidingWindowAiRateLimiter>();
         services.AddSingleton<GeminiLlmProvider>();
-        services.AddSingleton<OllamaLlmProvider>();
+        services.AddSingleton<GroqLlmProvider>();
         services.AddSingleton<LlmProviderResolver>();
         services.TryAddSingleton<ILlmProviderResolver>(sp => sp.GetRequiredService<LlmProviderResolver>());
+        services.AddSingleton<IAiRuntimeSettingsStore, SqlAiRuntimeSettingsStore>();
+        services.AddHostedService<AiRuntimeSettingsHostedService>();
         services.AddSingleton<AiHealthService>();
         services.AddSingleton<AssistantConversationStore>();
 

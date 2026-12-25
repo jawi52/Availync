@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useCookieConsent } from '../context/CookieConsentContext.jsx';
 
 const POLICIES = [
@@ -33,8 +33,12 @@ const POLICIES = [
         body: 'We collect account identity details (name, email, Google OAuth verification status), provider profile details (bio, service categories, availability rules, base coordinates), service request descriptions, confirmed service destinations, offers, jobs, and reviews. Data is stored in SQL Server to operate discovery, booking, and safety moderation.',
       },
       {
-        heading: 'Retention & User Rights',
-        body: 'Job status history and accepted-job destination snapshots are retained for operational integrity. Private customer–provider chat message text is deleted when a job reaches Completed status. You may request review or correction of your account information by contacting platform support.',
+        heading: 'External AI Processing (Google Gemini & Groq Cloud)',
+        body: 'When you use natural-language service search or the Availync AI support assistant, your search query or assistant message (together with general platform category guidance, never your passwords, OAuth secrets, or private customer–provider direct messages) is sent from the Availync backend to Google Gemini (primary) or Groq Cloud (automatic fallback) solely to interpret your request or answer Availync workflow questions.',
+      },
+      {
+        heading: 'Retention, Account Rights & Privacy Contact',
+        body: 'Job status history and accepted-job destination snapshots are retained for operational integrity. Private customer–provider chat message text is permanently deleted when a job reaches Completed status. You may request review, export, correction, or deletion of your account information by contacting privacy@availync.pk.',
       },
     ],
   },
@@ -43,8 +47,12 @@ const POLICIES = [
     title: 'Cookie Policy',
     sections: [
       {
-        heading: 'Essential vs. Optional Cookies',
-        body: 'Availync uses strictly essential HttpOnly cookies (availync.auth for authenticated sessions and availync.csrf for anti-forgery protection). Optional Analytics and Marketing categories are disabled by default and are only enabled if you explicitly opt in.',
+        heading: 'Essential Authentication & Security Cookies',
+        body: 'Availync uses strictly necessary HttpOnly cookies (availync.auth for authenticated sessions and availync.csrf for anti-forgery CSRF protection). These cookies are required for core account login and form security and remain active even if optional cookie categories are rejected.',
+      },
+      {
+        heading: 'Consent Storage & Optional Analytics / Marketing Status',
+        body: 'Your cookie preference choice (version 2026-12) is saved locally in browser localStorage (availync_cookie_consent_v1). Optional Analytics and Optional Marketing tracking integrations are NOT currently enabled or loaded in this version of Availync; rejecting or withdrawing consent clears any optional client storage keys.',
       },
     ],
   },
@@ -136,6 +144,7 @@ const POLICIES = [
 
 export default function LegalPages() {
   const { slug } = useParams();
+  const navigate = useNavigate();
   const { openPreferences } = useCookieConsent();
   const active = POLICIES.find((p) => p.slug === slug) || POLICIES[0];
 
@@ -145,21 +154,44 @@ export default function LegalPages() {
         <strong>Notice:</strong> These policy documents are structured drafts prepared for the Availync platform and require formal legal review prior to commercial public launch in Pakistan.
       </div>
 
-      <div className="row g-4">
-        <div className="col-lg-4">
+      <div className="row g-4 align-items-start">
+        <div className="col-12 d-lg-none">
           <div className="av-card p-3">
+            <label htmlFor="legal-policy-select" className="form-label small fw-bold mb-2">
+              Jump to policy
+            </label>
+            <select
+              id="legal-policy-select"
+              className="form-select av-select"
+              value={active.slug}
+              onChange={(e) => navigate(`/legal/${e.target.value}`)}
+            >
+              {POLICIES.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+            <button type="button" onClick={openPreferences} className="av-btn av-btn-outline btn-sm w-100 mt-3">
+              Manage cookie preferences
+            </button>
+          </div>
+        </div>
+
+        <div className="col-lg-4 d-none d-lg-block">
+          <div className="av-card p-3 position-sticky" style={{ top: '92px' }}>
             <h2 className="h6 fw-bold mb-3">Legal &amp; Policy Hub</h2>
-            <div className="d-flex flex-column gap-1">
+            <nav aria-label="Legal policies" className="d-flex flex-column gap-1">
               {POLICIES.map((p) => (
                 <Link
                   key={p.slug}
                   to={`/legal/${p.slug}`}
-                  className={`av-sidebar-item text-decoration-none ${active.slug === p.slug ? 'active' : ''}`}
+                  className={`av-legal-nav-item ${active.slug === p.slug ? 'active' : ''}`}
                 >
                   {p.title}
                 </Link>
               ))}
-            </div>
+            </nav>
             <hr />
             <button type="button" onClick={openPreferences} className="av-btn av-btn-outline btn-sm w-100">
               Manage cookie preferences

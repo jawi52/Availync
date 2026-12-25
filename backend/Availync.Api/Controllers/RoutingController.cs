@@ -49,23 +49,45 @@ public sealed class RoutingController : ControllerBase
         await conn.OpenAsync(ct);
 
         const string sql = """
-            SELECT
-                j.job_id AS JobId,
-                j.status AS JobStatus,
-                ps.provider_user_id AS ProviderUserId,
-                CAST(pp.latitude AS FLOAT) AS ProviderLat,
-                CAST(pp.longitude AS FLOAT) AS ProviderLng,
-                COALESCE(CAST(s.latitude AS FLOAT), CAST(r.latitude AS FLOAT)) AS DestLat,
-                COALESCE(CAST(s.longitude AS FLOAT), CAST(r.longitude AS FLOAT)) AS DestLng,
-                COALESCE(s.location_label, r.location_label) AS DestLabel,
-                COALESCE(s.address_text, r.address_text) AS DestAddress,
-                COALESCE(s.confirmed_at_utc, j.created_at) AS ConfirmedAtUtc
-            FROM Jobs j
-            INNER JOIN ServiceRequests r ON r.request_id = j.request_id
-            INNER JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
-            INNER JOIN ProviderProfiles pp ON pp.user_id = ps.provider_user_id
-            LEFT JOIN JobDestinationSnapshots s ON s.job_id = j.job_id
-            WHERE j.job_id = @JobId;
+            IF OBJECT_ID(N'dbo.JobDestinationSnapshots', N'U') IS NOT NULL
+            BEGIN
+                SELECT
+                    j.job_id AS JobId,
+                    j.status AS JobStatus,
+                    ps.provider_user_id AS ProviderUserId,
+                    CAST(pp.latitude AS FLOAT) AS ProviderLat,
+                    CAST(pp.longitude AS FLOAT) AS ProviderLng,
+                    COALESCE(CAST(s.latitude AS FLOAT), CAST(r.latitude AS FLOAT)) AS DestLat,
+                    COALESCE(CAST(s.longitude AS FLOAT), CAST(r.longitude AS FLOAT)) AS DestLng,
+                    COALESCE(s.location_label, r.location_label) AS DestLabel,
+                    COALESCE(s.address_text, r.address_text) AS DestAddress,
+                    COALESCE(s.confirmed_at_utc, j.created_at) AS ConfirmedAtUtc
+                FROM Jobs j
+                INNER JOIN ServiceRequests r ON r.request_id = j.request_id
+                INNER JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
+                INNER JOIN ProviderProfiles pp ON pp.user_id = ps.provider_user_id
+                LEFT JOIN JobDestinationSnapshots s ON s.job_id = j.job_id
+                WHERE j.job_id = @JobId;
+            END
+            ELSE
+            BEGIN
+                SELECT
+                    j.job_id AS JobId,
+                    j.status AS JobStatus,
+                    ps.provider_user_id AS ProviderUserId,
+                    CAST(pp.latitude AS FLOAT) AS ProviderLat,
+                    CAST(pp.longitude AS FLOAT) AS ProviderLng,
+                    CAST(r.latitude AS FLOAT) AS DestLat,
+                    CAST(r.longitude AS FLOAT) AS DestLng,
+                    r.location_label AS DestLabel,
+                    r.address_text AS DestAddress,
+                    j.created_at AS ConfirmedAtUtc
+                FROM Jobs j
+                INNER JOIN ServiceRequests r ON r.request_id = j.request_id
+                INNER JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
+                INNER JOIN ProviderProfiles pp ON pp.user_id = ps.provider_user_id
+                WHERE j.job_id = @JobId;
+            END
             """;
 
         var row = await conn.QuerySingleOrDefaultAsync<JobDirectionsRow>(

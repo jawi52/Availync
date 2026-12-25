@@ -2,34 +2,82 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { authApi } from '../services/authApi.js';
 
 const AuthContext = createContext(null);
+const ACTIVE_MODE_KEY_PREFIX = 'availync_active_mode:';
+
+function readStoredMode(userId) {
+  if (!userId) return 'customer';
+  try {
+    const raw = localStorage.getItem(`${ACTIVE_MODE_KEY_PREFIX}${userId}`);
+    return raw === 'provider' ? 'provider' : 'customer';
+  } catch {
+    return 'customer';
+  }
+}
+
+function writeStoredMode(userId, mode) {
+  if (!userId) return;
+  try {
+    localStorage.setItem(`${ACTIVE_MODE_KEY_PREFIX}${userId}`, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function resolveValidatedMode(me, requestedMode) {
+  if (!me) return 'customer';
+  const canUseProvider = Boolean(me.hasProviderProfile);
+  if (!canUseProvider) return 'customer';
+  if (requestedMode === 'provider' || requestedMode === 'customer') {
+    return requestedMode;
+  }
+  return readStoredMode(me.id);
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [activeMode, setActiveMode] = useState('customer');
+  const [activeMode, setActiveModeState] = useState('customer');
+
+  const applyAuthenticatedUser = useCallback((me) => {
+    setUser(me);
+    if (!me) {
+      setActiveModeState('customer');
+      return;
+    }
+    setActiveModeState((prev) => {
+      const stored = readStoredMode(me.id);
+      const next = resolveValidatedMode(me, stored || prev);
+      if (me.hasProviderProfile) {
+        writeStoredMode(me.id, next);
+      } else {
+        writeStoredMode(me.id, 'customer');
+      }
+      return next;
+    });
+  }, []);
 
   const refreshUser = useCallback(async () => {
     try {
       const me = await authApi.getMe();
-      setUser(me);
+      applyAuthenticatedUser(me);
       return me;
     } catch {
-      setUser(null);
+      applyAuthenticatedUser(null);
       return null;
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyAuthenticatedUser]);
 
   useEffect(() => {
     let active = true;
     authApi
       .getMe()
       .then((me) => {
-        if (active) setUser(me);
+        if (active) applyAuthenticatedUser(me);
       })
       .catch(() => {
-        if (active) setUser(null);
+        if (active) applyAuthenticatedUser(null);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -37,7 +85,31 @@ export function AuthProvider({ children }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [applyAuthenticatedUser]);
+
+  // Synchronize validated activeMode across browser tabs for the same user
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    const key = `${ACTIVE_MODE_KEY_PREFIX}${user.id}`;
+    const onStorage = (e) => {
+      if (e.key !== key) return;
+      const next = resolveValidatedMode(user, e.newValue);
+      setActiveModeState(next);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [user]);
+
+  const setActiveMode = useCallback(
+    (nextMode) => {
+      const validated = resolveValidatedMode(user, nextMode);
+      setActiveModeState(validated);
+      if (user?.id) {
+        writeStoredMode(user.id, validated);
+      }
+    },
+    [user]
+  );
 
   const login = useCallback(
     async (credentials) => {
@@ -52,13 +124,14 @@ export function AuthProvider({ children }) {
       await authApi.logout();
     } finally {
       setUser(null);
-      setActiveMode('customer');
+      setActiveModeState('customer');
     }
   }, []);
 
   const roles = user?.roles || [];
   const isAdmin = roles.some((r) => r.toLowerCase() === 'admin');
   const hasProviderProfile = Boolean(user?.hasProviderProfile);
+  const effectiveActiveMode = hasProviderProfile ? activeMode : 'customer';
 
   return (
     <AuthContext.Provider
@@ -68,7 +141,7 @@ export function AuthProvider({ children }) {
         isAuthenticated: Boolean(user),
         isAdmin,
         hasProviderProfile,
-        activeMode,
+        activeMode: effectiveActiveMode,
         setActiveMode,
         refreshUser,
         login,

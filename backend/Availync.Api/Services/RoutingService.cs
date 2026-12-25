@@ -69,6 +69,8 @@ public sealed class OsrmRoutingService : IRoutingService
         DateTime confirmedAtUtc,
         CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         if (!string.IsNullOrWhiteSpace(_osrmBaseUrl))
         {
             try
@@ -108,6 +110,10 @@ public sealed class OsrmRoutingService : IRoutingService
                             steps);
                     }
                 }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
             {

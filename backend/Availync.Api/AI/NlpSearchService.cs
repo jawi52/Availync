@@ -128,6 +128,7 @@ public sealed partial class NlpSearchService : INlpSearchService
     private readonly SearchPipeline _pipeline;
     private readonly ILlmProviderResolver _llm;
     private readonly ILogger<NlpSearchService> _logger;
+    private readonly Microsoft.Extensions.Options.IOptionsMonitor<AiOptions>? _options;
 
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private DateTimeOffset _cacheExpiresAt = DateTimeOffset.MinValue;
@@ -140,7 +141,8 @@ public sealed partial class NlpSearchService : INlpSearchService
         EngineHost host,
         SearchPipeline pipeline,
         ILlmProviderResolver llm,
-        ILogger<NlpSearchService> logger)
+        ILogger<NlpSearchService> logger,
+        Microsoft.Extensions.Options.IOptionsMonitor<AiOptions>? options = null)
     {
         _catalogue = catalogue;
         _locations = locations;
@@ -148,11 +150,30 @@ public sealed partial class NlpSearchService : INlpSearchService
         _pipeline = pipeline;
         _llm = llm;
         _logger = logger;
+        _options = options;
     }
 
     public async Task<NlpSearchResponse> ProcessAsync(NlpSearchRequest request, CancellationToken ct = default)
     {
+        var maxInputChars = Math.Max(120, (_options?.CurrentValue.Limits.SearchMaxInputTokens ?? 400) * 4);
         var original = request.Query?.Trim() ?? string.Empty;
+        if (original.Length > maxInputChars)
+            original = original[..maxInputChars];
+
+        var policy = AiPurposePolicyGuard.EvaluateSearchQuery(original);
+        if (!policy.Allowed)
+        {
+            var blocked = new ExtractedSearchParamsDto(
+                NlpSearchIntent.UNKNOWN, null, null, Array.Empty<int>(), Array.Empty<string>(),
+                null, null, null, null, null, 10, null, null, null, null, null, null,
+                0, true, policy.RefusalReason ?? "Please enter a valid local service search.",
+                Array.Empty<string>());
+
+            return new NlpSearchResponse(
+                original, NormalizeQuery(original), blocked, "PolicyGuard",
+                "PolicyGuard", "rule-based", false, null, false, null, null);
+        }
+
         var normalized = NormalizeQuery(original);
 
         if (string.IsNullOrWhiteSpace(normalized))
@@ -197,8 +218,9 @@ public sealed partial class NlpSearchService : INlpSearchService
                     "Never invent categories. If the request is ambiguous (e.g., 'someone for my machine' without saying washing machine, car, or laptop), set needsClarification=true and ask a short clarifying question. " +
                     $"Today in PKT (+05:00) is {DateTimeOffset.UtcNow.ToOffset(PktOffset):yyyy-MM-dd (dddd)}.";
 
+                var maxOutputTokens = _options?.CurrentValue.Limits.SearchMaxOutputTokens ?? 384;
                 var llmRes = await _llm.ExtractStructuredAsync<LlmNlpExtractionDto>(
-                    new LlmStructuredRequest(systemPrompt, original, NlpSchema, RequestId: request.RequestId),
+                    new LlmStructuredRequest(systemPrompt, original, NlpSchema, MaxOutputTokens: maxOutputTokens, RequestId: request.RequestId, AccountKey: request.AccountKey),
                     ct);
 
                 providerUsed = llmRes.ProviderUsed;
@@ -262,6 +284,7 @@ public sealed partial class NlpSearchService : INlpSearchService
                 RequestedEndUtc = finalParams.RequestedEndUtc,
                 Budget = finalParams.Budget?.Maximum,
                 MinRating = finalParams.MinRating,
+                MinExperienceYears = finalParams.MinExperienceYears,
                 TopK = 15
             };
 
@@ -313,11 +336,13 @@ public sealed partial class NlpSearchService : INlpSearchService
 
         // Intent
         var intent = NlpSearchIntent.FIND_PROVIDER;
-        if (normalized.Contains("compare") || normalized.Contains("better"))
+        if (normalized.Contains("instead") || normalized.Contains("change ") || normalized.Contains("make it ") || normalized.Contains("cheaper"))
+            intent = NlpSearchIntent.MODIFY_SEARCH;
+        else if (normalized.Contains("compare") || normalized.Contains("better"))
             intent = NlpSearchIntent.COMPARE_PROVIDERS;
         else if (normalized.Contains("available") || normalized.Contains("availability") || normalized.Contains("free"))
             intent = NlpSearchIntent.CHECK_AVAILABILITY;
-        else if (normalized.Contains("repair") || normalized.Contains("fix") || normalized.Contains("karwani") || normalized.Contains("kharab"))
+        else if (normalized.Contains("repair") || normalized.Contains("fix") || normalized.Contains("karwani") || normalized.Contains("karwana") || normalized.Contains("kharab"))
             intent = NlpSearchIntent.FIND_SERVICE;
 
         // Category match: exact category name, then alias keywords
@@ -406,8 +431,16 @@ public sealed partial class NlpSearchService : INlpSearchService
             if (rVal is >= 1 and <= 5) minRating = rVal;
         }
 
+        // Min experience years
+        int? minExp = null;
+        var expMatch = ExperienceRegex().Match(normalized);
+        if (expMatch.Success && int.TryParse(expMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var expVal))
+        {
+            if (expVal is >= 1 and <= 50) minExp = expVal;
+        }
+
         // Date & Time (PKT)
-        var (reqDate, reqTime, startUtc, endUtc) = ExtractDateTimePkt(normalized);
+        var (reqDate, reqTime, startUtc, endUtc, needsTimeClarification, timeClarification) = ExtractDateTimePkt(normalized);
 
         // Location from known Pakistan tokens or defaults
         string? locText = null;
@@ -490,9 +523,10 @@ public sealed partial class NlpSearchService : INlpSearchService
             endUtc,
             minRating,
             confidence,
-            false,
-            null,
-            unresolved);
+            needsTimeClarification,
+            timeClarification,
+            unresolved,
+            minExp);
     }
 
     private async Task<ExtractedSearchParamsDto> MergeAndValidateLlmAsync(
@@ -657,7 +691,7 @@ public sealed partial class NlpSearchService : INlpSearchService
         }
     }
 
-    private static (string? ReqDate, string? ReqTime, DateTime? StartUtc, DateTime? EndUtc) ExtractDateTimePkt(string normalized)
+    private static (string? ReqDate, string? ReqTime, DateTime? StartUtc, DateTime? EndUtc, bool NeedsClarification, string? ClarificationQuestion) ExtractDateTimePkt(string normalized)
     {
         var nowPkt = DateTimeOffset.UtcNow.ToOffset(PktOffset);
         DateOnly? date = null;
@@ -669,31 +703,115 @@ public sealed partial class NlpSearchService : INlpSearchService
         else if (normalized.Contains("day after tomorrow") || ContainsWholeOrPrefix(normalized, "parso"))
             date = DateOnly.FromDateTime(nowPkt.DateTime.AddDays(2));
 
+        // Detect explicit day-period qualifiers (English + Roman Urdu spellings)
+        string? period = null;
+        if (ContainsWholeOrPrefix(normalized, "morning") || ContainsWholeOrPrefix(normalized, "subah") || ContainsWholeOrPrefix(normalized, "fajr"))
+            period = "morning";
+        else if (ContainsWholeOrPrefix(normalized, "afternoon") || ContainsWholeOrPrefix(normalized, "dopehar") || ContainsWholeOrPrefix(normalized, "dopahar") || ContainsWholeOrPrefix(normalized, "dophar"))
+            period = "afternoon";
+        else if (ContainsWholeOrPrefix(normalized, "evening") || ContainsWholeOrPrefix(normalized, "shaam") || ContainsWholeOrPrefix(normalized, "sham"))
+            period = "evening";
+        else if (ContainsWholeOrPrefix(normalized, "night") || ContainsWholeOrPrefix(normalized, "raat") || ContainsWholeOrPrefix(normalized, "rat"))
+            period = "night";
+
         TimeOnly? time = null;
-        if (ContainsWholeOrPrefix(normalized, "morning") || ContainsWholeOrPrefix(normalized, "subah"))
-            time = new TimeOnly(9, 0);
-        else if (ContainsWholeOrPrefix(normalized, "afternoon") || ContainsWholeOrPrefix(normalized, "dopehar"))
-            time = new TimeOnly(13, 0);
-        else if (ContainsWholeOrPrefix(normalized, "evening") || ContainsWholeOrPrefix(normalized, "shaam"))
-            time = new TimeOnly(17, 0);
-        else if (ContainsWholeOrPrefix(normalized, "night") || ContainsWholeOrPrefix(normalized, "raat"))
-            time = new TimeOnly(20, 0);
-        else
+        bool needsClarification = false;
+        string? clarificationQuestion = null;
+
+        var englishTimeMatch = ExplicitTimeRegex().Match(normalized);
+        var romanUrduTimeMatch = !englishTimeMatch.Success ? RomanUrduTimeRegex().Match(normalized) : Match.Empty;
+
+        if (englishTimeMatch.Success && int.TryParse(englishTimeMatch.Groups[1].Value, out var eHr))
         {
-            var tm = ExplicitTimeRegex().Match(normalized);
-            if (tm.Success && int.TryParse(tm.Groups[1].Value, out var hr))
+            var eMin = englishTimeMatch.Groups[2].Success && int.TryParse(englishTimeMatch.Groups[2].Value, out var em) ? em : 0;
+            var ampm = englishTimeMatch.Groups[3].Value.ToLowerInvariant();
+            if (eHr is < 1 or > 12 || eMin is < 0 or > 59)
             {
-                var min = tm.Groups[2].Success && int.TryParse(tm.Groups[2].Value, out var m) ? m : 0;
-                var ampm = tm.Groups[3].Value.ToLowerInvariant();
-                if (ampm == "pm" && hr < 12) hr += 12;
-                else if (ampm == "am" && hr == 12) hr = 0;
-                if (hr is >= 0 and <= 23 && min is >= 0 and <= 59)
-                    time = new TimeOnly(hr, min);
+                needsClarification = true;
+                clarificationQuestion = "That time does not look valid. Please enter a valid time such as 10:00 AM, 3:00 PM, subah 10 baje, or shaam 5 baje.";
             }
+            else
+            {
+                if (ampm == "pm" && eHr < 12) eHr += 12;
+                else if (ampm == "am" && eHr == 12) eHr = 0;
+                time = new TimeOnly(eHr, eMin);
+            }
+        }
+        else if (romanUrduTimeMatch.Success && int.TryParse(romanUrduTimeMatch.Groups[1].Value, out var rHr))
+        {
+            var rMin = romanUrduTimeMatch.Groups[2].Success && int.TryParse(romanUrduTimeMatch.Groups[2].Value, out var rm) ? rm : 0;
+            var explicitAmPm = romanUrduTimeMatch.Groups[3].Success
+                ? romanUrduTimeMatch.Groups[3].Value.ToLowerInvariant()
+                : null;
+
+            if (!string.IsNullOrEmpty(explicitAmPm))
+            {
+                if (rHr is < 1 or > 12 || rMin is < 0 or > 59)
+                {
+                    needsClarification = true;
+                    clarificationQuestion = "That time does not look valid. Please enter a valid time such as 10:00 AM, 3:00 PM, subah 10 baje, or shaam 5 baje.";
+                }
+                else
+                {
+                    if (explicitAmPm == "pm" && rHr < 12) rHr += 12;
+                    else if (explicitAmPm == "am" && rHr == 12) rHr = 0;
+                    time = new TimeOnly(rHr, rMin);
+                }
+            }
+            else if (rHr is < 0 or > 23 || rMin is < 0 or > 59)
+            {
+                needsClarification = true;
+                clarificationQuestion = "That time does not look valid. Please enter a valid time such as 10:00 AM, 3:00 PM, subah 10 baje, or shaam 5 baje.";
+            }
+            else if (rHr == 0 || rHr >= 13)
+            {
+                // Unambiguous 24-hour clock value (e.g., 15 bje -> 15:00)
+                time = new TimeOnly(rHr, rMin);
+            }
+            else if (period is not null)
+            {
+                var resolvedHr = period switch
+                {
+                    "morning" => rHr == 12 ? 0 : rHr,
+                    "afternoon" => rHr == 12 ? 12 : rHr + 12,
+                    "evening" => rHr == 12 ? 12 : rHr + 12,
+                    "night" => rHr == 12 ? 0 : (rHr >= 6 ? rHr + 12 : rHr),
+                    _ => rHr
+                };
+                time = new TimeOnly(resolvedHr, rMin);
+            }
+            else
+            {
+                // Ambiguous 1-12 hour without AM/PM or period qualifier (e.g., "3 bje chahiye")
+                needsClarification = true;
+                clarificationQuestion = $"Did you mean {rHr}:{rMin:D2} AM or {rHr}:{rMin:D2} PM?";
+            }
+        }
+        else if (period is not null)
+        {
+            time = period switch
+            {
+                "morning" => new TimeOnly(9, 0),
+                "afternoon" => new TimeOnly(13, 0),
+                "evening" => new TimeOnly(17, 0),
+                "night" => new TimeOnly(20, 0),
+                _ => null
+            };
+        }
+
+        if (needsClarification)
+        {
+            return (
+                date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                null,
+                null,
+                null,
+                true,
+                clarificationQuestion);
         }
 
         if (date is null && time is null)
-            return (null, null, null, null);
+            return (null, null, null, null, false, null);
 
         var resolvedDate = date ?? DateOnly.FromDateTime(nowPkt.DateTime);
         var resolvedTime = time ?? new TimeOnly(10, 0);
@@ -706,7 +824,9 @@ public sealed partial class NlpSearchService : INlpSearchService
             resolvedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             resolvedTime.ToString("HH:mm", CultureInfo.InvariantCulture),
             startPkt.UtcDateTime,
-            startPkt.AddHours(2).UtcDateTime);
+            startPkt.AddHours(2).UtcDateTime,
+            false,
+            null);
     }
 
     private static object BuildSearchResponse(SearchSnapshot snapshot, SearchOutcome outcome)
@@ -747,13 +867,38 @@ public sealed partial class NlpSearchService : INlpSearchService
     private static string NormalizeQuery(string raw)
     {
         var collapsed = Regex.Replace(raw.Trim().ToLowerInvariant(), @"\s+", " ");
+        collapsed = Regex.Replace(collapsed, @"\bmujhy\b", "mujhe");
+        collapsed = Regex.Replace(collapsed, @"\bchahye\b|\bchaheye\b|\bchahie\b", "chahiye");
+        collapsed = Regex.Replace(collapsed, @"\bkrna\b", "karna");
+        collapsed = Regex.Replace(collapsed, @"\bkrwana\b", "karwana");
+        collapsed = Regex.Replace(collapsed, @"\bkrwani\b", "karwani");
+        collapsed = Regex.Replace(collapsed, @"\baik\b", "ek");
         collapsed = collapsed
             .Replace("electrition", "electrician")
             .Replace("electrcian", "electrician")
+            .Replace("electritian", "electrician")
+            .Replace("electrishun", "electrician")
             .Replace("plumer", "plumber")
+            .Replace("plambar", "plumber")
+            .Replace("plumbur", "plumber")
             .Replace("mechanc", "mechanic")
+            .Replace("macanic", "mechanic")
+            .Replace("mackanic", "mechanic")
             .Replace("carpanter", "carpenter")
-            .Replace("computor", "computer");
+            .Replace("carpainter", "carpenter")
+            .Replace("computor", "computer")
+            .Replace("tution", "tuition")
+            .Replace("tuitor", "tutor")
+            .Replace("paintar", "painter")
+            .Replace("desiner", "designer")
+            .Replace("airconditioner", "air conditioner")
+            .Replace("lahor ", "lahore ")
+            .Replace("krachi", "karachi")
+            .Replace("islambad", "islamabad")
+            .Replace("rawalpandi", "rawalpindi")
+            .Replace("faislabad", "faisalabad")
+            .Replace("gulburg", "gulberg")
+            .Replace("cliffton", "clifton");
         return collapsed;
     }
 
@@ -774,9 +919,15 @@ public sealed partial class NlpSearchService : INlpSearchService
     [GeneratedRegex(@"\b([1-5](?:\.\d)?)\s*(?:\+)?\s*(?:star|stars|rating)\b", RegexOptions.IgnoreCase)]
     private static partial Regex RatingRegex();
 
+    [GeneratedRegex(@"\b(\d{1,2})\s*(?:\+)?\s*(?:years?|yrs?|saal)\s*(?:of\s+)?(?:experience|exp|tajurba)?\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ExperienceRegex();
+
     [GeneratedRegex(@"\b(?:in|near|at|around|mein|main)\s+([a-z0-9][a-z0-9\s\-]{2,30}?)(?=\s+(?:under|below|less|within|for|who|with|tomorrow|today|kal|aaj|subah|shaam|at|on|budget|\d)|$)", RegexOptions.IgnoreCase)]
     private static partial Regex LocationPhraseRegex();
 
     [GeneratedRegex(@"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ExplicitTimeRegex();
+
+    [GeneratedRegex(@"\b(\d{1,2})(?::(\d{2}))?\s*(?:bje|baje|bajay|bajey|baja|bjy)\b(?:\s*(am|pm)\b)?", RegexOptions.IgnoreCase)]
+    private static partial Regex RomanUrduTimeRegex();
 }

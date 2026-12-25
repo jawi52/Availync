@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import LocationSelector from '../components/LocationSelector.jsx';
 import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
-import { findAreaCoordinates } from '../data/pakistanLocations.js';
+import { findAreaCoordinates, findNearestCityArea } from '../data/pakistanLocations.js';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { providersApi } from '../services/providersApi.js';
 import { searchApi } from '../services/searchApi.js';
@@ -48,9 +48,16 @@ export default function TeamBuilderPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const nearest = findNearestCityArea(lat, lng);
+        if (nearest) {
+          setSelectedCity(nearest.city);
+          setSelectedArea(nearest.area);
+        }
         setLocationMode('coords');
-        setLatitude(pos.coords.latitude.toFixed(6));
-        setLongitude(pos.coords.longitude.toFixed(6));
+        setLatitude(lat.toFixed(6));
+        setLongitude(lng.toFixed(6));
         setError(null);
       },
       () => setError('Unable to retrieve GPS coordinates. Select your city and area instead.')
@@ -294,7 +301,12 @@ export default function TeamBuilderPage() {
           {result.uncovered?.length > 0 && (
             <div className="alert alert-warning small">
               Not currently covered in this area/radius:{' '}
-              {result.uncovered.map((id) => categoryNameById(id)).join(', ')}
+              {result.uncovered
+                .map((item) => {
+                  const catId = typeof item === 'object' && item !== null ? item.categoryId : item;
+                  return categoryNameById(catId);
+                })
+                .join(', ')}
             </div>
           )}
 

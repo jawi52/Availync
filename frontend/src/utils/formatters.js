@@ -57,6 +57,22 @@ export function toUtcIsoWholeSeconds(dateStr, timeStr) {
   return dt.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
+/**
+ * Returns the next upcoming weekday (Mon-Fri) 10:00-12:00 PKT window (05:00-07:00 UTC)
+ * so default offer/counteroffer proposals always fall inside standard working schedules.
+ */
+export function defaultNextWeekdayWindowUtc() {
+  const d = new Date(Date.now() + 86400000);
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) {
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  d.setUTCHours(5, 0, 0, 0);
+  return {
+    start: d.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    end: new Date(d.getTime() + 7200000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+  };
+}
+
 export const DAYS_OF_WEEK = [
   { value: 1, label: 'Monday', short: 'M' },
   { value: 2, label: 'Tuesday', short: 'T' },

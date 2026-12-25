@@ -20,6 +20,7 @@ public class OffersController : ControllerBase
     }
 
     [HttpPost("api/requests/{requestId:int}/offers")]
+    [Authorize(Policy = AuthPolicies.Provider)]
     public async Task<IActionResult> CreateOffer(int requestId, [FromBody] SubmitOfferApiRequest request, CancellationToken ct)
     {
         if (request == null)

@@ -11,6 +11,9 @@ using Dapper;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Configuration.AddDotEnvIfPresent(builder.Environment.ContentRootPath, Directory.GetCurrentDirectory());
+builder.Configuration.AddEnvironmentVariables();
+
 builder.Services.AddControllersWithViews()
     .AddJsonOptions(options =>
         options.JsonSerializerOptions.Converters.Add(
@@ -24,12 +27,27 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor |
         ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-    options.ForwardLimit = 1;
+    options.ForwardLimit = builder.Configuration.GetValue<int?>("ReverseProxy:ForwardLimit") ?? 2;
     foreach (var proxyAddress in trustedProxyAddresses)
     {
         if (!IPAddress.TryParse(proxyAddress, out var address))
             throw new InvalidOperationException($"ReverseProxy:KnownProxies contains an invalid IP address: {proxyAddress}");
         options.KnownProxies.Add(address);
+    }
+
+    if (builder.Environment.IsProduction() && trustedProxyAddresses.Length == 0)
+    {
+        foreach (var network in new[]
+        {
+            new { Address = IPAddress.Parse("10.0.0.0"), Prefix = 8 },
+            new { Address = IPAddress.Parse("100.64.0.0"), Prefix = 10 },
+            new { Address = IPAddress.Parse("169.254.0.0"), Prefix = 16 },
+            new { Address = IPAddress.Parse("172.16.0.0"), Prefix = 12 },
+            new { Address = IPAddress.Parse("192.168.0.0"), Prefix = 16 }
+        })
+        {
+            options.KnownIPNetworks.Add(new System.Net.IPNetwork(network.Address, network.Prefix));
+        }
     }
 });
 
@@ -75,6 +93,9 @@ builder.Services.AddMarketplaceServices();
 builder.Services.AddAvailyncAuth(
     builder.Configuration,
     builder.Environment);
+builder.Services.AddAvailyncPasswordReset(
+    builder.Configuration,
+    builder.Environment);
 
 builder.Services.AddAvailyncEngineHost();
 
@@ -91,33 +112,174 @@ if (await app.UseDemoSeederAsync(args))
     return;
 }
 
+var enableStartupDbInit = app.Configuration.GetValue<bool>("Database:EnableStartupInitialization");
 var activationConnectionFactory = app.Services.GetRequiredService<Availync.Data.SqlConnectionFactory>();
 await using (var activationConnection = activationConnectionFactory.Create())
 {
     await activationConnection.OpenAsync();
-    const string reconcileProviderActivationSql = """
-        UPDATE dbo.ProviderProfiles
-        SET profile_status = CASE
-            WHEN profile_status = 'Suspended' THEN 'Suspended'
-            WHEN EXISTS (SELECT 1 FROM dbo.ProviderServices WHERE provider_user_id = ProviderProfiles.user_id AND is_active = 1)
-             AND EXISTS (SELECT 1 FROM dbo.ProviderAvailabilityRules WHERE provider_user_id = ProviderProfiles.user_id)
-                THEN 'Active'
-            ELSE 'Draft'
-        END,
-        updated_at = SYSUTCDATETIME()
-        WHERE profile_status <> 'Suspended';
-        """;
-    await activationConnection.ExecuteAsync(reconcileProviderActivationSql);
-    await NotificationMessagingSchemaInitializer.EnsureCreatedAsync(activationConnection);
-}
 
-using (var scope = app.Services.CreateScope())
-{
-    var locationRepo = scope.ServiceProvider.GetRequiredService<Availync.Data.Locations.ILocationRepository>();
-    await locationRepo.EnsureBaselineSeedAsync();
+    if (enableStartupDbInit && !app.Environment.IsProduction())
+    {
+        const string reconcileProviderActivationSql = """
+            UPDATE dbo.ProviderProfiles
+            SET profile_status = CASE
+                WHEN profile_status = 'Suspended' THEN 'Suspended'
+                WHEN EXISTS (SELECT 1 FROM dbo.ProviderServices WHERE provider_user_id = ProviderProfiles.user_id AND is_active = 1)
+                 AND EXISTS (SELECT 1 FROM dbo.ProviderAvailabilityRules WHERE provider_user_id = ProviderProfiles.user_id)
+                    THEN 'Active'
+                ELSE 'Draft'
+            END,
+            updated_at = SYSUTCDATETIME()
+            WHERE profile_status <> 'Suspended';
+            """;
+        await activationConnection.ExecuteAsync(reconcileProviderActivationSql);
+        await NotificationMessagingSchemaInitializer.EnsureCreatedAsync(activationConnection);
+
+        using var scope = app.Services.CreateScope();
+        var locationRepo = scope.ServiceProvider.GetRequiredService<Availync.Data.Locations.ILocationRepository>();
+        await locationRepo.EnsureBaselineSeedAsync();
+    }
+    else
+    {
+        // Read-only startup check: report missing optional/new schema objects without altering the database.
+        var existingTables = (await activationConnection.QueryAsync<string>(
+            """
+            SELECT TABLE_NAME
+            FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_SCHEMA = 'dbo'
+            """)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var expectedTables = new List<string>
+        {
+            "ProviderProfiles", "ProviderServices", "ProviderAvailabilityRules",
+            "Notifications", "Conversations", "Messages",
+            "AdminAnnouncements", "AdminAnnouncementDeliveries", "NotificationOutbox",
+            "AdminAuditLogs", "Locations", "LocationImportBatches",
+            "UserConsentLogs", "AiUsageLedger", "AdminAiRuntimeSettings"
+        };
+        if (string.Equals(app.Configuration["Otp:StoreMode"]?.Trim(), "SqlServer", StringComparison.OrdinalIgnoreCase))
+            expectedTables.Add("AuthOtpCodes");
+        var missingTables = expectedTables.Where(t => !existingTables.Contains(t)).ToArray();
+        if (missingTables.Length > 0)
+        {
+            app.Logger.LogWarning(
+                "Database startup read-only check detected missing dbo tables ({MissingTables}). Startup DDL/seeding is disabled by Database:EnableStartupInitialization=false; apply reviewed SQL scripts manually when authorized.",
+                string.Join(", ", missingTables));
+        }
+        else
+        {
+            app.Logger.LogInformation("Database startup read-only check passed: all expected dbo tables are present.");
+        }
+    }
 }
 
 app.UseForwardedHeaders();
+
+// Protect authentication endpoints from search-engine indexing and redirect www.<canonical>
+// requests cleanly to the canonical origin while preserving OAuth query parameters.
+var canonicalBaseUrl = app.Configuration["Frontend:BaseUrl"]?.TrimEnd('/');
+Uri.TryCreate(canonicalBaseUrl, UriKind.Absolute, out var canonicalUri);
+var canonicalApexHost = canonicalUri?.Host;
+var canonicalAllowedOrigins = app.Configuration.GetSection("Frontend:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+var canonicalHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+if (!string.IsNullOrWhiteSpace(canonicalApexHost) && !canonicalApexHost.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+    canonicalHosts.Add(canonicalApexHost);
+foreach (var origin in canonicalAllowedOrigins)
+{
+    if (Uri.TryCreate(origin, UriKind.Absolute, out var oUri) &&
+        !oUri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(oUri.Host, "localhost", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(oUri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase))
+    {
+        canonicalHosts.Add(oUri.Host);
+    }
+}
+
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path;
+    if (path.StartsWithSegments("/api/auth", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWithSegments("/api/admin/auth", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+    }
+
+    var host = context.Request.Host.Host;
+    if (host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) && host.Length > 4)
+    {
+        var apexHost = host[4..];
+        if (canonicalHosts.Contains(apexHost))
+        {
+            var queryString = context.Request.QueryString.Value ?? string.Empty;
+            if (context.Request.Query.ContainsKey("returnOrigin"))
+            {
+                var updated = new List<KeyValuePair<string, string?>>();
+                foreach (var kvp in context.Request.Query)
+                {
+                    if (string.Equals(kvp.Key, "returnOrigin", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var val = kvp.Value.ToString();
+                        if (Uri.TryCreate(val, UriKind.Absolute, out var retUri) &&
+                            string.Equals(retUri.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(retUri.GetLeftPart(UriPartial.Authority), val.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                        {
+                            val = $"{Uri.UriSchemeHttps}://{apexHost}";
+                        }
+                        updated.Add(new KeyValuePair<string, string?>(kvp.Key, val));
+                    }
+                    else
+                    {
+                        foreach (var v in kvp.Value)
+                            updated.Add(new KeyValuePair<string, string?>(kvp.Key, v));
+                    }
+                }
+                queryString = QueryString.Create(updated).Value ?? string.Empty;
+            }
+
+            var target = $"{Uri.UriSchemeHttps}://{apexHost}{context.Request.PathBase}{path}{queryString}";
+            var statusCode = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)
+                ? StatusCodes.Status301MovedPermanently
+                : StatusCodes.Status308PermanentRedirect;
+            context.Response.StatusCode = statusCode;
+            context.Response.Headers.Location = target;
+            return;
+        }
+    }
+
+    await next();
+});
+
+app.UseExceptionHandler(exceptionApp =>
+{
+    exceptionApp.Run(async context =>
+    {
+        var exceptionFeature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+        if (exceptionFeature?.Error is not null)
+        {
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("Availync.GlobalExceptionHandler");
+            logger.LogError(
+                exceptionFeature.Error,
+                "Unhandled exception for {Method} {Path}. TraceId={TraceId}",
+                context.Request.Method,
+                context.Request.Path.Value,
+                context.TraceIdentifier);
+        }
+
+        if (context.Response.HasStarted)
+            return;
+
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        context.Response.ContentType = "application/problem+json";
+        await context.Response.WriteAsJsonAsync(new Microsoft.AspNetCore.Mvc.ProblemDetails
+        {
+            Status = StatusCodes.Status500InternalServerError,
+            Title = "An unexpected error occurred.",
+            Detail = "The server encountered an unexpected error. Please try again.",
+            Extensions = { ["traceId"] = context.TraceIdentifier }
+        });
+    });
+});
 
 if (app.Environment.IsDevelopment())
 {
@@ -128,7 +290,12 @@ else
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+if (app.Environment.IsDevelopment() ||
+    !string.IsNullOrWhiteSpace(app.Configuration["HTTPS_PORTS"]) ||
+    app.Configuration.GetValue<int?>("HttpsRedirection:HttpsPort") is not null)
+{
+    app.UseHttpsRedirection();
+}
 
 app.UseDefaultFiles();
 app.UseStaticFiles();

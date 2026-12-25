@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
+import { findAreaCoordinates } from '../data/pakistanLocations.js';
+import { usePakistanLocations } from '../utils/usePakistanLocations.js';
 
 export default function LocationSelector({
   city = '',
@@ -11,8 +11,7 @@ export default function LocationSelector({
   disabled = false,
   compact = false,
 }) {
-  const cities = useMemo(() => getCities(), []);
-  const areas = useMemo(() => getAreasForCity(city), [city]);
+  const { cities, areas, loadingCities, loadingAreas } = usePakistanLocations(city, area);
 
   const handleCityChange = (e) => {
     const nextCity = e.target.value;
@@ -27,7 +26,11 @@ export default function LocationSelector({
 
   const handleAreaChange = (e) => {
     const nextArea = e.target.value;
-    const coords = findAreaCoordinates(city, nextArea);
+    const matched = areas.find((a) => a.name === nextArea);
+    const coords =
+      matched && matched.latitude != null && matched.longitude != null
+        ? { latitude: matched.latitude, longitude: matched.longitude, label: `${nextArea}, ${city}` }
+        : findAreaCoordinates(city, nextArea);
     onChange({
       city,
       area: nextArea,
@@ -53,7 +56,7 @@ export default function LocationSelector({
           onChange={handleCityChange}
           disabled={disabled}
         >
-          <option value="">Select city</option>
+          <option value="">{loadingCities && cities.length === 0 ? 'Loading cities...' : 'Select city'}</option>
           {cities.map((c) => (
             <option key={c} value={c}>
               {c}
@@ -74,7 +77,13 @@ export default function LocationSelector({
           onChange={handleAreaChange}
           disabled={disabled || !city}
         >
-          <option value="">{city ? `Select area in ${city}` : 'Select a city first'}</option>
+          <option value="">
+            {!city
+              ? 'Select a city first'
+              : loadingAreas && areas.length === 0
+                ? 'Loading areas...'
+                : `Select area in ${city}`}
+          </option>
           {areas.map((a) => (
             <option key={`${city}-${a.name}`} value={a.name}>
               {a.name}

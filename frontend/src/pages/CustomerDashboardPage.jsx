@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { marketplaceApi } from '../services/marketplaceApi.js';
-import { formatDateTimePkt, formatPkr, getInitials } from '../utils/formatters.js';
+import { defaultNextWeekdayWindowUtc, formatDateTimePkt, formatPkr, getInitials } from '../utils/formatters.js';
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -16,6 +17,7 @@ function ArrowUpRightIcon({ size = 14 }) {
 }
 
 export default function CustomerDashboardPage({ initialTab = 'overview' }) {
+  const { user } = useAuth();
   const [summary, setSummary] = useState(null);
   const [requests, setRequests] = useState([]);
   const [jobs, setJobs] = useState([]);
@@ -31,6 +33,8 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [reviewDoneMsg, setReviewDoneMsg] = useState(null);
+  const [reviewError, setReviewError] = useState(null);
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
   const [jobFilter, setJobFilter] = useState(initialTab === 'jobs' ? 'all' : 'all');
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState(null);
@@ -85,6 +89,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
     try {
       if (action === 'accept') await marketplaceApi.acceptOffer(offerId);
       else if (action === 'reject') await marketplaceApi.rejectOffer(offerId);
+      else if (action === 'withdraw') await marketplaceApi.withdrawOffer(offerId);
       else if (action === 'counter') {
         const targetOffer = offers.find((o) => (o.offerId || o.id) === offerId);
         const ensureUtcIso = (val, fallback) => {
@@ -92,8 +97,9 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
           const s = String(val);
           return /[Z+-]\d{0,2}:?\d{0,2}$/.test(s) ? s : `${s}Z`;
         };
-        const startUtc = ensureUtcIso(targetOffer?.proposedStartUtc, new Date(Date.now() + 86400000).toISOString().replace(/\.\d{3}Z$/, 'Z'));
-        const endUtc = ensureUtcIso(targetOffer?.proposedEndUtc, new Date(Date.now() + 90000000).toISOString().replace(/\.\d{3}Z$/, 'Z'));
+        const fallbackWin = defaultNextWeekdayWindowUtc();
+        const startUtc = ensureUtcIso(targetOffer?.proposedStartUtc, fallbackWin.start);
+        const endUtc = ensureUtcIso(targetOffer?.proposedEndUtc, fallbackWin.end);
         await marketplaceApi.counterOffer(offerId, {
           priceAmount: Number(counterAmount),
           proposedStartUtc: startUtc,
@@ -129,11 +135,25 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
     }
   };
 
+  const openReviewModal = (jobId) => {
+    setReviewError(null);
+    setReviewDoneMsg(null);
+    setReviewRating(5);
+    setReviewComment('');
+    setReviewJobId(jobId);
+  };
+
+  const closeReviewModal = () => {
+    setReviewError(null);
+    setReviewJobId(null);
+  };
+
   const handleSubmitReview = async (e) => {
     e.preventDefault();
-    if (!reviewJobId) return;
-    setActionError(null);
+    if (!reviewJobId || reviewSubmitting) return;
+    setReviewError(null);
     setReviewDoneMsg(null);
+    setReviewSubmitting(true);
     try {
       await marketplaceApi.submitReview(reviewJobId, Number(reviewRating), reviewComment.trim() || null);
       setReviewDoneMsg('Review submitted! Thank you for your feedback.');
@@ -141,11 +161,14 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
       setReviewComment('');
       await loadData();
     } catch (err) {
-      setActionError(err);
+      setReviewError(err);
+    } finally {
+      setReviewSubmitting(false);
     }
   };
 
   const completedJobs = useMemo(() => jobs.filter((j) => j.status === 'Completed'), [jobs]);
+  const unreviewedCompletedJobs = useMemo(() => completedJobs.filter((j) => !j.hasReview), [completedJobs]);
   const activeOrUpcomingJobs = useMemo(
     () => jobs.filter((j) => j.status === 'Accepted' || j.status === 'InProgress'),
     [jobs]
@@ -471,7 +494,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                     <div className="mt-3">
                       {nextJob?.conversationId && nextJob.conversationStatus !== 'Cleared' ? (
                         <Link
-                          to={`/messages/${nextJob.conversationId}`}
+                          to={`/customer/messages/${nextJob.conversationId}`}
                           className="av-btn av-btn-aubergine av-btn-press btn-sm w-100 justify-content-center"
                         >
                           Message Provider
@@ -721,10 +744,10 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                           {reviewDoneMsg}
                         </div>
                       )}
-                      {completedJobs.length > 0 && (
+                      {unreviewedCompletedJobs.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setReviewJobId(completedJobs[0].jobId || completedJobs[0].id)}
+                          onClick={() => openReviewModal(unreviewedCompletedJobs[0].jobId || unreviewedCompletedJobs[0].id)}
                           className="av-btn av-btn-white av-btn-press btn-sm w-100 justify-content-center"
                         >
                           Write a review
@@ -857,7 +880,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                     {selectedRequest?.request?.conversationId &&
                       selectedRequest.request.conversationStatus !== 'Cleared' && (
                         <Link
-                          to={`/messages/${selectedRequest.request.conversationId}`}
+                          to={`/customer/messages/${selectedRequest.request.conversationId}`}
                           className="av-btn av-btn-outline py-1 px-2"
                           style={{ fontSize: '0.78rem' }}
                         >
@@ -878,42 +901,57 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                     <div className="d-flex flex-column gap-3">
                       {offers.map((o) => {
                         const oid = o.offerId || o.id;
+                        const amount = o.priceAmount ?? o.proposedPrice;
+                        const isMine = user?.id != null && o.offeredByUserId === user.id;
                         return (
                           <div key={oid} className="p-3 rounded-3 border" style={{ borderColor: 'var(--av-border)' }}>
                             <div className="d-flex justify-content-between align-items-center mb-1">
-                              <span className="fw-bold small">{formatPkr(o.proposedPrice)}</span>
+                              <span className="fw-bold small">{formatPkr(amount)}</span>
                               <span className="av-tag av-tag-aubergine">{o.status}</span>
                             </div>
                             <div className="small text-muted mb-2">{formatDateTimePkt(o.proposedStartUtc)}</div>
-                            {(o.status === 'Pending' || o.status === 'Countered') && (
+                            {o.status === 'Pending' && (
                               <div className="d-flex flex-wrap gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOfferAction(oid, 'accept')}
-                                  className="av-btn av-btn-aubergine av-btn-press btn-sm py-1 px-2"
-                                  style={{ fontSize: '0.78rem' }}
-                                >
-                                  Accept
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setCounterOfferId(oid);
-                                    setCounterAmount(String(o.proposedPrice || ''));
-                                  }}
-                                  className="av-btn av-btn-outline av-btn-press btn-sm py-1 px-2"
-                                  style={{ fontSize: '0.78rem' }}
-                                >
-                                  Counter
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOfferAction(oid, 'reject')}
-                                  className="av-btn av-btn-ghost btn-sm py-1 px-2 text-danger"
-                                  style={{ fontSize: '0.78rem' }}
-                                >
-                                  Reject
-                                </button>
+                                {isMine ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOfferAction(oid, 'withdraw')}
+                                    className="av-btn av-btn-outline btn-sm py-1 px-2"
+                                    style={{ fontSize: '0.78rem' }}
+                                  >
+                                    Withdraw offer
+                                  </button>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOfferAction(oid, 'accept')}
+                                      className="av-btn av-btn-aubergine av-btn-press btn-sm py-1 px-2"
+                                      style={{ fontSize: '0.78rem' }}
+                                    >
+                                      Accept
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCounterOfferId(oid);
+                                        setCounterAmount(String(amount || ''));
+                                      }}
+                                      className="av-btn av-btn-outline av-btn-press btn-sm py-1 px-2"
+                                      style={{ fontSize: '0.78rem' }}
+                                    >
+                                      Counter
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOfferAction(oid, 'reject')}
+                                      className="av-btn av-btn-ghost btn-sm py-1 px-2 text-danger"
+                                      style={{ fontSize: '0.78rem' }}
+                                    >
+                                      Reject
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             )}
 
@@ -1045,7 +1083,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                             </span>
                             {j.conversationId && j.conversationStatus !== 'Cleared' && (
                               <Link
-                                to={`/messages/${j.conversationId}`}
+                                to={`/customer/messages/${j.conversationId}`}
                                 className="av-btn av-btn-outline py-1 px-2"
                                 style={{ fontSize: '0.78rem' }}
                               >
@@ -1053,14 +1091,23 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                               </Link>
                             )}
                             {j.status === 'Completed' && (
-                              <button
-                                type="button"
-                                onClick={() => setReviewJobId(jid)}
-                                className="av-btn av-btn-aubergine py-1 px-2"
-                                style={{ fontSize: '0.78rem' }}
-                              >
-                                Review
-                              </button>
+                              j.hasReview ? (
+                                <span
+                                  className="av-badge av-badge-success"
+                                  style={{ fontSize: '0.72rem' }}
+                                >
+                                  Reviewed
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openReviewModal(jid)}
+                                  className="av-btn av-btn-aubergine py-1 px-2"
+                                  style={{ fontSize: '0.78rem' }}
+                                >
+                                  Review
+                                </button>
+                              )
                             )}
                             {(j.status === 'Accepted' || j.status === 'InProgress') && (
                               <button
@@ -1095,7 +1142,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setReviewJobId(null)}
+                    onClick={closeReviewModal}
                     className="btn-close"
                     aria-label="Close review modal"
                   />
@@ -1109,9 +1156,12 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                       id="review-job-select"
                       className="form-select av-select"
                       value={reviewJobId}
-                      onChange={(e) => setReviewJobId(Number(e.target.value))}
+                      onChange={(e) => {
+                        setReviewError(null);
+                        setReviewJobId(Number(e.target.value));
+                      }}
                     >
-                      {completedJobs.map((j) => {
+                      {(unreviewedCompletedJobs.length > 0 ? unreviewedCompletedJobs : completedJobs).map((j) => {
                         const jid = j.jobId || j.id;
                         return (
                           <option key={jid} value={jid}>
@@ -1151,16 +1201,22 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                       onChange={(e) => setReviewComment(e.target.value)}
                     />
                   </div>
+                  <ErrorBanner error={reviewError} />
                   <div className="d-flex justify-content-end gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setReviewJobId(null)}
+                      onClick={closeReviewModal}
+                      disabled={reviewSubmitting}
                       className="av-btn av-btn-ghost btn-sm px-3"
                     >
                       Cancel
                     </button>
-                    <button type="submit" className="av-btn av-btn-aubergine av-btn-press btn-sm px-4">
-                      Submit review
+                    <button
+                      type="submit"
+                      disabled={reviewSubmitting}
+                      className="av-btn av-btn-aubergine av-btn-press btn-sm px-4"
+                    >
+                      {reviewSubmitting ? 'Submitting...' : 'Submit review'}
                     </button>
                   </div>
                 </form>

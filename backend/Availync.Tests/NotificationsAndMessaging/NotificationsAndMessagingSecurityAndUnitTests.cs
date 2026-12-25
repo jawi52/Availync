@@ -120,6 +120,7 @@ public class NotificationsAndMessagingSecurityAndUnitTests
         public Task<bool> MarkAsReadAsync(int notificationId, int userId, CancellationToken ct = default) => Task.FromResult(false);
         public Task<int> MarkAllAsReadAsync(int userId, CancellationToken ct = default) => Task.FromResult(0);
         public Task<bool> DeleteAsync(int notificationId, int userId, CancellationToken ct = default) => Task.FromResult(false);
+        public Task<int> DeleteAllAsync(int userId, CancellationToken ct = default) => Task.FromResult(0);
         public Task<NotificationPreferencesDto> GetPreferencesAsync(int userId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<NotificationPreferencesDto> UpdatePreferencesAsync(int userId, UpdateNotificationPreferencesCommand command, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<OutboxDispatchItem>> ClaimPendingOutboxBatchAsync(int batchSize = 50, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<OutboxDispatchItem>>(Array.Empty<OutboxDispatchItem>());

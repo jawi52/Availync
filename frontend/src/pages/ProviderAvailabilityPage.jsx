@@ -25,6 +25,7 @@ export default function ProviderAvailabilityPage() {
   const [previewIntervals, setPreviewIntervals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [submittingException, setSubmittingException] = useState(false);
   const [error, setError] = useState(null);
   const [saveMessage, setSaveMessage] = useState(null);
 
@@ -45,8 +46,8 @@ export default function ProviderAvailabilityPage() {
 
       const [rules, exList, prev] = await Promise.all([
         availabilityApi.getRules(),
-        availabilityApi.getExceptions(fromUtc, toUtc).catch(() => []),
-        availabilityApi.getPreview(fromUtc, toUtc).catch(() => []),
+        availabilityApi.getExceptions(fromUtc, toUtc),
+        availabilityApi.getPreview(fromUtc, toUtc),
       ]);
 
       const ruleArr = Array.isArray(rules) ? rules : [];
@@ -108,12 +109,14 @@ export default function ProviderAvailabilityPage() {
   const handleAddException = async (e) => {
     e.preventDefault();
     setError(null);
+    setSaveMessage(null);
     const startsAtUtc = toUtcIsoWholeSeconds(exDate, exStart);
     const endsAtUtc = toUtcIsoWholeSeconds(exDate, exEnd);
     if (!startsAtUtc || !endsAtUtc) {
       setError('Please enter a valid date and time range.');
       return;
     }
+    setSubmittingException(true);
     try {
       await availabilityApi.createException({
         startsAtUtc,
@@ -123,16 +126,21 @@ export default function ProviderAvailabilityPage() {
       });
       setShowExForm(false);
       setExReason('');
+      setSaveMessage('Availability exception saved.');
       await loadAll();
     } catch (err) {
       setError(err);
+    } finally {
+      setSubmittingException(false);
     }
   };
 
   const handleDeleteException = async (id) => {
     setError(null);
+    setSaveMessage(null);
     try {
       await availabilityApi.deleteException(id);
+      setSaveMessage('Availability exception removed.');
       await loadAll();
     } catch (err) {
       setError(err);
@@ -310,8 +318,8 @@ export default function ProviderAvailabilityPage() {
                     onChange={(e) => setExReason(e.target.value)}
                   />
                   <div className="d-flex gap-2">
-                    <button type="submit" className="av-btn av-btn-aubergine btn-sm">
-                      Save exception
+                    <button type="submit" disabled={submittingException} className="av-btn av-btn-aubergine btn-sm">
+                      {submittingException ? 'Saving...' : 'Save exception'}
                     </button>
                     <button
                       type="button"

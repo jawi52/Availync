@@ -75,6 +75,12 @@ public sealed class AdminAnnouncementRepository : IAdminAnnouncementRepository
         int offset = (page - 1) * pageSize;
 
         const string sql = """
+            IF OBJECT_ID(N'dbo.AdminAnnouncements', N'U') IS NULL
+            BEGIN
+                SELECT 0;
+                RETURN;
+            END;
+
             SELECT COUNT(*) FROM AdminAnnouncements;
 
             SELECT
@@ -342,6 +348,12 @@ public sealed class AdminAnnouncementRepository : IAdminAnnouncementRepository
         int offset = (page - 1) * pageSize;
 
         const string sql = """
+            IF OBJECT_ID(N'dbo.AdminAuditLogs', N'U') IS NULL
+            BEGIN
+                SELECT 0;
+                RETURN;
+            END;
+
             SELECT COUNT(*) FROM AdminAuditLogs;
 
             SELECT

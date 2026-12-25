@@ -8,6 +8,12 @@ public sealed record ResetPasswordRequest(
     string NewPassword,
     string ConfirmPassword);
 
+public sealed record ResetPasswordWithOtpRequest(
+    string Email,
+    string Code,
+    string NewPassword,
+    string ConfirmPassword);
+
 public interface IPasswordResetEmailSender
 {
     Task SendPasswordResetEmailAsync(

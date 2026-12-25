@@ -10,6 +10,13 @@ public sealed class AdminSeedHostedService(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        if (!configuration.GetValue<bool>("AdminSeed:EnableStartupProvisioning"))
+        {
+            logger.LogInformation(
+                "AdminSeed:EnableStartupProvisioning is disabled. Skipping automatic startup role and admin provisioning (database-safe mode).");
+            return;
+        }
+
         await using var scope = scopeFactory.CreateAsyncScope();
         var roles = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
 
@@ -27,10 +34,48 @@ public sealed class AdminSeedHostedService(
             }
         }
 
-        if (string.IsNullOrWhiteSpace(configuration["AdminSeed:Email"]))
+        var seedEmail = configuration["AdminSeed:Email"]?.Trim();
+        var seedPassword = configuration["AdminSeed:InitialPassword"];
+        var seedName = configuration["AdminSeed:DisplayName"]?.Trim();
+
+        if (string.IsNullOrWhiteSpace(seedEmail) || string.IsNullOrWhiteSpace(seedPassword))
+        {
+            logger.LogInformation(
+                "Initial admin seed credentials are not configured (AdminSeed:Email / AdminSeed:InitialPassword). Skipping bootstrap admin provisioning.");
+            return;
+        }
+
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var existing = await users.FindByEmailAsync(seedEmail);
+        if (existing is null)
+        {
+            var admin = new ApplicationUser
+            {
+                UserName = seedEmail,
+                Email = seedEmail,
+                EmailConfirmed = true,
+                DisplayName = string.IsNullOrWhiteSpace(seedName) ? "Platform Administrator" : seedName,
+                IsActive = true,
+                CreatedAtUtc = DateTime.UtcNow,
+                TermsAcceptedAtUtc = DateTime.UtcNow
+            };
+
+            var createResult = await users.CreateAsync(admin, seedPassword);
+            if (!createResult.Succeeded)
+            {
+                logger.LogWarning(
+                    "Could not provision configured AdminSeed account: {Errors}",
+                    string.Join("; ", createResult.Errors.Select(e => e.Code)));
+                return;
+            }
+
+            await users.AddToRoleAsync(admin, "Admin");
+            logger.LogInformation("Provisioned initial Administrator account (MFA enrollment required on first /admin/login).");
+        }
+        else if (!await users.IsInRoleAsync(existing, "Admin"))
         {
             logger.LogWarning(
-                "Admin Google email allow-list is not configured. Google sign-ins will not receive the Admin role.");
+                "AdminSeed:Email matches an existing non-admin account; refusing automatic role elevation. Grant Admin role explicitly via admin tooling.");
         }
     }
 

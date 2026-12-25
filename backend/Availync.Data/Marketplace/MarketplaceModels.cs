@@ -157,7 +157,8 @@ public sealed record JobListItemDto(
     DateTime? CancelledAtUtc,
     string? CancellationReason,
     int? ConversationId = null,
-    string? ConversationStatus = null);
+    string? ConversationStatus = null,
+    bool HasReview = false);
 
 public sealed class ProviderDashboardStatsDto
 {

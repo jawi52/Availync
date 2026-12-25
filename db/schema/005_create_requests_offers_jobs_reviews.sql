@@ -5,6 +5,13 @@
 -- Workflow rules that are enforced in the C# code (not in the database) are listed in SCHEMA_OVERVIEW.md.
 -- The database keeps only structural guarantees: keys, CHECKs, and unique filtered indexes.
 
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+GO
+
 CREATE TABLE ServiceRequests (
     request_id           INT IDENTITY(1,1) NOT NULL,
     customer_user_id     INT               NOT NULL,

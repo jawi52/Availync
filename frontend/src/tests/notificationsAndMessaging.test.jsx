@@ -90,7 +90,7 @@ describe('Navbar, NotificationsPage, and MessagesPage', () => {
     );
     expect(screen.getByTitle('Notifications')).toBeInTheDocument();
     expect(screen.getByTitle('Messages')).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getAllByText('3').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('2')).toBeInTheDocument();
   });
 

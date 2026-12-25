@@ -2,6 +2,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
+  base: '/',
   plugins: [react()],
   optimizeDeps: {
     exclude: ['maplibre-gl'],
@@ -10,6 +11,7 @@ export default defineConfig({
     proxy: {
       '/api': { target: 'http://localhost:5002', changeOrigin: true },
       '/hubs': { target: 'http://localhost:5002', changeOrigin: true, ws: true },
+      '/signin-google': { target: 'http://localhost:5002', changeOrigin: true },
     },
   },
   test: {

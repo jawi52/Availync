@@ -80,7 +80,9 @@ export default function LiveNavigationPanel({
     lng: initialRoute.originLongitude,
     heading: null,
   }));
-  const [gpsStatus, setGpsStatus] = useState('connecting'); // connecting | active | unavailable
+  const [gpsStatus, setGpsStatus] = useState(() =>
+    typeof navigator !== 'undefined' && navigator.geolocation ? 'connecting' : 'unavailable'
+  ); // connecting | active | unavailable
   const [rerouting, setRerouting] = useState(false);
   const [arrived, setArrived] = useState(false);
 
@@ -88,9 +90,12 @@ export default function LiveNavigationPanel({
   const lastSpokenIdxRef = useRef(-1);
 
   useEffect(() => {
-    setRoute(initialRoute);
-    setStepIdx(0);
-    setArrived(false);
+    const id = setTimeout(() => {
+      setRoute(initialRoute);
+      setStepIdx(0);
+      setArrived(false);
+    }, 0);
+    return () => clearTimeout(id);
   }, [initialRoute]);
 
   const steps = useMemo(() => {
@@ -164,7 +169,6 @@ export default function LiveNavigationPanel({
   // Live GPS watcher when navigating
   useEffect(() => {
     if (!navigating || !navigator.geolocation) {
-      if (!navigator.geolocation) setGpsStatus('unavailable');
       return undefined;
     }
 

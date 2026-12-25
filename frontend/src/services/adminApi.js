@@ -10,6 +10,10 @@ export const adminApi = {
   },
   deactivateUser: (id) => api.post(`/api/admin/users/${id}/deactivate`, {}),
   reactivateUser: (id) => api.post(`/api/admin/users/${id}/reactivate`, {}),
+  updateUserRole: (id, role, assign) => api.post(`/api/admin/users/${id}/roles`, { role, assign }),
+  getAuditLogs: (page = 1, pageSize = 30) => api.get(`/api/admin/audit-logs?page=${page}&pageSize=${pageSize}`),
+  getAiStatus: () => api.get('/api/admin/ai/status'),
+  updateAiConfig: (payload) => api.post('/api/admin/ai/config', payload),
   getReviews: ({ page = 1, pageSize = 20, visibility = '', search = '' } = {}) => {
     const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
     if (visibility) params.set('visibility', visibility);

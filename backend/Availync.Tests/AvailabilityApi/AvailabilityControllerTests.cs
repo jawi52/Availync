@@ -12,13 +12,13 @@ namespace Availync.Tests.AvailabilityApi;
 public sealed class AvailabilityControllerTests
 {
     [Fact]
-    public void Controller_RequiresVerifiedActiveProvider()
+    public void Controller_RequiresVerifiedActiveProviderOnboarding()
     {
         var attributes = typeof(AvailabilityController)
             .GetCustomAttributes<AuthorizeAttribute>();
 
         Assert.Contains(attributes, a => a.Policy == AuthPolicies.VerifiedActiveUser);
-        Assert.Contains(attributes, a => a.Policy == AuthPolicies.Provider);
+        Assert.Contains(attributes, a => a.Policy == AuthPolicies.ProviderOnboarding);
     }
 
     [Fact]

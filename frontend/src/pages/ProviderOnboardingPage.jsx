@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo.jsx';
 import { ErrorBanner } from '../components/StateBanner.jsx';
 import LocationSelector from '../components/LocationSelector.jsx';
 import {
   findAreaCoordinates,
+  findNearestCityArea,
   inferCityAndAreaFromProfile,
   resolveBackendAreaId,
 } from '../data/pakistanLocations.js';
@@ -32,6 +33,7 @@ export default function ProviderOnboardingPage() {
   const [locationMode, setLocationMode] = useState('area');
   const [selectedCity, setSelectedCity] = useState('');
   const [selectedArea, setSelectedArea] = useState('');
+  const [selectedAreaCoords, setSelectedAreaCoords] = useState(null);
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [addressText, setAddressText] = useState('');
@@ -45,14 +47,25 @@ export default function ProviderOnboardingPage() {
   const [preferredDays, setPreferredDays] = useState([1, 2, 3, 4, 5]);
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('18:00');
+  const [listingTitle, setListingTitle] = useState('');
+  const [priceModel, setPriceModel] = useState('Fixed');
   const [basePrice, setBasePrice] = useState('2500');
   const [listingDescription, setListingDescription] = useState('');
 
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsError, setSkillsError] = useState(null);
+  const [refDataLoaded, setRefDataLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [validationError, setValidationError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState(null);
 
-  useEffect(() => {
+  const skillRequestRef = useRef(0);
+  const hydratedRef = useRef(false);
+  const profileHydratedRef = useRef(false);
+
+  const loadReferenceData = () => {
+    setLoadError(null);
     Promise.all([catalogueApi.getAreas(), catalogueApi.getCategories()])
       .then(([areaList, catList]) => {
         const aArr = Array.isArray(areaList) ? areaList : [];
@@ -60,11 +73,25 @@ export default function ProviderOnboardingPage() {
         setAreas(aArr);
         setCategories(cArr);
       })
-      .catch(() => {});
+      .catch((err) => {
+        setLoadError(err);
+      })
+      .finally(() => {
+        setRefDataLoaded(true);
+      });
+  };
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      loadReferenceData();
+    }, 0);
+    return () => clearTimeout(id);
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || profileHydratedRef.current) return;
+    if (!refDataLoaded) return;
+    profileHydratedRef.current = true;
     providersApi
       .getMyProfile()
       .then((prof) => {
@@ -74,6 +101,8 @@ export default function ProviderOnboardingPage() {
           setLocationMode('area');
           setSelectedCity(inferred.city);
           setSelectedArea(inferred.area);
+          const inferredCoords = findAreaCoordinates(inferred.city, inferred.area);
+          if (inferredCoords) setSelectedAreaCoords(inferredCoords);
         } else if (prof.latitude != null && prof.longitude != null) {
           setLocationMode('coords');
           setLatitude(String(prof.latitude));
@@ -84,17 +113,72 @@ export default function ProviderOnboardingPage() {
         if (prof.claimedExperienceYears != null) setClaimedExperienceYears(String(prof.claimedExperienceYears));
         if (prof.bio) setBio(prof.bio);
       })
-      .catch(() => {});
-  }, [isAuthenticated, areas]);
+      .catch((err) => {
+        if (err?.status !== 404) {
+          setLoadError(err);
+        }
+      });
+  }, [isAuthenticated, refDataLoaded, areas]);
 
   useEffect(() => {
+    if (!isAuthenticated || hydratedRef.current) return;
+    hydratedRef.current = true;
+
+    providersApi.getMyListings()
+      .then((listings) => {
+        if (!Array.isArray(listings) || listings.length === 0) return;
+        const listing = listings[0];
+        if (listing.categoryId) {
+          const savedCategoryId = String(listing.categoryId);
+          setSkills([]);
+          setSkillsError(null);
+          setSkillsLoading(true);
+          setCategoryId(savedCategoryId);
+          if (Array.isArray(listing.skills)) {
+            const savedSkillIds = listing.skills.map((skill) => Number(skill.id)).filter((id) => id > 0);
+            catalogueApi.getCategorySkills(savedCategoryId)
+              .then((categorySkills) => {
+                const validIds = new Set((Array.isArray(categorySkills) ? categorySkills : []).map((skill) => skill.id));
+                setSelectedSkillIds(savedSkillIds.filter((id) => validIds.has(id)));
+              })
+              .catch(() => setSelectedSkillIds([]));
+          }
+        }
+        if (listing.title) setListingTitle(listing.title);
+        if (listing.description) setListingDescription(listing.description);
+        if (listing.priceModel) setPriceModel(listing.priceModel);
+        if (listing.priceAmount != null) setBasePrice(String(listing.priceAmount));
+      })
+      .catch((err) => {
+        if (err?.status !== 404) setLoadError(err);
+      });
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    const requestId = ++skillRequestRef.current;
+
     if (!categoryId) {
       return;
     }
+
     catalogueApi
       .getCategorySkills(categoryId)
-      .then((data) => setSkills(Array.isArray(data) ? data : []))
-      .catch(() => setSkills([]));
+      .then((data) => {
+        if (skillRequestRef.current !== requestId) return;
+        setSkills(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (skillRequestRef.current !== requestId) return;
+        setSkills([]);
+        setSkillsError(err);
+      })
+      .finally(() => {
+        if (skillRequestRef.current === requestId) setSkillsLoading(false);
+      });
+
+    return () => {
+      if (skillRequestRef.current === requestId) skillRequestRef.current += 1;
+    };
   }, [categoryId]);
 
   const handleUseLocation = () => {
@@ -104,9 +188,16 @@ export default function ProviderOnboardingPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const nearest = findNearestCityArea(lat, lng);
+        if (nearest) {
+          setSelectedCity(nearest.city);
+          setSelectedArea(nearest.area);
+        }
         setLocationMode('coords');
-        setLatitude(pos.coords.latitude.toFixed(6));
-        setLongitude(pos.coords.longitude.toFixed(6));
+        setLatitude(lat.toFixed(6));
+        setLongitude(lng.toFixed(6));
         setValidationError(null);
       },
       () => setValidationError('Could not retrieve GPS coordinates. Please select an area or enter coordinates.')
@@ -135,15 +226,42 @@ export default function ProviderOnboardingPage() {
         setValidationError('Please select a service category.');
         return false;
       }
+      const validSkillIds = new Set(skills.map((skill) => skill.id));
+      const invalidSelection = selectedSkillIds.some((id) => !validSkillIds.has(id));
+      if (skillsLoading) {
+        setValidationError('Please wait until the category skills finish loading.');
+        return false;
+      }
+      if (invalidSelection) {
+        setValidationError('Your skill selection changed categories. Please choose skills again.');
+        setSelectedSkillIds([]);
+        return false;
+      }
       if (selectedSkillIds.length === 0) {
         setValidationError('Please select at least one skill.');
         return false;
       }
     }
     if (targetStep === 3) {
-      if (basePrice && Number(basePrice) < 0) {
-        setValidationError('Budget / base price cannot be negative.');
+      if (preferredDays.length === 0) {
+        setValidationError('Please select at least one working day.');
         return false;
+      }
+      if (!startTime || !endTime || endTime <= startTime) {
+        setValidationError('Daily end time must be after start time.');
+        return false;
+      }
+      const effectiveTitle = (listingTitle || `${selectedCategoryName} Service`).trim();
+      if (!effectiveTitle || effectiveTitle.length > 150) {
+        setValidationError('Please provide a listing title (1–150 characters).');
+        return false;
+      }
+      if (priceModel !== 'Quote') {
+        const numericPrice = Number(basePrice);
+        if (basePrice === '' || Number.isNaN(numericPrice) || numericPrice < 0) {
+          setValidationError('Please enter a valid non-negative price for your selected pricing model.');
+          return false;
+        }
       }
     }
     return true;
@@ -157,7 +275,7 @@ export default function ProviderOnboardingPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validateStep(3)) return;
+    if (!validateStep(1) || !validateStep(2) || !validateStep(3)) return;
     if (!isAuthenticated) {
       navigate('/login');
       return;
@@ -170,7 +288,11 @@ export default function ProviderOnboardingPage() {
       const backendAreaId =
         locationMode === 'area' ? resolveBackendAreaId(selectedCity, selectedArea, areas) : null;
       const areaCoords =
-        locationMode === 'area' ? findAreaCoordinates(selectedCity, selectedArea) : null;
+        locationMode === 'area'
+          ? (selectedAreaCoords && selectedAreaCoords.latitude != null && selectedAreaCoords.longitude != null
+              ? selectedAreaCoords
+              : findAreaCoordinates(selectedCity, selectedArea))
+          : null;
 
       const profilePayload = {
         bio: bio.trim() || null,
@@ -194,37 +316,44 @@ export default function ProviderOnboardingPage() {
 
       const profRes = await providersApi.saveMyProfile(profilePayload);
 
-      if (categoryId && selectedSkillIds.length > 0) {
-        await providersApi
-          .createListing({
-            categoryId: Number(categoryId),
-            skillIds: selectedSkillIds,
-            basePrice: basePrice ? Number(basePrice) : null,
-            pricingType: basePrice ? 'Fixed' : 'Quote',
-            description: listingDescription.trim() || null,
-          })
-          .catch(() => {
+      const resolvedCategoryId = Number(categoryId);
+      const effectiveTitle = (listingTitle.trim() || `${selectedCategoryName} Service`).slice(0, 150);
+      const listingPayload = {
+        categoryId: resolvedCategoryId,
+        title: effectiveTitle,
+        description: listingDescription.trim() || null,
+        priceModel,
+        priceAmount: priceModel === 'Quote' ? null : Number(basePrice),
+        isActive: true,
+        skillIds: selectedSkillIds,
+      };
 
-          });
+      const existingListings = await providersApi.getMyListings();
+      const matchingListing = Array.isArray(existingListings)
+        ? existingListings.find((l) => Number(l.categoryId) === resolvedCategoryId)
+        : null;
+
+      if (matchingListing) {
+        const existingId = matchingListing.providerServiceId || matchingListing.id;
+        await providersApi.updateListing(existingId, listingPayload);
+      } else {
+        await providersApi.createListing(listingPayload);
       }
 
-      if (preferredDays.length > 0 && startTime && endTime) {
-        const [sh, sm] = startTime.split(':').map(Number);
-        const [eh, em] = endTime.split(':').map(Number);
-        const startMin = sh * 60 + sm;
-        const endMin = eh * 60 + em;
-        if (endMin > startMin) {
-          const rules = preferredDays.map((dayOfWeek) => ({
-            dayOfWeek,
-            startMinute: startMin,
-            endMinute: endMin,
-          }));
-          await availabilityApi.saveRules(rules).catch(() => {});
-        }
-      }
+      const [sh, sm] = startTime.split(':').map(Number);
+      const [eh, em] = endTime.split(':').map(Number);
+      const startMin = sh * 60 + sm;
+      const endMin = eh * 60 + em;
+      const rules = preferredDays.map((dayOfWeek) => ({
+        dayOfWeek,
+        startMinute: startMin,
+        endMinute: endMin,
+      }));
+      await availabilityApi.saveRules(rules);
 
+      const updatedProfile = await providersApi.getMyProfile().catch(() => profRes);
       await refreshUser();
-      setSubmitResult(profRes);
+      setSubmitResult(updatedProfile || profRes);
     } catch (err) {
       setValidationError(err);
     } finally {
@@ -323,6 +452,7 @@ export default function ProviderOnboardingPage() {
       </header>
 
       <main className="container py-4 py-md-5 flex-grow-1">
+        <ErrorBanner error={loadError} onRetry={loadReferenceData} />
         {submitResult ? (
           <div className="av-card-lg p-4 p-md-5 mx-auto text-center" style={{ maxWidth: 560 }}>
             <div className="av-tag av-tag-success mb-3">Profile saved</div>
@@ -331,7 +461,7 @@ export default function ProviderOnboardingPage() {
               Status: <strong>{submitResult.profileStatus || 'Saved'}</strong>. You can now manage your
               availability, listings, and incoming requests from your Provider Dashboard.
             </p>
-            <div className="d-flex justify-content-center gap-3">
+            <div className="d-flex flex-wrap justify-content-center gap-3">
               <Link to="/provider/dashboard" className="av-btn av-btn-aubergine av-btn-press">
                 Open Provider Dashboard
               </Link>
@@ -375,6 +505,15 @@ export default function ProviderOnboardingPage() {
                         setLocationMode('area');
                         setSelectedCity(loc.city);
                         setSelectedArea(loc.area);
+                        setSelectedAreaCoords(
+                          loc.latitude != null && loc.longitude != null
+                            ? {
+                                latitude: Number(loc.latitude),
+                                longitude: Number(loc.longitude),
+                                label: loc.label || `${loc.area}, ${loc.city}`,
+                              }
+                            : null
+                        );
                       }}
                     />
 
@@ -467,8 +606,11 @@ export default function ProviderOnboardingPage() {
                         className="form-select av-select av-select-pill"
                         value={categoryId}
                         onChange={(e) => {
-                          setCategoryId(e.target.value);
+                          setSkills([]);
+                          setSkillsError(null);
+                          setSkillsLoading(Boolean(e.target.value));
                           setSelectedSkillIds([]);
+                          setCategoryId(e.target.value);
                         }}
                       >
                         <option value="">Select your service category</option>
@@ -481,9 +623,18 @@ export default function ProviderOnboardingPage() {
                     </div>
 
                     <p className="small text-muted mb-1">
-                      Showing skills for {selectedCategoryName} only.
+                      {categoryId ? `Showing skills for ${selectedCategoryName} only.` : 'Select a category to load its skills.'}
                     </p>
 
+                    {skillsLoading ? (
+                      <div className="small text-muted" role="status">Loading skills...</div>
+                    ) : skillsError ? (
+                      <div className="alert alert-danger small mb-0">Could not load skills for this category. Try selecting the category again.</div>
+                    ) : !categoryId ? (
+                      <div className="small text-muted">Choose a service category to continue.</div>
+                    ) : skills.length === 0 ? (
+                      <div className="small text-muted">No skills are currently available for this category.</div>
+                    ) : (
                     <div className="d-flex flex-wrap gap-2">
                       {skills.map((sk) => {
                         const checked = selectedSkillIds.includes(sk.id);
@@ -512,6 +663,7 @@ export default function ProviderOnboardingPage() {
                         );
                       })}
                     </div>
+                    )}
                   </div>
                 )}
 
@@ -582,18 +734,52 @@ export default function ProviderOnboardingPage() {
                     </div>
 
                     <div>
-                      <label htmlFor="onb-price" className="form-label small fw-semibold">
-                        Starting price (PKR)
+                      <label htmlFor="onb-list-title" className="form-label small fw-semibold">
+                        Listing title
                       </label>
                       <input
-                        id="onb-price"
-                        type="number"
-                        min="0"
+                        id="onb-list-title"
+                        type="text"
+                        maxLength={150}
                         className="av-input av-input-pill"
-                        placeholder="e.g. 2500"
-                        value={basePrice}
-                        onChange={(e) => setBasePrice(e.target.value)}
+                        placeholder={`e.g. ${selectedCategoryName} Service`}
+                        value={listingTitle}
+                        onChange={(e) => setListingTitle(e.target.value)}
                       />
+                    </div>
+
+                    <div className="row g-3">
+                      <div className="col-md-5">
+                        <label htmlFor="onb-price-model" className="form-label small fw-semibold">
+                          Pricing model
+                        </label>
+                        <select
+                          id="onb-price-model"
+                          className="form-select av-select av-select-pill"
+                          value={priceModel}
+                          onChange={(e) => setPriceModel(e.target.value)}
+                        >
+                          <option value="Fixed">Fixed price</option>
+                          <option value="Starting">Starting from</option>
+                          <option value="Hourly">Hourly rate</option>
+                          <option value="Quote">Quote after review</option>
+                        </select>
+                      </div>
+                      <div className="col-md-7">
+                        <label htmlFor="onb-price" className="form-label small fw-semibold">
+                          {priceModel === 'Quote' ? 'Price (optional for Quote)' : 'Price (PKR)'}
+                        </label>
+                        <input
+                          id="onb-price"
+                          type="number"
+                          min="0"
+                          disabled={priceModel === 'Quote'}
+                          className="av-input av-input-pill"
+                          placeholder="e.g. 2500"
+                          value={priceModel === 'Quote' ? '' : basePrice}
+                          onChange={(e) => setBasePrice(e.target.value)}
+                        />
+                      </div>
                     </div>
 
                     <div>

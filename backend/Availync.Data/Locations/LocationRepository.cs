@@ -145,6 +145,9 @@ public sealed class LocationRepository : ILocationRepository
         CancellationToken ct = default)
     {
         const string sql = """
+            IF OBJECT_ID(N'dbo.Locations', N'U') IS NULL
+                RETURN;
+
             SELECT
                 location_id AS LocationId,
                 parent_location_id AS ParentLocationId,
@@ -192,6 +195,9 @@ public sealed class LocationRepository : ILocationRepository
         if (string.IsNullOrWhiteSpace(norm)) return Array.Empty<LocationItemDto>();
 
         const string sql = """
+            IF OBJECT_ID(N'dbo.Locations', N'U') IS NULL
+                RETURN;
+
             SELECT TOP (@Limit)
                 l.location_id AS LocationId,
                 l.parent_location_id AS ParentLocationId,
@@ -210,10 +216,13 @@ public sealed class LocationRepository : ILocationRepository
               AND (@LocationType IS NULL OR l.location_type = @LocationType)
               AND (
                   l.normalized_name LIKE @LikePattern
-                  OR EXISTS (
-                      SELECT 1 FROM LocationAlternateNames a
-                      WHERE a.location_id = l.location_id
-                        AND a.normalized_name LIKE @LikePattern
+                  OR (
+                      OBJECT_ID(N'dbo.LocationAlternateNames', N'U') IS NOT NULL
+                      AND EXISTS (
+                          SELECT 1 FROM LocationAlternateNames a
+                          WHERE a.location_id = l.location_id
+                            AND a.normalized_name LIKE @LikePattern
+                      )
                   )
               )
             ORDER BY CASE WHEN l.normalized_name LIKE @PrefixPattern THEN 0 ELSE 1 END, l.name ASC;
@@ -234,6 +243,9 @@ public sealed class LocationRepository : ILocationRepository
     public async Task<LocationItemDto?> GetByIdAsync(int locationId, CancellationToken ct = default)
     {
         const string sql = """
+            IF OBJECT_ID(N'dbo.Locations', N'U') IS NULL
+                RETURN;
+
             SELECT
                 location_id AS LocationId,
                 parent_location_id AS ParentLocationId,
@@ -263,6 +275,9 @@ public sealed class LocationRepository : ILocationRepository
             throw new ArgumentException("Invalid coordinates.");
 
         const string sql = """
+            IF OBJECT_ID(N'dbo.Locations', N'U') IS NULL
+                RETURN;
+
             SELECT TOP 1
                 location_id AS LocationId,
                 parent_location_id AS ParentLocationId,
@@ -289,23 +304,37 @@ public sealed class LocationRepository : ILocationRepository
 
     public async Task<LocationBatchMetadataDto> GetMetadataAsync(CancellationToken ct = default)
     {
-        const string sql = """
-            SELECT TOP 1
-                batch_id AS BatchId,
-                source_name AS SourceName,
-                source_version AS SourceVersion,
-                imported_at_utc AS ImportedAtUtc,
-                record_count AS RecordCount,
-                (SELECT COUNT(*) FROM Locations WHERE is_active = 1) AS TotalLocations
-            FROM LocationImportBatches
-            ORDER BY imported_at_utc DESC, batch_id DESC;
+        const string existsSql = """
+            SELECT
+                CASE WHEN OBJECT_ID(N'dbo.Locations', N'U') IS NOT NULL THEN 1 ELSE 0 END AS HasLocations,
+                CASE WHEN OBJECT_ID(N'dbo.LocationImportBatches', N'U') IS NOT NULL THEN 1 ELSE 0 END AS HasBatches;
             """;
 
         await using var conn = _connectionFactory.Create();
         await conn.OpenAsync(ct);
-        var row = await conn.QuerySingleOrDefaultAsync<LocationBatchMetadataDto>(
-            new CommandDefinition(sql, cancellationToken: ct));
-        if (row != null) return row;
+        var flags = await conn.QuerySingleAsync<(int HasLocations, int HasBatches)>(
+            new CommandDefinition(existsSql, cancellationToken: ct));
+
+        if (flags.HasLocations == 0)
+            return new LocationBatchMetadataDto(null, "SchemaPending-008", "unapplied", null, 0, 0);
+
+        if (flags.HasBatches == 1)
+        {
+            const string sql = """
+                SELECT TOP 1
+                    batch_id AS BatchId,
+                    source_name AS SourceName,
+                    source_version AS SourceVersion,
+                    imported_at_utc AS ImportedAtUtc,
+                    record_count AS RecordCount,
+                    (SELECT COUNT(*) FROM Locations WHERE is_active = 1) AS TotalLocations
+                FROM LocationImportBatches
+                ORDER BY imported_at_utc DESC, batch_id DESC;
+                """;
+            var row = await conn.QuerySingleOrDefaultAsync<LocationBatchMetadataDto>(
+                new CommandDefinition(sql, cancellationToken: ct));
+            if (row != null) return row;
+        }
 
         int total = await conn.ExecuteScalarAsync<int>(
             new CommandDefinition("SELECT COUNT(*) FROM Locations WHERE is_active = 1;", cancellationToken: ct));

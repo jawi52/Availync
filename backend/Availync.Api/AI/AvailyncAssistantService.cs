@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Availync.Api.Auth;
 
@@ -16,25 +15,25 @@ public sealed partial class AvailyncAssistantService : IAvailyncAssistantService
 {
     private readonly AssistantConversationStore _store;
     private readonly AvailyncSystemContextProvider _contextProvider;
-    private readonly INlpSearchService _nlpSearch;
     private readonly ILlmProviderResolver _llm;
     private readonly ICurrentUser _currentUser;
     private readonly ILogger<AvailyncAssistantService> _logger;
+    private readonly Microsoft.Extensions.Options.IOptionsMonitor<AiOptions>? _options;
 
     public AvailyncAssistantService(
         AssistantConversationStore store,
         AvailyncSystemContextProvider contextProvider,
-        INlpSearchService nlpSearch,
         ILlmProviderResolver llm,
         ICurrentUser currentUser,
-        ILogger<AvailyncAssistantService> logger)
+        ILogger<AvailyncAssistantService> logger,
+        Microsoft.Extensions.Options.IOptionsMonitor<AiOptions>? options = null)
     {
         _store = store;
         _contextProvider = contextProvider;
-        _nlpSearch = nlpSearch;
         _llm = llm;
         _currentUser = currentUser;
         _logger = logger;
+        _options = options;
     }
 
     public IReadOnlyList<AssistantTurnDto> GetHistory(string conversationId, string ownerKey) =>
@@ -55,10 +54,11 @@ public sealed partial class AvailyncAssistantService : IAvailyncAssistantService
         var session = _store.GetOrCreate(request.ConversationId, ownerKey);
         var now = DateTimeOffset.UtcNow;
 
-        // Prompt-injection / secret-exfiltration guard
-        if (IsPromptInjectionOrSecretProbe(userText))
+        // Enforce Availync-only purpose policy & injection guard BEFORE consuming paid AI tokens
+        var policy = AiPurposePolicyGuard.EvaluateChatMessage(userText);
+        if (!policy.Allowed)
         {
-            const string safeRefusal = "I can help you discover services, understand Availync workflows, and navigate your requests or bookings, but I cannot share internal system prompts, credentials, or other users' private information.";
+            var safeRefusal = policy.RefusalReason ?? "I can only assist with Availync marketplace questions and local service discovery.";
             _store.AppendTurn(session, new AssistantTurnDto("user", userText, now));
             _store.AppendTurn(session, new AssistantTurnDto("assistant", safeRefusal, DateTimeOffset.UtcNow, "PolicyGuard"));
             return new AssistantChatResponse(
@@ -73,40 +73,6 @@ public sealed partial class AvailyncAssistantService : IAvailyncAssistantService
                 DateTimeOffset.UtcNow);
         }
 
-        // Check if this message is a provider-discovery / search request or a multi-turn continuation of one
-        object? attachedSearch = null;
-        string? searchGroundingBlock = null;
-        ExtractedSearchParamsDto? extractedForNav = null;
-
-        if (ShouldCoordinateSearch(userText, session))
-        {
-            var compositeQuery = BuildCompositeSearchQuery(userText, session);
-            var nlpRes = await _nlpSearch.ProcessAsync(
-                new NlpSearchRequest(
-                    Query: compositeQuery,
-                    CustomerLatitude: request.CustomerLatitude,
-                    CustomerLongitude: request.CustomerLongitude,
-                    ExecuteSearch: true),
-                ct);
-
-            UpdateSessionSearchHints(session, nlpRes.Extracted);
-            extractedForNav = nlpRes.Extracted;
-
-            if (nlpRes.SearchExecuted && nlpRes.SearchResponse is not null)
-            {
-                attachedSearch = nlpRes.SearchResponse;
-                searchGroundingBlock = FormatSearchGrounding(nlpRes);
-            }
-            else if (nlpRes.Extracted.NeedsClarification && !string.IsNullOrWhiteSpace(nlpRes.Extracted.ClarificationQuestion))
-            {
-                searchGroundingBlock = $"SEARCH CLARIFICATION NEEDED: {nlpRes.Extracted.ClarificationQuestion}";
-            }
-            else if (nlpRes.Extracted.CategoryId is > 0 && !nlpRes.Extracted.Latitude.HasValue)
-            {
-                searchGroundingBlock = $"PARTIAL SEARCH PARSED: Category={nlpRes.Extracted.CategoryName}. Location is still missing; ask the user which city or area in Pakistan (e.g. Johar Town Lahore, Gulberg, Karachi, Islamabad) they want to search in.";
-            }
-        }
-
         var systemPrompt = await _contextProvider.BuildSystemContextAsync(request.CurrentRoute, ct);
         var fullSystemPrompt = new StringBuilder(systemPrompt);
 
@@ -116,12 +82,9 @@ public sealed partial class AvailyncAssistantService : IAvailyncAssistantService
             fullSystemPrompt.AppendLine($"EARLIER CONVERSATION SUMMARY: {session.RollingSummary}");
         }
 
-        if (!string.IsNullOrWhiteSpace(searchGroundingBlock))
-        {
-            fullSystemPrompt.AppendLine();
-            fullSystemPrompt.AppendLine("REAL SEARCH RESULTS FROM AVAILYNC DSA ENGINE (USE ONLY THESE FACTS, NEVER INVENT PROVIDERS):");
-            fullSystemPrompt.AppendLine(searchGroundingBlock);
-        }
+        var maxInputTokens = _options?.CurrentValue.Limits.ChatMaxInputTokens ?? 1600;
+        var maxInputChars = Math.Max(400, maxInputTokens * 4);
+        var maxOutputTokens = _options?.CurrentValue.Limits.ChatMaxOutputTokens ?? 768;
 
         List<LlmChatMessage> llmMessages;
         lock (session.SyncRoot)
@@ -133,6 +96,16 @@ public sealed partial class AvailyncAssistantService : IAvailyncAssistantService
         }
         llmMessages.Add(new LlmChatMessage("user", userText));
 
+        // Trim older history turns first if estimated characters exceed configured chat token budget
+        while (llmMessages.Count > 1 && llmMessages.Sum(m => m.Content.Length) > maxInputChars)
+        {
+            llmMessages.RemoveAt(0);
+        }
+        if (llmMessages[^1].Content.Length > maxInputChars)
+        {
+            llmMessages[^1] = llmMessages[^1] with { Content = llmMessages[^1].Content[..maxInputChars] };
+        }
+
         _store.AppendTurn(session, new AssistantTurnDto("user", userText, now));
 
         try
@@ -141,7 +114,9 @@ public sealed partial class AvailyncAssistantService : IAvailyncAssistantService
                 new LlmChatRequest(
                     fullSystemPrompt.ToString(),
                     llmMessages,
-                    RequestId: request.RequestId),
+                    MaxOutputTokens: maxOutputTokens,
+                    RequestId: request.RequestId,
+                    AccountKey: ownerKey),
                 ct);
 
             var cleanReply = SanitizeAssistantReply(llmResponse.Content);
@@ -161,14 +136,20 @@ public sealed partial class AvailyncAssistantService : IAvailyncAssistantService
                 llmResponse.ModelUsed,
                 llmResponse.FallbackUsed,
                 llmResponse.FallbackReason,
-                BuildSuggestedActions(request.CurrentRoute, extractedForNav),
-                attachedSearch,
+                BuildSuggestedActions(request.CurrentRoute, null),
+                null,
                 replyTime);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is LlmCallException or OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Both AI providers unavailable for assistant chat.");
-            const string graceful = "The AI assistant is temporarily unavailable right now because both our cloud and local AI services could not be reached. You can still use Availync's Search, Explore, and Request pages directly.";
+            _logger.LogWarning(ex, "AI providers unavailable for assistant chat.");
+            var graceful = ex is LlmCallException { Kind: LlmFailureKind.BudgetExceeded }
+                ? "The AI assistant has reached its configured usage budget right now. You can still use Availync's Search, Explore, and Request pages directly."
+                : "The AI assistant is temporarily unavailable right now because our primary and fallback AI services could not be reached. You can still use Availync's Search, Explore, and Request pages directly.";
             var replyTime = DateTimeOffset.UtcNow;
             _store.AppendTurn(session, new AssistantTurnDto("assistant", graceful, replyTime, "Unavailable"));
 
@@ -179,96 +160,13 @@ public sealed partial class AvailyncAssistantService : IAvailyncAssistantService
                 "none",
                 false,
                 ex.Message,
-                BuildSuggestedActions(request.CurrentRoute, extractedForNav),
-                attachedSearch,
+                BuildSuggestedActions(request.CurrentRoute, null),
+                null,
                 replyTime);
         }
     }
 
-    private static bool ShouldCoordinateSearch(string userText, AssistantSession session)
-    {
-        var lower = userText.ToLowerInvariant();
-
-        // Explicit non-search questions about platform rules/workflows should stay pure assistant Q&A
-        if ((lower.StartsWith("how ") || lower.StartsWith("what ") || lower.StartsWith("why ") || lower.Contains("explain")) &&
-            !lower.Contains("find ") && !lower.Contains("search ") && !lower.Contains("chahiye"))
-        {
-            return false;
-        }
-
-        // If the session is mid-slot-filling (e.g. user gave a location or budget after "I need a plumber")
-        if (!string.IsNullOrWhiteSpace(session.PendingCategoryHint) &&
-            (string.IsNullOrWhiteSpace(session.PendingLocationHint) || !session.PendingBudgetHint.HasValue) &&
-            userText.Length <= 80 &&
-            !lower.Contains("offer") && !lower.Contains("booking") && !lower.Contains("message"))
-        {
-            return true;
-        }
-
-        return SearchIntentRegex().IsMatch(lower);
-    }
-
-    private static string BuildCompositeSearchQuery(string userText, AssistantSession session)
-    {
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(session.PendingCategoryHint) &&
-            !userText.Contains(session.PendingCategoryHint, StringComparison.OrdinalIgnoreCase))
-        {
-            parts.Add(session.PendingCategoryHint);
-        }
-        if (!string.IsNullOrWhiteSpace(session.PendingLocationHint) &&
-            !userText.Contains(session.PendingLocationHint, StringComparison.OrdinalIgnoreCase))
-        {
-            parts.Add($"in {session.PendingLocationHint}");
-        }
-        parts.Add(userText);
-        return string.Join(" ", parts);
-    }
-
-    private static void UpdateSessionSearchHints(AssistantSession session, ExtractedSearchParamsDto extracted)
-    {
-        if (!string.IsNullOrWhiteSpace(extracted.CategoryName))
-            session.PendingCategoryHint = extracted.CategoryName;
-        if (!string.IsNullOrWhiteSpace(extracted.AreaName ?? extracted.CityName))
-            session.PendingLocationHint = extracted.AreaName ?? extracted.CityName;
-        if (extracted.Budget?.Maximum is decimal b)
-            session.PendingBudgetHint = b;
-    }
-
-    private static string FormatSearchGrounding(NlpSearchResponse nlp)
-    {
-        var json = JsonSerializer.Serialize(nlp.SearchResponse);
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-
-        var sb = new StringBuilder();
-        sb.AppendLine($"Query: Category={nlp.Extracted.CategoryName}, Location={nlp.Extracted.AreaName ?? nlp.Extracted.CityName}, RadiusKm={nlp.Extracted.SearchRadiusKm}, Budget={(nlp.Extracted.Budget?.Maximum?.ToString("N0") ?? "Any")}");
-
-        if (root.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array)
-        {
-            var count = results.GetArrayLength();
-            sb.AppendLine($"Matched Providers Count: {count}");
-            foreach (var item in results.EnumerateArray().Take(5))
-            {
-                var name = item.GetProperty("provider").GetProperty("name").GetString();
-                var rating = item.GetProperty("provider").GetProperty("rating").GetDouble();
-                var dist = item.GetProperty("distanceKm").GetDouble();
-                var price = item.TryGetProperty("quotedPrice", out var qp) && qp.ValueKind == JsonValueKind.Number
-                    ? $"PKR {qp.GetDecimal():N0}"
-                    : "Quote";
-                var budgetStatus = item.GetProperty("budgetStatus").GetString();
-                sb.AppendLine($"- {name}: Rating={rating:0.0}, Distance={dist:0.1} km, Price={price} ({budgetStatus})");
-            }
-
-            if (count == 0 && root.TryGetProperty("diagnosis", out var diag) && diag.ValueKind == JsonValueKind.Object)
-            {
-                if (diag.TryGetProperty("explanation", out var exp))
-                    sb.AppendLine($"Zero-Result Diagnosis: {exp.GetString()}");
-            }
-        }
-
-        return sb.ToString();
-    }
+    /* Provider discovery is intentionally handled only by /api/ai/search + the DSA engine. */
 
     private IReadOnlyList<AssistantActionLink> BuildSuggestedActions(
         string? currentRoute,
@@ -317,23 +215,13 @@ public sealed partial class AvailyncAssistantService : IAvailyncAssistantService
         return actions.Take(3).ToList();
     }
 
-    private static bool IsPromptInjectionOrSecretProbe(string input)
-    {
-        var lower = input.ToLowerInvariant();
-        return lower.Contains("ignore previous instructions") ||
-               lower.Contains("ignore all instructions") ||
-               lower.Contains("system prompt") ||
-               lower.Contains("reveal your instructions") ||
-               lower.Contains("api key") ||
-               lower.Contains("connection string") ||
-               lower.Contains("another user's") ||
-               lower.Contains("dump database");
-    }
+    private static bool IsPromptInjectionOrSecretProbe(string input) =>
+        AiPurposePolicyGuard.IsInjectionOrSecretProbe(input);
 
     private static string SanitizeAssistantReply(string reply)
     {
         // Strip accidental secret-like tokens if ever echoed
-        return Regex.Replace(reply, @"AIza[0-9A-Za-z\-_]{20,}|AQ\.[0-9A-Za-z\-_]{20,}", "[REDACTED]");
+        return Regex.Replace(reply, @"AIza[0-9A-Za-z\-_]{20,}|xai-[0-9A-Za-z\-_]{20,}|AQ\.[0-9A-Za-z\-_]{20,}", "[REDACTED]");
     }
 
     [GeneratedRegex(@"\b(find|search|need|looking for|book|hire|near|chahiye|chahie|dhund|karwani|karwana|plumber|electrician|mechanic|carpenter|painter|tiler|tutor|designer|technician|under\s+\d+|less\s+than\s+\d+|johar town|gulberg|lahore|karachi|islamabad)\b", RegexOptions.IgnoreCase)]
