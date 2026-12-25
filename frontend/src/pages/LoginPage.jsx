@@ -18,14 +18,15 @@ function GoogleIcon() {
 const OAUTH_STATUS_MESSAGES = {
   terms_required: 'Please register and accept the Terms of Service before signing up with Google.',
   account_exists_link_required: 'An account with this email already exists. Please log in with your password.',
-  admin_portal_required: 'Administrators must sign in through the dedicated Admin Portal (/admin/login) with MFA.',
+  admin_portal_required: 'Administrators must sign in through the dedicated Admin Portal with MFA.',
+  account_locked: 'This account is temporarily locked. Please try again later.',
   google_email_not_verified: 'Your Google account email is not verified.',
   account_unavailable: 'This account is inactive or unavailable.',
   google_auth_failed: 'Google sign-in could not be completed. Please try again.',
 };
 
 export default function LoginPage() {
-  const { login, refreshUser } = useAuth();
+  const { login, refreshUser, setActiveMode } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const oauthStatus = searchParams.get('status');
@@ -46,8 +47,10 @@ export default function LoginPage() {
     if (roles.some((r) => r.toLowerCase() === 'admin')) {
       navigate('/admin');
     } else if (me?.hasProviderProfile) {
+      setActiveMode('provider');
       navigate('/provider/dashboard');
     } else {
+      setActiveMode('customer');
       navigate('/customer/dashboard');
     }
   };

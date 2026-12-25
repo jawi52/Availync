@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { providersApi } from '../services/providersApi.js';
@@ -16,10 +16,12 @@ export function ProviderListingsPage() {
   const [basePrice, setBasePrice] = useState('');
   const [description, setDescription] = useState('');
   const [loading, setLoading] = useState(true);
+  const [skillsLoading, setSkillsLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState('');
+  const skillRequestRef = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,14 +50,28 @@ export function ProviderListingsPage() {
   }, [load]);
 
   useEffect(() => {
-    if (!categoryId) return;
+    const reqId = ++skillRequestRef.current;
+    if (!categoryId) return undefined;
     catalogueApi
       .getCategorySkills(categoryId)
-      .then((d) => setSkills(Array.isArray(d) ? d : []))
+      .then((d) => {
+        if (skillRequestRef.current !== reqId) return;
+        const list = Array.isArray(d) ? d : [];
+        setSkills(list);
+        const validIds = new Set(list.map((s) => s.id));
+        setSelectedSkillIds((prev) => prev.filter((id) => validIds.has(id)));
+      })
       .catch((err) => {
+        if (skillRequestRef.current !== reqId) return;
         setSkills([]);
         setError(err);
+      })
+      .finally(() => {
+        if (skillRequestRef.current === reqId) setSkillsLoading(false);
       });
+    return () => {
+      if (skillRequestRef.current === reqId) skillRequestRef.current += 1;
+    };
   }, [categoryId]);
 
   const resetForm = (defaultCatId) => {
@@ -176,7 +192,10 @@ export function ProviderListingsPage() {
                 aria-label="Service category"
                 value={categoryId}
                 onChange={(e) => {
-                  setCategoryId(e.target.value);
+                  const next = e.target.value;
+                  setSkills([]);
+                  setSkillsLoading(Boolean(next));
+                  setCategoryId(next);
                   setSelectedSkillIds([]);
                 }}
               >
@@ -215,24 +234,30 @@ export function ProviderListingsPage() {
           </div>
 
           <div className="d-flex flex-wrap gap-2">
-            {skills.map((s) => {
-              const checked = selectedSkillIds.includes(s.id);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() =>
-                    setSelectedSkillIds((prev) =>
-                      prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
-                    )
-                  }
-                  className={`av-tag border ${checked ? 'av-tag-aubergine' : 'bg-white text-dark'}`}
-                  style={{ cursor: 'pointer' }}
-                >
-                  {s.name}
-                </button>
-              );
-            })}
+            {skillsLoading ? (
+              <span className="small text-muted" role="status">Loading skills...</span>
+            ) : skills.length === 0 ? (
+              <span className="small text-muted">No skills available for this category.</span>
+            ) : (
+              skills.map((s) => {
+                const checked = selectedSkillIds.includes(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedSkillIds((prev) =>
+                        prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
+                      )
+                    }
+                    className={`av-tag border ${checked ? 'av-tag-aubergine' : 'bg-white text-dark'}`}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    {s.name}
+                  </button>
+                );
+              })
+            )}
           </div>
 
           <input

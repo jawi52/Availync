@@ -49,6 +49,9 @@ public static class PasswordResetExtensions
             services.AddSingleton<IOtpStore>(sp => new InMemoryOtpStore(sp.GetRequiredService<OtpService>()));
         }
         services.AddScoped<PasswordResetService>();
+        services.AddSingleton<BackgroundEmailQueue>();
+        services.AddSingleton<IBackgroundEmailQueue>(sp => sp.GetRequiredService<BackgroundEmailQueue>());
+        services.AddHostedService<BackgroundEmailHostedService>();
 
         services.Configure<RateLimiterOptions>(options =>
         {

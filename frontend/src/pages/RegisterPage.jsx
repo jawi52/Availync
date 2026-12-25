@@ -75,7 +75,16 @@ export default function RegisterPage() {
       await refreshUser();
       navigate('/customer/dashboard');
     } catch (err) {
-      setError(err);
+      if (err?.data?.error === 'email_verification_required') {
+        setVerificationStep({
+          email: (err?.data?.email || email).trim(),
+          expiresInMinutes: 5,
+        });
+        setInfoMessage(err?.data?.message || 'An unverified account exists for this email. Enter your code or request a new one.');
+        setError(null);
+      } else {
+        setError(err);
+      }
     } finally {
       setLoading(false);
     }

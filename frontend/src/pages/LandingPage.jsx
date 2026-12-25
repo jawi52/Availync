@@ -110,8 +110,8 @@ export default function LandingPage() {
     }
 
     setSearchError('');
-    const looksNaturalLanguage = target.split(/\s+/).length >= 3 || /\d|under|near|in|kal|aaj|mein|chahiye/i.test(target);
-    navigate(looksNaturalLanguage ? `/search?nlq=${encodeURIComponent(target)}` : `/search?q=${encodeURIComponent(target)}`);
+    // Find a service performs straightforward keyword/category discovery without routing to NLP.
+    navigate(`/search?q=${encodeURIComponent(target)}`);
   };
 
   const handleSearchSubmit = (e) => {
@@ -123,8 +123,18 @@ export default function LandingPage() {
     openRefineOrSearch(null);
   };
 
-  const handleDescribeSubmit = async (e) => {
+  const handleDescribeSubmit = (e) => {
     e.preventDefault();
+    setDescribeError(null);
+    const trimmed = problemText.trim();
+    if (trimmed.length < 5) {
+      setDescribeError('Please describe your problem in at least 5 characters.');
+      return;
+    }
+    navigate(`/search?nlq=${encodeURIComponent(trimmed)}`);
+  };
+
+  const handleQuickCategoryMatch = async () => {
     setDescribeError(null);
     const trimmed = problemText.trim();
     if (trimmed.length < 5) {
@@ -271,18 +281,17 @@ export default function LandingPage() {
                     <div className="d-flex flex-column flex-sm-row gap-2">
                       <button
                         type="submit"
-                        disabled={describeLoading}
                         className="av-btn av-btn-coral av-btn-press flex-grow-1"
                       >
-                        {describeLoading ? 'Matching your problem...' : 'Match categories'}
+                        Find with AI &rarr;
                       </button>
                       <button
                         type="button"
-                        disabled={problemText.trim().length < 5}
-                        onClick={() => navigate(`/search?nlq=${encodeURIComponent(problemText.trim())}`)}
-                        className="av-btn av-btn-dark av-btn-press flex-shrink-0"
+                        disabled={describeLoading}
+                        onClick={handleQuickCategoryMatch}
+                        className="av-btn av-btn-outline av-btn-press flex-shrink-0"
                       >
-                        AI Search &rarr;
+                        {describeLoading ? 'Matching...' : 'Match categories'}
                       </button>
                     </div>
                   </form>

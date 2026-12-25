@@ -27,6 +27,7 @@ export default function CustomerOnboardingPage() {
   const [locationMode, setLocationMode] = useState('area');
   const [selectedCity, setSelectedCity] = useState('');
   const [selectedArea, setSelectedArea] = useState('');
+  const [selectedAreaCoords, setSelectedAreaCoords] = useState(null);
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [addressText, setAddressText] = useState('');
@@ -151,6 +152,15 @@ export default function CustomerOnboardingPage() {
     if (locationMode === 'area') {
       params.set('city', selectedCity);
       params.set('area', selectedArea);
+      const resolved =
+        selectedAreaCoords && selectedAreaCoords.latitude != null && selectedAreaCoords.longitude != null
+          ? selectedAreaCoords
+          : findAreaCoordinates(selectedCity, selectedArea);
+      if (resolved) {
+        params.set('lat', String(resolved.latitude));
+        params.set('lng', String(resolved.longitude));
+        params.set('locLabel', resolved.label || `${selectedArea}, ${selectedCity}`);
+      }
     } else if (latitude && longitude) {
       params.set('lat', String(latitude));
       params.set('lng', String(longitude));
@@ -167,7 +177,11 @@ export default function CustomerOnboardingPage() {
   };
 
   const areaCoords =
-    locationMode === 'area' ? findAreaCoordinates(selectedCity, selectedArea) : null;
+    locationMode === 'area'
+      ? (selectedAreaCoords && selectedAreaCoords.latitude != null && selectedAreaCoords.longitude != null
+          ? selectedAreaCoords
+          : findAreaCoordinates(selectedCity, selectedArea))
+      : null;
   const selectedLocationLabel =
     locationMode === 'coords'
       ? latitude && longitude
@@ -295,6 +309,15 @@ export default function CustomerOnboardingPage() {
                         setLocationMode('area');
                         setSelectedCity(loc.city);
                         setSelectedArea(loc.area);
+                        setSelectedAreaCoords(
+                          loc.latitude != null && loc.longitude != null
+                            ? {
+                                latitude: Number(loc.latitude),
+                                longitude: Number(loc.longitude),
+                                label: loc.label || `${loc.area}, ${loc.city}`,
+                              }
+                            : null
+                        );
                       }}
                     />
                   ) : (

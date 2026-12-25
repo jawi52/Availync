@@ -60,7 +60,7 @@ public sealed class AdminAuthController(
                 status = "mfa_setup_required",
                 mfaEnrolled = false,
                 setupToken,
-                message = "Mandatory TOTP MFA enrollment is required before accessing the admin dashboard."
+                message = "Mandatory authenticator-app TOTP MFA enrollment is required before accessing the admin dashboard. Codes are generated in an authenticator app, not sent by email."
             });
         }
 
@@ -76,7 +76,7 @@ public sealed class AdminAuthController(
         {
             status = "mfa_required",
             mfaEnrolled = true,
-            message = "Enter the 6-digit code from your authenticator app or a recovery code."
+            message = "Enter the 6-digit code from your authenticator app (for example Google Authenticator or Microsoft Authenticator) or a recovery code. Codes are not sent by email."
         });
     }
 

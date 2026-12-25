@@ -56,6 +56,102 @@ public sealed class AuthAndAdminSecurityTests
     }
 
     [Fact]
+    public void StartGoogleLogin_normalizes_www_of_allowed_origin_to_canonical_apex_and_rejects_untrusted()
+    {
+        var userManager = new TestUserManager();
+        var authService = new FakeAuthService();
+        var signInManager = new TestSignInManager(userManager, authService);
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Authentication:Google:ClientId"] = "test-client-id",
+                ["Authentication:Google:ClientSecret"] = "test-client-secret",
+                ["Frontend:BaseUrl"] = "https://availync.app",
+                ["Frontend:AllowedOrigins:0"] = "https://availync.app"
+            })
+            .Build();
+        var controller = BuildAuthController(userManager, signInManager, authService, config, Environments.Production);
+
+        var wwwChallenge = Assert.IsType<ChallengeResult>(controller.StartGoogleLogin("https://www.availync.app", acceptTerms: true, termsVersion: AuthConstants.CurrentTermsVersion));
+        Assert.Equal("https://availync.app", wwwChallenge.Properties?.Items["availync:return-origin"]);
+        Assert.Equal("true", wwwChallenge.Properties?.Items["availync:terms-accepted"]);
+
+        Assert.IsType<BadRequestObjectResult>(controller.StartGoogleLogin("https://www.evil.example.com", acceptTerms: true));
+        Assert.IsType<BadRequestObjectResult>(controller.StartGoogleLogin("https://availync.app.evil.com", acceptTerms: true));
+    }
+
+    [Fact]
+    public async Task GoogleCallback_links_verified_google_identity_to_confirmed_existing_email_user_without_duplicates()
+    {
+        var existing = MakeUser(25, "existing@gmail.com", isActive: true, emailConfirmed: true);
+        existing.TermsAcceptedAtUtc = DateTime.UtcNow;
+        var userManager = new TestUserManager(existing, "Customer");
+        var authService = new FakeAuthService
+        {
+            ExternalAuthenticateResult = BuildExternalAuthenticateResult(
+                email: "existing@gmail.com",
+                termsAccepted: true,
+                returnOrigin: "http://localhost:5173")
+        };
+        var signInManager = new TestSignInManager(userManager, authService);
+        var controller = BuildAuthController(userManager, signInManager, authService);
+
+        var result = await controller.GoogleCallback();
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("http://localhost:5173/auth/callback?status=success", redirect.Url);
+        Assert.Null(userManager.CreatedUser);
+        Assert.Single(userManager.AddedLogins);
+        Assert.NotNull(authService.LastSignedInPrincipal);
+    }
+
+    [Fact]
+    public async Task GoogleCallback_rejects_silent_link_for_unverified_existing_email_user()
+    {
+        var unverified = MakeUser(26, "pending@gmail.com", isActive: true, emailConfirmed: false);
+        var userManager = new TestUserManager(unverified, "Customer");
+        var authService = new FakeAuthService
+        {
+            ExternalAuthenticateResult = BuildExternalAuthenticateResult(
+                email: "pending@gmail.com",
+                termsAccepted: true,
+                returnOrigin: "http://localhost:5173")
+        };
+        var signInManager = new TestSignInManager(userManager, authService);
+        var controller = BuildAuthController(userManager, signInManager, authService);
+
+        var result = await controller.GoogleCallback();
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("http://localhost:5173/auth/callback?status=account_exists_link_required", redirect.Url);
+        Assert.Empty(userManager.AddedLogins);
+        Assert.Null(authService.LastSignedInPrincipal);
+    }
+
+    [Fact]
+    public async Task GoogleCallback_rejects_locked_out_linked_user()
+    {
+        var linked = MakeUser(27, "locked@gmail.com", isActive: true, emailConfirmed: true);
+        linked.TermsAcceptedAtUtc = DateTime.UtcNow;
+        var userManager = new TestUserManager(linked, "Customer") { LinkedUser = linked, LockoutUsers = { linked.Id } };
+        var authService = new FakeAuthService
+        {
+            ExternalAuthenticateResult = BuildExternalAuthenticateResult(
+                email: "locked@gmail.com",
+                termsAccepted: true,
+                returnOrigin: "http://localhost:5173")
+        };
+        var signInManager = new TestSignInManager(userManager, authService);
+        var controller = BuildAuthController(userManager, signInManager, authService);
+
+        var result = await controller.GoogleCallback();
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("http://localhost:5173/auth/callback?status=account_locked", redirect.Url);
+        Assert.Null(authService.LastSignedInPrincipal);
+    }
+
+    [Fact]
     public async Task Normal_login_blocks_admin_accounts_from_ordinary_customer_endpoint()
     {
         var admin = MakeUser(10, "admin@availync.pk", isActive: true, emailConfirmed: true);
@@ -272,13 +368,15 @@ public sealed class AuthAndAdminSecurityTests
     private static AuthController BuildAuthController(
         TestUserManager userManager,
         TestSignInManager signInManager,
-        FakeAuthService authService)
+        FakeAuthService authService,
+        IConfiguration? configOverride = null,
+        string? environmentName = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IAuthenticationService>(authService);
         var sp = services.BuildServiceProvider();
 
-        var config = new ConfigurationBuilder()
+        var config = configOverride ?? new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Authentication:Google:ClientId"] = "test-client-id",
@@ -297,7 +395,7 @@ public sealed class AuthAndAdminSecurityTests
             signInManager,
             new FakeProviderProfileRepo(),
             config,
-            new SimpleHostEnv(Environments.Development),
+            new SimpleHostEnv(environmentName ?? Environments.Development),
             new FakeAdminAuditService())
         {
             ControllerContext = new ControllerContext(actionContext),
@@ -434,6 +532,9 @@ public sealed class AuthAndAdminSecurityTests
         private readonly HashSet<string> _recoveryCodes = [];
         private string? _authKey;
         public ApplicationUser? CreatedUser { get; private set; }
+        public ApplicationUser? LinkedUser { get; set; }
+        public HashSet<int> LockoutUsers { get; } = [];
+        public List<UserLoginInfo> AddedLogins { get; } = [];
         public string ValidTotpCode { get; set; } = "123456";
 
         public override Task<ApplicationUser?> FindByEmailAsync(string email) =>
@@ -443,7 +544,16 @@ public sealed class AuthAndAdminSecurityTests
             Task.FromResult(_users.FirstOrDefault(u => u.Id.ToString() == userId));
 
         public override Task<ApplicationUser?> FindByLoginAsync(string loginProvider, string providerKey) =>
-            Task.FromResult<ApplicationUser?>(null);
+            Task.FromResult(LinkedUser);
+
+        public override Task<IList<UserLoginInfo>> GetLoginsAsync(ApplicationUser user) =>
+            Task.FromResult<IList<UserLoginInfo>>(AddedLogins.ToList());
+
+        public override Task<IdentityResult> AddLoginAsync(ApplicationUser user, UserLoginInfo login)
+        {
+            AddedLogins.Add(login);
+            return Task.FromResult(IdentityResult.Success);
+        }
 
         public override Task<IdentityResult> CreateAsync(ApplicationUser user)
         {
@@ -494,7 +604,7 @@ public sealed class AuthAndAdminSecurityTests
             return Task.FromResult(IdentityResult.Failed(new IdentityError { Description = "Invalid recovery code." }));
         }
 
-        public override Task<bool> IsLockedOutAsync(ApplicationUser user) => Task.FromResult(false);
+        public override Task<bool> IsLockedOutAsync(ApplicationUser user) => Task.FromResult(LockoutUsers.Contains(user.Id));
         public override Task<IdentityResult> AccessFailedAsync(ApplicationUser user)
         {
             user.AccessFailedCount++;
@@ -535,6 +645,9 @@ public sealed class AuthAndAdminSecurityTests
             Task.FromResult(PasswordCheckSucceeded
                 ? Microsoft.AspNetCore.Identity.SignInResult.Success
                 : Microsoft.AspNetCore.Identity.SignInResult.Failed);
+
+        public override async Task SignInAsync(ApplicationUser user, bool isPersistent, string? authenticationMethod = null) =>
+            await authService.SignInAsync(new DefaultHttpContext(), IdentityConstants.ApplicationScheme, await CreateUserPrincipalAsync(user), null);
 
         public override async Task<ClaimsPrincipal> CreateUserPrincipalAsync(ApplicationUser user)
         {

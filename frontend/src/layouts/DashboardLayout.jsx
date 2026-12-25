@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -119,7 +119,7 @@ function SidebarIcon({ name }) {
 }
 
 export default function DashboardLayout({ mode = 'customer', children }) {
-  const { user, isAdmin, hasProviderProfile, setActiveMode, logout } = useAuth();
+  const { user, isAdmin, hasProviderProfile, activeMode, setActiveMode, logout } = useAuth();
   const { unreadNotifications, unreadMessages } = useRealtime();
   const location = useLocation();
   const navigate = useNavigate();
@@ -129,12 +129,23 @@ export default function DashboardLayout({ mode = 'customer', children }) {
 
   const isAdminLayout = mode === 'admin';
 
+  // Keep activeMode synchronized with explicit customer/provider layout routes
+  // so navigating directly to /provider/messages or refreshing preserves context.
+  useEffect(() => {
+    if (isAdminLayout) return;
+    if (mode === 'provider' && hasProviderProfile && activeMode !== 'provider') {
+      setActiveMode('provider');
+    } else if (mode === 'customer' && location.pathname.startsWith('/customer/') && activeMode !== 'customer') {
+      setActiveMode('customer');
+    }
+  }, [isAdminLayout, mode, hasProviderProfile, activeMode, setActiveMode, location.pathname]);
+
   const customerMenu = [
     { group: 'MENU', label: 'Dashboard', to: '/customer/dashboard', icon: 'dashboard' },
     { group: 'MENU', label: 'My requests', to: '/customer/requests', icon: 'requests' },
     { group: 'MENU', label: 'Jobs', to: '/customer/jobs', icon: 'jobs' },
-    { group: 'MENU', label: 'Messages', to: '/messages', icon: 'messages', badge: unreadMessages },
-    { group: 'MENU', label: 'Notifications', to: '/notifications', icon: 'notifications', badge: unreadNotifications },
+    { group: 'MENU', label: 'Messages', to: '/provider/messages', icon: 'messages', badge: unreadMessages },
+    { group: 'MENU', label: 'Notifications', to: '/provider/notifications', icon: 'notifications', badge: unreadNotifications },
     { group: 'GENERAL', label: 'Find a provider', to: '/search', icon: 'search' },
     { group: 'GENERAL', label: 'Join as a pro', to: '/provider/onboarding', icon: 'pro' },
     { group: 'GENERAL', label: 'Account & security', to: '/account/security', icon: 'pro' },
@@ -144,8 +155,8 @@ export default function DashboardLayout({ mode = 'customer', children }) {
     { group: 'MENU', label: 'Dashboard', to: '/provider/dashboard', icon: 'dashboard' },
     { group: 'MENU', label: 'Requests', to: '/provider/requests', icon: 'requests' },
     { group: 'MENU', label: 'Jobs', to: '/provider/jobs', icon: 'jobs' },
-    { group: 'MENU', label: 'Messages', to: '/messages', icon: 'messages', badge: unreadMessages },
-    { group: 'MENU', label: 'Notifications', to: '/notifications', icon: 'notifications', badge: unreadNotifications },
+    { group: 'MENU', label: 'Messages', to: '/provider/messages', icon: 'messages', badge: unreadMessages },
+    { group: 'MENU', label: 'Notifications', to: '/provider/notifications', icon: 'notifications', badge: unreadNotifications },
     { group: 'MENU', label: 'Availability', to: '/provider/availability', icon: 'calendar' },
     { group: 'MENU', label: 'Listings', to: '/provider/listings', icon: 'listings' },
     { group: 'MENU', label: 'Portfolio', to: '/provider/portfolio', icon: 'portfolio' },
@@ -270,7 +281,7 @@ export default function DashboardLayout({ mode = 'customer', children }) {
                   : 'Get matched with verified pros in minutes.'}
               </p>
               <Link
-                to={mode === 'provider' ? '/provider/services' : '/request/new'}
+                to={mode === 'provider' ? '/provider/listings' : '/request/new'}
                 className="av-btn av-btn-coral av-btn-press btn-sm w-100 justify-content-center"
                 style={{ fontSize: '0.78rem', padding: '0.4rem 0.75rem' }}
               >

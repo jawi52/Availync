@@ -3,11 +3,53 @@ import { Link, useSearchParams } from 'react-router-dom';
 import AvailyncMap from '../components/AvailyncMap.jsx';
 import StarRating from '../components/StarRating.jsx';
 import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
-import { findAreaCoordinates, findNearestCityArea, getAreasForCity, getCities } from '../data/pakistanLocations.js';
+import { findAreaCoordinates, findNearestCityArea } from '../data/pakistanLocations.js';
+import { usePakistanLocations } from '../utils/usePakistanLocations.js';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { aiApi } from '../services/aiApi.js';
 import { searchApi } from '../services/searchApi.js';
 import { getInitials, formatPkr } from '../utils/formatters.js';
+
+const SEARCH_CATEGORY_ALIASES = [
+  { tokens: ['ac', 'aircon', 'air conditioner', 'appliance', 'fridge', 'refrigerator', 'cooling'], match: 'ac' },
+  { tokens: ['electric', 'bijli', 'wiring', 'wire', 'switch', 'socket'], match: 'electric' },
+  { tokens: ['plumb', 'pipe', 'leak', 'tap', 'nal', 'geyser', 'drain'], match: 'plumb' },
+  { tokens: ['carpent', 'wood', 'furniture', 'door', 'cabinet'], match: 'carpent' },
+  { tokens: ['mechanic', 'car', 'auto', 'bike', 'engine', 'gari'], match: 'mechanic' },
+  { tokens: ['computer', 'laptop', 'pc', 'wifi', 'router', 'printer'], match: 'computer' },
+  { tokens: ['tutor', 'tuition', 'teacher', 'math', 'physics'], match: 'tutor' },
+  { tokens: ['design', 'logo', 'graphic', 'ui', 'ux'], match: 'design' },
+  { tokens: ['tile', 'marble', 'floor', 'grout'], match: 'tile' },
+  { tokens: ['paint', 'wall', 'rang', 'putty'], match: 'paint' },
+];
+
+function matchCategoryByQuery(catArr, rawQuery) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q || !Array.isArray(catArr) || catArr.length === 0) return null;
+
+  // 1. Exact case-insensitive match
+  const exact = catArr.find((c) => c.name.toLowerCase() === q);
+  if (exact) return exact;
+
+  // 2. Substring match
+  const substr = catArr.find(
+    (c) => c.name.toLowerCase().includes(q) || q.includes(c.name.toLowerCase())
+  );
+  if (substr) return substr;
+
+  // 3. Deterministic keyword alias match
+  const alias = SEARCH_CATEGORY_ALIASES.find((entry) =>
+    entry.tokens.some((tok) =>
+      new RegExp(`(^|[^a-z0-9])${tok}([^a-z0-9]|$)`).test(q) ||
+      (tok.length >= 4 && q.includes(tok))
+    )
+  );
+  if (alias) {
+    return catArr.find((c) => c.name.toLowerCase().includes(alias.match)) || null;
+  }
+
+  return null;
+}
 
 export default function SearchResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -44,8 +86,7 @@ export default function SearchResultsPage() {
   const [nlqMeta, setNlqMeta] = useState(null);
   const skipNextAutoSearchRef = useRef(false);
 
-  const cities = useMemo(() => getCities(), []);
-  const cityAreas = useMemo(() => getAreasForCity(selectedCity), [selectedCity]);
+  const { cities, areas: cityAreas } = usePakistanLocations(selectedCity, selectedArea);
 
   useEffect(() => {
     const q = searchParams.get('q');
@@ -58,7 +99,7 @@ export default function SearchResultsPage() {
         setCategoryId((prev) => {
           if (prev) return prev;
           if (q && catArr.length > 0) {
-            const match = catArr.find((c) => c.name.toLowerCase() === q.trim().toLowerCase());
+            const match = matchCategoryByQuery(catArr, q);
             if (match) return match.id;
           }
           return '';
@@ -75,14 +116,33 @@ export default function SearchResultsPage() {
       .catch(() => setSkills([]));
   }, [categoryId]);
 
-  const activeLocation = useMemo(() => {
-    if (customCoords) return customCoords;
+  const resolvedLocationFields = (() => {
+    if (customCoords) {
+      return { lat: customCoords.lat, lng: customCoords.lng, label: customCoords.label };
+    }
+    const mergedArea = cityAreas.find((a) => a.name.toLowerCase() === selectedArea.trim().toLowerCase());
+    if (mergedArea && mergedArea.latitude != null && mergedArea.longitude != null) {
+      return {
+        lat: Number(mergedArea.latitude),
+        lng: Number(mergedArea.longitude),
+        label: `${mergedArea.name}, ${selectedCity}`,
+      };
+    }
     const coords = findAreaCoordinates(selectedCity, selectedArea);
     if (coords) {
       return { lat: coords.latitude, lng: coords.longitude, label: coords.label };
     }
     return null;
-  }, [customCoords, selectedCity, selectedArea]);
+  })();
+
+  const activeLat = resolvedLocationFields?.lat ?? null;
+  const activeLng = resolvedLocationFields?.lng ?? null;
+  const activeLabel = resolvedLocationFields?.label ?? null;
+
+  const activeLocation = useMemo(() => {
+    if (activeLat == null || activeLng == null) return null;
+    return { lat: activeLat, lng: activeLng, label: activeLabel };
+  }, [activeLat, activeLng, activeLabel]);
 
   const buildQueryPayload = useCallback(() => {
     if (!categoryId || !activeLocation) return null;

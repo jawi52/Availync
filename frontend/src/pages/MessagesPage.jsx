@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useRealtime } from '../context/RealtimeContext.jsx';
@@ -10,6 +10,8 @@ export default function MessagesPage() {
   const { conversationId: paramConvId } = useParams();
   const activeConversationId = paramConvId ? Number(paramConvId) : null;
   const navigate = useNavigate();
+  const location = useLocation();
+  const messagesBasePath = location.pathname.startsWith('/provider/messages') ? '/provider/messages' : '/messages';
   const { user } = useAuth();
   const {
     subscribeMessages,
@@ -342,7 +344,7 @@ export default function MessagesPage() {
                   <button
                     key={c.conversationId}
                     type="button"
-                    onClick={() => navigate(`/messages/${c.conversationId}`)}
+                    onClick={() => navigate(`${messagesBasePath}/${c.conversationId}`)}
                     className="text-start border-0 rounded-3 p-3 w-100 d-flex align-items-start gap-3"
                     style={{
                       backgroundColor: isSelected ? 'var(--av-aubergine-soft)' : 'transparent',
@@ -445,7 +447,7 @@ export default function MessagesPage() {
               >
                 <div className="d-flex align-items-center gap-2 gap-md-3 min-w-0 flex-grow-1">
                   <Link
-                    to="/messages"
+                    to={messagesBasePath}
                     className="av-btn av-btn-outline py-1 px-2 d-lg-none flex-shrink-0"
                     style={{ fontSize: '0.8rem' }}
                   >

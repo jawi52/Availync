@@ -440,7 +440,7 @@ public sealed partial class NlpSearchService : INlpSearchService
         }
 
         // Date & Time (PKT)
-        var (reqDate, reqTime, startUtc, endUtc) = ExtractDateTimePkt(normalized);
+        var (reqDate, reqTime, startUtc, endUtc, needsTimeClarification, timeClarification) = ExtractDateTimePkt(normalized);
 
         // Location from known Pakistan tokens or defaults
         string? locText = null;
@@ -523,8 +523,8 @@ public sealed partial class NlpSearchService : INlpSearchService
             endUtc,
             minRating,
             confidence,
-            false,
-            null,
+            needsTimeClarification,
+            timeClarification,
             unresolved,
             minExp);
     }
@@ -691,7 +691,7 @@ public sealed partial class NlpSearchService : INlpSearchService
         }
     }
 
-    private static (string? ReqDate, string? ReqTime, DateTime? StartUtc, DateTime? EndUtc) ExtractDateTimePkt(string normalized)
+    private static (string? ReqDate, string? ReqTime, DateTime? StartUtc, DateTime? EndUtc, bool NeedsClarification, string? ClarificationQuestion) ExtractDateTimePkt(string normalized)
     {
         var nowPkt = DateTimeOffset.UtcNow.ToOffset(PktOffset);
         DateOnly? date = null;
@@ -703,31 +703,97 @@ public sealed partial class NlpSearchService : INlpSearchService
         else if (normalized.Contains("day after tomorrow") || ContainsWholeOrPrefix(normalized, "parso"))
             date = DateOnly.FromDateTime(nowPkt.DateTime.AddDays(2));
 
+        // Detect explicit day-period qualifiers (English + Roman Urdu spellings)
+        string? period = null;
+        if (ContainsWholeOrPrefix(normalized, "morning") || ContainsWholeOrPrefix(normalized, "subah") || ContainsWholeOrPrefix(normalized, "fajr"))
+            period = "morning";
+        else if (ContainsWholeOrPrefix(normalized, "afternoon") || ContainsWholeOrPrefix(normalized, "dopehar") || ContainsWholeOrPrefix(normalized, "dopahar") || ContainsWholeOrPrefix(normalized, "dophar"))
+            period = "afternoon";
+        else if (ContainsWholeOrPrefix(normalized, "evening") || ContainsWholeOrPrefix(normalized, "shaam") || ContainsWholeOrPrefix(normalized, "sham"))
+            period = "evening";
+        else if (ContainsWholeOrPrefix(normalized, "night") || ContainsWholeOrPrefix(normalized, "raat") || ContainsWholeOrPrefix(normalized, "rat"))
+            period = "night";
+
         TimeOnly? time = null;
-        if (ContainsWholeOrPrefix(normalized, "morning") || ContainsWholeOrPrefix(normalized, "subah"))
-            time = new TimeOnly(9, 0);
-        else if (ContainsWholeOrPrefix(normalized, "afternoon") || ContainsWholeOrPrefix(normalized, "dopehar"))
-            time = new TimeOnly(13, 0);
-        else if (ContainsWholeOrPrefix(normalized, "evening") || ContainsWholeOrPrefix(normalized, "shaam"))
-            time = new TimeOnly(17, 0);
-        else if (ContainsWholeOrPrefix(normalized, "night") || ContainsWholeOrPrefix(normalized, "raat"))
-            time = new TimeOnly(20, 0);
-        else
+        bool needsClarification = false;
+        string? clarificationQuestion = null;
+
+        var englishTimeMatch = ExplicitTimeRegex().Match(normalized);
+        var romanUrduTimeMatch = !englishTimeMatch.Success ? RomanUrduTimeRegex().Match(normalized) : Match.Empty;
+
+        if (englishTimeMatch.Success && int.TryParse(englishTimeMatch.Groups[1].Value, out var eHr))
         {
-            var tm = ExplicitTimeRegex().Match(normalized);
-            if (tm.Success && int.TryParse(tm.Groups[1].Value, out var hr))
+            var eMin = englishTimeMatch.Groups[2].Success && int.TryParse(englishTimeMatch.Groups[2].Value, out var em) ? em : 0;
+            var ampm = englishTimeMatch.Groups[3].Value.ToLowerInvariant();
+            if (eHr is < 1 or > 12 || eMin is < 0 or > 59)
             {
-                var min = tm.Groups[2].Success && int.TryParse(tm.Groups[2].Value, out var m) ? m : 0;
-                var ampm = tm.Groups[3].Value.ToLowerInvariant();
-                if (ampm == "pm" && hr < 12) hr += 12;
-                else if (ampm == "am" && hr == 12) hr = 0;
-                if (hr is >= 0 and <= 23 && min is >= 0 and <= 59)
-                    time = new TimeOnly(hr, min);
+                needsClarification = true;
+                clarificationQuestion = "That time does not look valid. Please enter a valid time such as 10:00 AM, 3:00 PM, subah 10 baje, or shaam 5 baje.";
             }
+            else
+            {
+                if (ampm == "pm" && eHr < 12) eHr += 12;
+                else if (ampm == "am" && eHr == 12) eHr = 0;
+                time = new TimeOnly(eHr, eMin);
+            }
+        }
+        else if (romanUrduTimeMatch.Success && int.TryParse(romanUrduTimeMatch.Groups[1].Value, out var rHr))
+        {
+            var rMin = romanUrduTimeMatch.Groups[2].Success && int.TryParse(romanUrduTimeMatch.Groups[2].Value, out var rm) ? rm : 0;
+            if (rHr is < 0 or > 23 || rMin is < 0 or > 59)
+            {
+                needsClarification = true;
+                clarificationQuestion = "That time does not look valid. Please enter a valid time such as 10:00 AM, 3:00 PM, subah 10 baje, or shaam 5 baje.";
+            }
+            else if (rHr == 0 || rHr >= 13)
+            {
+                // Unambiguous 24-hour clock value (e.g., 15 bje -> 15:00)
+                time = new TimeOnly(rHr, rMin);
+            }
+            else if (period is not null)
+            {
+                var resolvedHr = period switch
+                {
+                    "morning" => rHr == 12 ? 0 : rHr,
+                    "afternoon" => rHr == 12 ? 12 : rHr + 12,
+                    "evening" => rHr == 12 ? 12 : rHr + 12,
+                    "night" => rHr == 12 ? 0 : (rHr >= 6 ? rHr + 12 : rHr),
+                    _ => rHr
+                };
+                time = new TimeOnly(resolvedHr, rMin);
+            }
+            else
+            {
+                // Ambiguous 1-12 hour without AM/PM or period qualifier (e.g., "3 bje chahiye")
+                needsClarification = true;
+                clarificationQuestion = $"Did you mean {rHr}:{rMin:D2} AM or {rHr}:{rMin:D2} PM?";
+            }
+        }
+        else if (period is not null)
+        {
+            time = period switch
+            {
+                "morning" => new TimeOnly(9, 0),
+                "afternoon" => new TimeOnly(13, 0),
+                "evening" => new TimeOnly(17, 0),
+                "night" => new TimeOnly(20, 0),
+                _ => null
+            };
+        }
+
+        if (needsClarification)
+        {
+            return (
+                date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                null,
+                null,
+                null,
+                true,
+                clarificationQuestion);
         }
 
         if (date is null && time is null)
-            return (null, null, null, null);
+            return (null, null, null, null, false, null);
 
         var resolvedDate = date ?? DateOnly.FromDateTime(nowPkt.DateTime);
         var resolvedTime = time ?? new TimeOnly(10, 0);
@@ -740,7 +806,9 @@ public sealed partial class NlpSearchService : INlpSearchService
             resolvedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             resolvedTime.ToString("HH:mm", CultureInfo.InvariantCulture),
             startPkt.UtcDateTime,
-            startPkt.AddHours(2).UtcDateTime);
+            startPkt.AddHours(2).UtcDateTime,
+            false,
+            null);
     }
 
     private static object BuildSearchResponse(SearchSnapshot snapshot, SearchOutcome outcome)
@@ -841,4 +909,7 @@ public sealed partial class NlpSearchService : INlpSearchService
 
     [GeneratedRegex(@"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ExplicitTimeRegex();
+
+    [GeneratedRegex(@"\b(\d{1,2})(?::(\d{2}))?\s*(?:bje|baje|bajay|bajey|bjy)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex RomanUrduTimeRegex();
 }

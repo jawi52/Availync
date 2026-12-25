@@ -175,6 +175,80 @@ await using (var activationConnection = activationConnectionFactory.Create())
 
 app.UseForwardedHeaders();
 
+// Protect authentication endpoints from search-engine indexing and redirect www.<canonical>
+// requests cleanly to the canonical origin while preserving OAuth query parameters.
+var canonicalBaseUrl = app.Configuration["Frontend:BaseUrl"]?.TrimEnd('/');
+Uri.TryCreate(canonicalBaseUrl, UriKind.Absolute, out var canonicalUri);
+var canonicalApexHost = canonicalUri?.Host;
+var canonicalAllowedOrigins = app.Configuration.GetSection("Frontend:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+var canonicalHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+if (!string.IsNullOrWhiteSpace(canonicalApexHost) && !canonicalApexHost.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+    canonicalHosts.Add(canonicalApexHost);
+foreach (var origin in canonicalAllowedOrigins)
+{
+    if (Uri.TryCreate(origin, UriKind.Absolute, out var oUri) &&
+        !oUri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(oUri.Host, "localhost", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(oUri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase))
+    {
+        canonicalHosts.Add(oUri.Host);
+    }
+}
+
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path;
+    if (path.StartsWithSegments("/api/auth", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWithSegments("/api/admin/auth", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+    }
+
+    var host = context.Request.Host.Host;
+    if (host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) && host.Length > 4)
+    {
+        var apexHost = host[4..];
+        if (canonicalHosts.Contains(apexHost))
+        {
+            var queryString = context.Request.QueryString.Value ?? string.Empty;
+            if (context.Request.Query.ContainsKey("returnOrigin"))
+            {
+                var updated = new List<KeyValuePair<string, string?>>();
+                foreach (var kvp in context.Request.Query)
+                {
+                    if (string.Equals(kvp.Key, "returnOrigin", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var val = kvp.Value.ToString();
+                        if (Uri.TryCreate(val, UriKind.Absolute, out var retUri) &&
+                            string.Equals(retUri.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(retUri.GetLeftPart(UriPartial.Authority), val.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                        {
+                            val = $"{Uri.UriSchemeHttps}://{apexHost}";
+                        }
+                        updated.Add(new KeyValuePair<string, string?>(kvp.Key, val));
+                    }
+                    else
+                    {
+                        foreach (var v in kvp.Value)
+                            updated.Add(new KeyValuePair<string, string?>(kvp.Key, v));
+                    }
+                }
+                queryString = QueryString.Create(updated).Value ?? string.Empty;
+            }
+
+            var target = $"{Uri.UriSchemeHttps}://{apexHost}{context.Request.PathBase}{path}{queryString}";
+            var statusCode = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)
+                ? StatusCodes.Status301MovedPermanently
+                : StatusCodes.Status308PermanentRedirect;
+            context.Response.StatusCode = statusCode;
+            context.Response.Headers.Location = target;
+            return;
+        }
+    }
+
+    await next();
+});
+
 app.UseExceptionHandler(exceptionApp =>
 {
     exceptionApp.Run(async context =>

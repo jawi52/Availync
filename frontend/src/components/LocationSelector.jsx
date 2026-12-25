@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
-import { locationsApi } from '../services/locationsApi.js';
+import { findAreaCoordinates } from '../data/pakistanLocations.js';
+import { usePakistanLocations } from '../utils/usePakistanLocations.js';
 
 export default function LocationSelector({
   city = '',
@@ -12,85 +11,7 @@ export default function LocationSelector({
   disabled = false,
   compact = false,
 }) {
-  const staticCities = useMemo(() => getCities(), []);
-  const staticAreas = useMemo(() => getAreasForCity(city), [city]);
-
-  const [apiCities, setApiCities] = useState(null);
-  const [apiAreasState, setApiAreasState] = useState({ city: '', items: null });
-  const [loadingCities, setLoadingCities] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    locationsApi
-      .getCities()
-      .then((rows) => {
-        if (!active) return;
-        const names = Array.isArray(rows)
-          ? rows
-              .map((r) => (typeof r === 'string' ? r : r?.name))
-              .filter(Boolean)
-          : [];
-        setApiCities(names.length > 0 ? Array.from(new Set(names)).sort() : null);
-      })
-      .catch(() => {
-        if (active) setApiCities(null);
-      })
-      .finally(() => {
-        if (active) setLoadingCities(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!city) {
-      return undefined;
-    }
-
-    let active = true;
-    locationsApi
-      .getAreas(city)
-      .then((rows) => {
-        if (!active) return;
-        const mapped = Array.isArray(rows)
-          ? rows
-              .filter((r) => r?.name && r.latitude != null && r.longitude != null)
-              .map((r) => ({
-                name: r.name,
-                latitude: Number(r.latitude),
-                longitude: Number(r.longitude),
-              }))
-          : [];
-        setApiAreasState({ city, items: mapped.length > 0 ? mapped : null });
-      })
-      .catch(() => {
-        if (active) setApiAreasState({ city, items: null });
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [city]);
-
-  const apiAreas = apiAreasState.city === city ? apiAreasState.items : null;
-  const loadingAreas = Boolean(city) && apiAreasState.city !== city;
-
-  const cities = useMemo(() => {
-    const base = apiCities && apiCities.length > 0 ? apiCities : staticCities;
-    if (city && !base.includes(city)) {
-      return [city, ...base];
-    }
-    return base;
-  }, [apiCities, staticCities, city]);
-
-  const areas = useMemo(() => {
-    const base = apiAreas && apiAreas.length > 0 ? apiAreas : staticAreas;
-    if (area && !base.some((a) => a.name === area)) {
-      return [{ name: area, latitude: null, longitude: null }, ...base];
-    }
-    return base;
-  }, [apiAreas, staticAreas, area]);
+  const { cities, areas, loadingCities, loadingAreas } = usePakistanLocations(city, area);
 
   const handleCityChange = (e) => {
     const nextCity = e.target.value;

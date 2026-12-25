@@ -65,9 +65,9 @@ public sealed class SqlOtpStore : IOtpStore
             ORDER BY issued_at_utc DESC;
             """, new { Email = normalizedEmail, Purpose = purpose.ToString() }, tx, cancellationToken: ct));
 
-        if (existing is not null && existing.ExpiresAtUtc > now)
+        if (existing is not null && ToUtcOffset(existing.ExpiresAtUtc) > now)
         {
-            var elapsed = (now - existing.IssuedAtUtc).TotalSeconds;
+            var elapsed = (now - ToUtcOffset(existing.IssuedAtUtc)).TotalSeconds;
             if (elapsed < _cooldownSeconds)
             {
                 await tx.CommitAsync(ct);
@@ -134,7 +134,7 @@ public sealed class SqlOtpStore : IOtpStore
             return new OtpVerifyOutcome(false, "otp_invalid_or_expired", "Verification code is invalid or expired.");
         }
 
-        if (record.ExpiresAtUtc <= now)
+        if (ToUtcOffset(record.ExpiresAtUtc) <= now)
         {
             await conn.ExecuteAsync(new CommandDefinition("UPDATE dbo.AuthOtpCodes SET is_consumed=1 WHERE otp_id=@Id;",
                 new { record.OtpId }, tx, cancellationToken: ct));
@@ -189,6 +189,9 @@ public sealed class SqlOtpStore : IOtpStore
         return HMACSHA256.HashData(_pepper, combined);
     }
 
+    private static DateTimeOffset ToUtcOffset(DateTime value) =>
+        new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
+
     private sealed class OtpRow
     {
         public long OtpId { get; init; }
@@ -199,7 +202,7 @@ public sealed class SqlOtpStore : IOtpStore
         public string HashBase64 { get; init; } = "";
         public int FailedAttempts { get; init; }
         public bool IsConsumed { get; init; }
-        public DateTimeOffset IssuedAtUtc { get; init; }
-        public DateTimeOffset ExpiresAtUtc { get; init; }
+        public DateTime IssuedAtUtc { get; init; }
+        public DateTime ExpiresAtUtc { get; init; }
     }
 }

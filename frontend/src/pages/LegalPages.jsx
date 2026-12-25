@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useCookieConsent } from '../context/CookieConsentContext.jsx';
 
 const POLICIES = [
@@ -144,6 +144,7 @@ const POLICIES = [
 
 export default function LegalPages() {
   const { slug } = useParams();
+  const navigate = useNavigate();
   const { openPreferences } = useCookieConsent();
   const active = POLICIES.find((p) => p.slug === slug) || POLICIES[0];
 
@@ -153,21 +154,45 @@ export default function LegalPages() {
         <strong>Notice:</strong> These policy documents are structured drafts prepared for the Availync platform and require formal legal review prior to commercial public launch in Pakistan.
       </div>
 
-      <div className="row g-4">
-        <div className="col-lg-4">
+      <div className="row g-4 align-items-start">
+        <div className="col-12 d-lg-none">
           <div className="av-card p-3">
+            <label htmlFor="legal-policy-select" className="form-label small fw-bold mb-2">
+              Jump to policy
+            </label>
+            <select
+              id="legal-policy-select"
+              className="form-select av-select"
+              value={active.slug}
+              onChange={(e) => navigate(`/legal/${e.target.value}`)}
+            >
+              {POLICIES.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+            <button type="button" onClick={openPreferences} className="av-btn av-btn-outline btn-sm w-100 mt-3">
+              Manage cookie preferences
+            </button>
+          </div>
+        </div>
+
+        <div className="col-lg-4 d-none d-lg-block">
+          <div className="av-card p-3 position-sticky" style={{ top: '92px' }}>
             <h2 className="h6 fw-bold mb-3">Legal &amp; Policy Hub</h2>
-            <div className="d-flex flex-column gap-1">
+            <nav aria-label="Legal policies" className="d-flex flex-column gap-1">
               {POLICIES.map((p) => (
                 <Link
                   key={p.slug}
                   to={`/legal/${p.slug}`}
                   className={`av-sidebar-item text-decoration-none ${active.slug === p.slug ? 'active' : ''}`}
+                  style={{ whiteSpace: 'normal', lineHeight: 1.35 }}
                 >
                   {p.title}
                 </Link>
               ))}
-            </div>
+            </nav>
             <hr />
             <button type="button" onClick={openPreferences} className="av-btn av-btn-outline btn-sm w-100">
               Manage cookie preferences

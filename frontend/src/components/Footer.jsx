@@ -34,7 +34,6 @@ export default function Footer() {
               <li><Link to="/provider/onboarding" className="av-footer-link">Become a provider</Link></li>
               <li><Link to="/login" className="av-footer-link">Log in</Link></li>
               <li><Link to="/register" className="av-footer-link">Sign up</Link></li>
-              <li><Link to="/admin/login" className="av-footer-link">Admin Portal</Link></li>
             </ul>
           </div>
 

@@ -4,11 +4,20 @@ const BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export const CURRENT_TERMS_VERSION = '2026-12';
 
+function normalizeReturnOrigin(rawOrigin) {
+  const value = String(rawOrigin || window.location.origin).replace(/\/$/, '');
+  if (/^https?:\/\/www\.availync\.app$/i.test(value)) {
+    return 'https://availync.app';
+  }
+  return value;
+}
+
 export const authApi = {
   getMe: () => api.get('/api/auth/me'),
   googleSignIn: ({ acceptTerms = false, termsVersion = CURRENT_TERMS_VERSION, returnOrigin = window.location.origin } = {}) => {
+    const normalizedOrigin = normalizeReturnOrigin(returnOrigin);
     const params = new URLSearchParams({
-      returnOrigin,
+      returnOrigin: normalizedOrigin,
       acceptTerms: acceptTerms ? 'true' : 'false',
       termsVersion,
     });

@@ -2,9 +2,13 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo.jsx';
+import Footer from '../components/Footer.jsx';
+import AdminLoginPage from '../pages/AdminLoginPage.jsx';
 import { AuthProvider, useAuth } from '../context/AuthContext.jsx';
+import { CookieConsentProvider } from '../context/CookieConsentContext.jsx';
 import { findNearestCityArea } from '../data/pakistanLocations.js';
 import { api, clearCsrfToken } from '../services/apiClient.js';
+import { mergeAreaLists, mergeCityLists } from '../utils/usePakistanLocations.js';
 
 describe('Core Availync Repairs', () => {
   beforeEach(() => {
@@ -156,5 +160,83 @@ describe('Core Availync Repairs', () => {
       </MemoryRouter>
     );
     await waitFor(() => expect(screen.getByTestId('mode')).toHaveTextContent('customer'));
+  });
+
+  it('BrandLogo inverted does NOT apply invert filter to favicon symbol', () => {
+    const { container } = render(<BrandLogo inverted />);
+    const imgs = container.querySelectorAll('img');
+    expect(imgs[0].style.filter || '').toBe('');
+    expect(imgs[1].style.filter).toContain('invert(1)');
+  });
+
+  it('Footer does NOT expose a public Admin Portal link', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <CookieConsentProvider>
+          <Footer />
+        </CookieConsentProvider>
+      </MemoryRouter>
+    );
+    expect(screen.queryByRole('link', { name: /admin portal/i })).not.toBeInTheDocument();
+    expect(container.querySelector('a[href="/admin/login"]')).toBeNull();
+  });
+
+  it('mergeCityLists and mergeAreaLists combine API and static coverage without dropping static areas', () => {
+    const cities = mergeCityLists(['Lahore', 'Karachi'], ['Multan', 'lahore']);
+    expect(cities).toEqual(['Karachi', 'Lahore', 'Multan']);
+
+    const areas = mergeAreaLists(
+      [
+        { name: 'Gulberg', latitude: 31.518, longitude: 74.351 },
+        { name: 'Model Town', latitude: 31.4833, longitude: 74.3167 },
+      ],
+      [
+        { name: 'gulberg', latitude: 31.52, longitude: 74.36 },
+        { name: 'Bahria Town', latitude: 31.3686, longitude: 74.1819 },
+      ]
+    );
+    expect(areas.map((a) => a.name)).toEqual(['Bahria Town', 'Gulberg', 'Model Town']);
+    expect(areas.find((a) => a.name === 'Gulberg').latitude).toBe(31.52);
+  });
+
+  it('AdminLoginPage clarifies authenticator-app TOTP MFA is not sent by email', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (String(url).includes('/api/auth/me')) {
+          return new Response(null, { status: 401 });
+        }
+        if (String(url).includes('/api/auth/csrf')) {
+          return new Response(JSON.stringify({ requestToken: 'tok-admin' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (String(url).includes('/api/admin/auth/login')) {
+          return new Response(JSON.stringify({ status: 'mfa_required', mfaEnrolled: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(null, { status: 204 });
+      })
+    );
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <AdminLoginPage />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    fireEvent.change(await screen.findByLabelText(/administrator email/i), { target: { value: 'admin@availync.app' } });
+    fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'Secret#1234' } });
+    fireEvent.click(screen.getByRole('button', { name: /continue to mfa/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/not sent by email/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/authenticator app required/i)).toBeInTheDocument();
   });
 });

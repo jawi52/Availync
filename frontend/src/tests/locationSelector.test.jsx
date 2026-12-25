@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LocationSelector from '../components/LocationSelector.jsx';
 import { locationsApi } from '../services/locationsApi.js';
+import { resetLocationCacheForTests } from '../utils/usePakistanLocations.js';
 
 vi.mock('../services/locationsApi.js', () => ({
   locationsApi: {
@@ -13,6 +14,7 @@ vi.mock('../services/locationsApi.js', () => ({
 describe('LocationSelector', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetLocationCacheForTests();
   });
 
   it('loads cities and areas from locationsApi and emits coordinates on selection', async () => {

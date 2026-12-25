@@ -132,7 +132,7 @@ export default function AdminLoginPage() {
                 type="email"
                 required
                 className="av-input av-input-pill"
-                placeholder="admin@availync.com"
+                placeholder="admin@availync.app"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
@@ -202,6 +202,9 @@ export default function AdminLoginPage() {
 
         {step === 'mfa_verify' && (
           <form onSubmit={handleVerifyMfa} className="d-flex flex-column gap-3">
+            <div className="alert alert-info small mb-0">
+              <strong>Authenticator app required.</strong> Enter the 6-digit code from Google Authenticator, Microsoft Authenticator, or Authy (or switch to a saved recovery code). Admin MFA codes are <strong>not sent by email</strong>.
+            </div>
             {!useRecovery ? (
               <div>
                 <label htmlFor="admin-totp-code" className="form-label small fw-semibold">

@@ -93,7 +93,10 @@ export default function RouteSeoManager() {
     const description =
       matched?.description ||
       'Private Availync workspace for managing requests, offers, availability, jobs, notifications, or administration.';
-    const origin = window.location.origin;
+    const rawOrigin = window.location.origin;
+    const origin = /^https?:\/\/www\.availync\.app$/i.test(rawOrigin)
+      ? 'https://availync.app'
+      : rawOrigin;
     const canonicalUrl = `${origin}${pathname === '/' ? '' : pathname}`;
 
     document.title = title;

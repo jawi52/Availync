@@ -8,16 +8,18 @@ public sealed record EmailContent(string Subject, string HtmlBody, string TextBo
 /// <summary>
 /// Central responsive HTML + plain-text email design system for Availync transactional notifications and OTPs.
 /// Uses inline styles and table layout for consistent rendering across Gmail, Outlook, and mobile mail clients
-/// with zero reliance on localhost assets or fragile external images.
+/// with a publicly accessible HTTPS brand icon and readable text fallback for blocked images.
 /// </summary>
 public static class AvailyncEmailTemplates
 {
-    private const string BrandAubergine = "#3C1B43";
-    private const string BrandInk = "#1D1720";
-    private const string BrandMuted = "#5B5361";
-    private const string CanvasBg = "#F6F3EE";
-    private const string CardBorder = "#E6DFD6";
-    private const string OtpBoxBg = "#FAF7F2";
+    private const string BrandPrimary = "#1F4B3F";
+    private const string BrandAccent = "#5BBB7B";
+    private const string BrandInk = "#1D2421";
+    private const string BrandMuted = "#58635E";
+    private const string CanvasBg = "#F4F7F5";
+    private const string CardBorder = "#DDE5E0";
+    private const string OtpBoxBg = "#F2F7F4";
+    private const string LogoIconUrl = "https://availync.app/favicon.png";
 
     public static EmailContent BuildWelcomeEmail(string displayName, string appBaseUrl)
     {
@@ -309,7 +311,7 @@ public static class AvailyncEmailTemplates
                     <div style="font-size:11px;font-weight:700;letter-spacing:1.5px;color:{BrandMuted};text-transform:uppercase;margin-bottom:6px;">
                       One-Time Verification Code
                     </div>
-                    <div style="font-family:'Courier New',Courier,monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:{BrandAubergine};line-height:1.2;">
+                    <div style="font-family:'Courier New',Courier,monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:{BrandPrimary};line-height:1.2;">
                       {Encode(otpCode)}
                     </div>
                     {(otpExpiryMinutes.HasValue ? $"<div style=\"font-size:12px;color:{BrandMuted};margin-top:8px;\">Expires in {otpExpiryMinutes.Value} minutes · Single-use</div>" : string.Empty)}
@@ -323,7 +325,7 @@ public static class AvailyncEmailTemplates
             ? $"""
               <table role="presentation" cellpadding="0" cellspacing="0" style="margin:20px 0 8px;">
                 <tr>
-                  <td align="center" bgcolor="{BrandAubergine}" style="border-radius:999px;">
+                  <td align="center" bgcolor="{BrandPrimary}" style="border-radius:999px;">
                     <a href="{Encode(safeUrl)}" target="_blank" rel="noopener noreferrer"
                        style="display:inline-block;padding:12px 26px;font-size:14px;font-weight:700;color:#FFFFFF;text-decoration:none;">
                       {Encode(ctaLabel)}
@@ -354,14 +356,25 @@ public static class AvailyncEmailTemplates
       <td align="center">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;background-color:#FFFFFF;border:1px solid {CardBorder};border-radius:14px;overflow:hidden;">
           <tr>
-            <td style="background-color:{BrandAubergine};padding:22px 28px;">
-              <span style="font-size:20px;font-weight:800;letter-spacing:-0.4px;color:#FFFFFF;">Availync</span>
-              <span style="display:inline-block;margin-left:10px;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,0.16);color:#F6F3EE;font-size:11px;font-weight:600;vertical-align:middle;">Pakistan Services</span>
+            <td style="background-color:{BrandPrimary};padding:20px 28px;">
+              <table role="presentation" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="vertical-align:middle;padding-right:10px;">
+                    <img src="{LogoIconUrl}" width="32" height="32" alt="Availync" style="display:block;width:32px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,0.22);background-color:{BrandPrimary};" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <span style="font-size:20px;font-weight:800;letter-spacing:-0.4px;color:#FFFFFF;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">Availync</span>
+                  </td>
+                  <td style="vertical-align:middle;padding-left:10px;">
+                    <span style="display:inline-block;padding:3px 9px;border-radius:999px;background:rgba(91,187,123,0.22);border:1px solid {BrandAccent};color:#FFFFFF;font-size:11px;font-weight:600;">Pakistan Services</span>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
           <tr>
             <td style="padding:28px 28px 22px;font-size:15px;line-height:1.6;color:{BrandInk};">
-              <div style="font-size:11px;font-weight:700;letter-spacing:1.4px;color:{BrandAubergine};text-transform:uppercase;margin-bottom:6px;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:1.4px;color:{BrandPrimary};text-transform:uppercase;margin-bottom:6px;">
                 {Encode(eyebrow)}
               </div>
               <h1 style="margin:0 0 18px;font-size:22px;line-height:1.25;color:{BrandInk};font-weight:700;">
@@ -376,8 +389,8 @@ public static class AvailyncEmailTemplates
             </td>
           </tr>
           <tr>
-            <td style="background-color:#FAF7F2;padding:16px 28px;border-top:1px solid {CardBorder};font-size:12px;color:{BrandMuted};">
-              Sent by <strong>Availync</strong> · Support: <a href="mailto:support@availync.app" style="color:{BrandAubergine};text-decoration:none;font-weight:600;">support@availync.app</a>
+            <td style="background-color:#F2F7F4;padding:16px 28px;border-top:1px solid {CardBorder};font-size:12px;color:{BrandMuted};">
+              Sent by <strong>Availync</strong> · Support: <a href="mailto:support@availync.app" style="color:{BrandPrimary};text-decoration:none;font-weight:600;">support@availync.app</a>
             </td>
           </tr>
         </table>

@@ -2,14 +2,16 @@ import { expect, test } from '@playwright/test';
 
 const VIEWPORTS = [
   { width: 320, height: 640 },
-  { width: 360, height: 740 },
+  { width: 360, height: 800 },
   { width: 375, height: 812 },
   { width: 390, height: 844 },
   { width: 430, height: 932 },
   { width: 768, height: 1024 },
   { width: 1024, height: 768 },
   { width: 1280, height: 800 },
+  { width: 1366, height: 768 },
   { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
 ];
 
 test('Live repairs: BrandLogo, floating controls, 9-viewport responsiveness, GPS, and no-retry on invalid login', async ({
@@ -94,4 +96,58 @@ test('Live repairs: BrandLogo, floating controls, 9-viewport responsiveness, GPS
   await page.getByRole('button', { name: /^log in$/i }).click();
   await expect(page.getByRole('alert')).toBeVisible();
   expect(loginCalls).toBe(1);
+});
+
+test('Live repairs: no public admin link, ScrollToTop, Find vs Describe separation, area parity, and auth X-Robots-Tag', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Dismiss cookie banner if present so footer links are clickable
+  await page.goto('/', { waitUntil: 'networkidle' });
+  const cookieBtn = page.getByRole('dialog', { name: /cookie preferences/i }).getByRole('button').first();
+  if (await cookieBtn.isVisible().catch(() => false)) {
+    await cookieBtn.click();
+    await page.waitForTimeout(150);
+  }
+
+  // 7. Public footer has no Admin Portal link & ScrollToTop works from footer
+  await expect(page.locator('footer a[href="/admin/login"]')).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(250);
+  await page.locator('footer a[href="/legal/terms"]').click();
+  await page.waitForURL(/\/legal\/terms$/);
+  await page.waitForTimeout(250);
+  const termsScrollY = await page.evaluate(() => window.scrollY);
+  expect(termsScrollY).toBeLessThanOrEqual(5);
+
+  // 8. Find a service routes to ?q=... (no unnecessary NLP), Describe your problem routes to ?nlq=...
+  await page.goto('/', { waitUntil: 'networkidle' });
+  await page.locator('#hero-search').fill('Electrician near Johar Town');
+  await page.getByRole('button', { name: /search/i }).first().click();
+  await page.waitForURL(/\/search\?q=/);
+  expect(page.url()).toContain('/search?q=');
+
+  await page.goto('/', { waitUntil: 'networkidle' });
+  await page.getByRole('tab', { name: /describe your problem/i }).click();
+  await page.locator('#hero-describe').fill('AC kharab hai, shaam 5 baje technician chahiye');
+  await page.getByRole('button', { name: /find with ai/i }).click();
+  await page.waitForURL(/\/search\?nlq=/);
+  expect(page.url()).toContain('/search?nlq=');
+
+  // 9. Guided Request (/request/new) and /search expose matching area counts for Lahore
+  await page.goto('/request/new', { waitUntil: 'networkidle' });
+  await page.locator('select[aria-label="City"]').first().selectOption('Lahore');
+  await page.waitForTimeout(400);
+  const guidedAreaCount = await page.locator('select[aria-label="Area"] option').count();
+
+  await page.goto('/search', { waitUntil: 'networkidle' });
+  await page.locator('select[aria-label="City"]').first().selectOption('Lahore');
+  await page.waitForTimeout(400);
+  const searchAreaCount = await page.locator('select[aria-label="Area"] option').count();
+  expect(guidedAreaCount).toBe(searchAreaCount);
+
+  // 10. Auth endpoints emit X-Robots-Tag: noindex, nofollow
+  const csrfRes = await page.request.get('/api/auth/csrf');
+  expect(csrfRes.headers()['x-robots-tag']).toContain('noindex');
 });

@@ -151,7 +151,7 @@ jobs:
                 ASPNETCORE_URLS=http://+:8080 \
                 Frontend__BaseUrl=https://availync.app \
                 Frontend__AllowedOrigins__0=https://availync.app \
-                "AllowedHosts=availync.app;*.azurecontainerapps.io" \
+                "AllowedHosts=availync.app;www.availync.app;*.azurecontainerapps.io" \
                 Database__EnableStartupInitialization=false \
                 AdminSeed__EnableStartupProvisioning=false \
                 Email__Provider=Smtp \
@@ -218,7 +218,7 @@ jobs:
                 ASPNETCORE_URLS=http://+:8080 \
                 Frontend__BaseUrl=https://availync.app \
                 Frontend__AllowedOrigins__0=https://availync.app \
-                "AllowedHosts=availync.app;*.azurecontainerapps.io" \
+                "AllowedHosts=availync.app;www.availync.app;*.azurecontainerapps.io" \
                 Database__EnableStartupInitialization=false \
                 AdminSeed__EnableStartupProvisioning=false \
                 Email__Provider=Smtp \
