@@ -262,7 +262,7 @@ describe('Core Availync Repairs', () => {
   it('AdminLoginPage renders QR code enrollment screen with manual key and account email', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url) => {
+      vi.fn(async (url, opts) => {
         if (String(url).includes('/api/auth/me')) {
           return new Response(null, { status: 401 });
         }
@@ -279,13 +279,20 @@ describe('Core Availync Repairs', () => {
           });
         }
         if (String(url).includes('/api/admin/auth/mfa/setup')) {
+          const parsedBody = opts?.body ? JSON.parse(opts.body) : {};
+          if (!parsedBody.setupToken) {
+            return new Response(
+              JSON.stringify({ error: 'setup_token_required' }),
+              { status: 401, headers: { 'content-type': 'application/json' } }
+            );
+          }
           return new Response(
             JSON.stringify({
               accountEmail: 'uzairumar.1029@gmail.com',
               issuer: 'Availync',
               sharedKey: 'jbsw y3dp ehpk 3pxp',
               authenticatorUri: 'otpauth://totp/Availync:uzairumar.1029%40gmail.com?secret=JBSWY3DPEHPK3PXP&issuer=Availync&algorithm=SHA1&digits=6&period=30',
-              qrCodeDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+              qrCodeDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
             }),
             { status: 200, headers: { 'content-type': 'application/json' } }
           );
@@ -307,9 +314,10 @@ describe('Core Availync Repairs', () => {
     fireEvent.click(screen.getByRole('button', { name: /continue to mfa/i }));
 
     expect(await screen.findByText(/secure your administrator account/i)).toBeInTheDocument();
-    expect(screen.getByAltText(/scan this qr code/i)).toHaveAttribute('src', 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=');
+    expect(screen.getByAltText(/scan this qr code/i)).toHaveAttribute('src', 'data:image/png;base64,iVBORw0KGgo=');
     expect(screen.getByText('uzairumar.1029@gmail.com')).toBeInTheDocument();
     expect(screen.getByText('jbsw y3dp ehpk 3pxp')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /show qr code again/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /verify and continue/i })).toBeDisabled();
   });
 

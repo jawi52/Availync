@@ -214,7 +214,7 @@ public sealed class AuthAndAdminSecurityTests
         Assert.Contains("algorithm=SHA1", uri);
         Assert.Contains("digits=6", uri);
         Assert.Contains("period=30", uri);
-        Assert.StartsWith("data:image/svg+xml;base64,", qrDataUrl);
+        Assert.StartsWith("data:image/png;base64,", qrDataUrl);
         Assert.Equal("Availync", ExtractStringProperty(setupOk.Value!, "issuer"));
         Assert.Equal("admin@availync.pk", ExtractStringProperty(setupOk.Value!, "accountEmail"));
         Assert.False(string.IsNullOrWhiteSpace(sharedKey));

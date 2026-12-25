@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ErrorBanner } from '../components/StateBanner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -13,6 +13,10 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState('');
   const [setupToken, setSetupToken] = useState('');
   const [mfaSetupInfo, setMfaSetupInfo] = useState(null);
+  const [qrImageError, setQrImageError] = useState(false);
+  const [qrReloadMessage, setQrReloadMessage] = useState('');
+  const [qrReloading, setQrReloading] = useState(false);
+  const [setupExpired, setSetupExpired] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [useRecovery, setUseRecovery] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState('');
@@ -22,6 +26,61 @@ export default function AdminLoginPage() {
   const [copiedCodes, setCopiedCodes] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  // Restore an active MFA enrollment screen across page refresh using the HttpOnly setup cookie.
+  // Never stores TOTP secrets or setup tokens in localStorage or sessionStorage.
+  useEffect(() => {
+    if (isAuthenticated && isAdmin) return undefined;
+    let cancelled = false;
+    authApi
+      .adminMfaSetup()
+      .then((setup) => {
+        if (cancelled || !setup?.qrCodeDataUrl) return;
+        if (setup.setupToken) setSetupToken(setup.setupToken);
+        setMfaSetupInfo(setup);
+        setQrImageError(false);
+        setSetupExpired(false);
+        setStep('mfa_setup');
+      })
+      .catch(() => {
+        // No active enrollment cookie — stay on credentials step silently.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, isAdmin]);
+
+  const handleRestartEnrollment = () => {
+    setStep('credentials');
+    setSetupToken('');
+    setMfaSetupInfo(null);
+    setQrImageError(false);
+    setQrReloadMessage('');
+    setSetupExpired(false);
+    setTotpCode('');
+    setError(null);
+  };
+
+  const handleShowQrAgain = async () => {
+    setError(null);
+    setQrReloadMessage('');
+    setQrReloading(true);
+    try {
+      const setup = await authApi.adminMfaSetup(setupToken || undefined);
+      if (setup?.setupToken) setSetupToken(setup.setupToken);
+      setMfaSetupInfo(setup);
+      setQrImageError(false);
+      setSetupExpired(false);
+      setQrReloadMessage('QR code reloaded using your current setup key.');
+    } catch (err) {
+      if (err?.status === 401 || err?.data?.error === 'setup_token_expired') {
+        setSetupExpired(true);
+      }
+      setError(err);
+    } finally {
+      setQrReloading(false);
+    }
+  };
 
   const handleCopyText = async (text, onDone) => {
     try {
@@ -54,9 +113,13 @@ export default function AdminLoginPage() {
     try {
       const res = await authApi.adminLogin({ email: email.trim(), password });
       if (res?.status === 'mfa_setup_required') {
-        const token = res.setupToken;
+        const token = res.setupToken || '';
         setSetupToken(token);
-        const setup = await authApi.adminMfaSetup(token);
+        setSetupExpired(false);
+        setQrImageError(false);
+        setQrReloadMessage('');
+        const setup = await authApi.adminMfaSetup(token || undefined);
+        if (setup?.setupToken) setSetupToken(setup.setupToken);
         setMfaSetupInfo(setup);
         setStep('mfa_setup');
       } else if (res?.status === 'mfa_required') {
@@ -74,17 +137,22 @@ export default function AdminLoginPage() {
   const handleConfirmSetup = async (e) => {
     e.preventDefault();
     setError(null);
+    setQrReloadMessage('');
     setLoading(true);
     try {
       const res = await authApi.adminMfaConfirm({
         code: totpCode.trim(),
-        setupToken,
+        setupToken: setupToken || undefined,
       });
       setRecoveryCodes(res?.recoveryCodes || []);
+      setSetupToken('');
       setTotpCode('');
       await refreshUser();
       setStep('recovery_codes');
     } catch (err) {
+      if (err?.status === 401 || err?.data?.error === 'setup_token_expired') {
+        setSetupExpired(true);
+      }
       setError(err);
     } finally {
       setLoading(false);
@@ -188,29 +256,52 @@ export default function AdminLoginPage() {
         {step === 'mfa_setup' && mfaSetupInfo && (
           <form onSubmit={handleConfirmSetup} className="d-flex flex-column gap-3">
             <div className="alert alert-info small mb-0">
-              <strong>Step 1:</strong> Open <strong>Google Authenticator</strong>, <strong>Microsoft Authenticator</strong>, or <strong>2FAS</strong> and scan the QR code below. Codes are generated locally in the app (not sent by email).
+              <strong>Step 1:</strong> Open Google Authenticator &rarr; Add account &rarr; Scan QR code. (Also works with Microsoft Authenticator or 2FAS. Codes are generated locally in the app, not sent by email.)
             </div>
 
-            {mfaSetupInfo.qrCodeDataUrl && (
-              <div className="text-center p-3 rounded-3 border bg-white">
+            <div className="text-center p-3 rounded-3 border bg-white">
+              {mfaSetupInfo.qrCodeDataUrl && !qrImageError ? (
                 <img
+                  data-testid="admin-mfa-qr-image"
                   src={mfaSetupInfo.qrCodeDataUrl}
-                  alt="Scan this QR code with your authenticator app"
-                  width={210}
-                  height={210}
-                  className="img-fluid d-block mx-auto"
-                  style={{ maxWidth: 210, height: 'auto' }}
+                  alt="Scan this QR code with Google Authenticator"
+                  width={240}
+                  height={240}
+                  className="img-fluid d-block mx-auto bg-white"
+                  style={{ width: '100%', maxWidth: 240, height: 'auto', imageRendering: 'pixelated' }}
+                  onLoad={() => setQrImageError(false)}
+                  onError={() => setQrImageError(true)}
                 />
-                <div className="small text-muted mt-2">
-                  Issuer: <strong className="text-dark">{mfaSetupInfo.issuer || 'Availync'}</strong>
-                  {mfaSetupInfo.accountEmail ? (
-                    <>
-                      {' · '}Account: <strong className="text-dark text-break">{mfaSetupInfo.accountEmail}</strong>
-                    </>
-                  ) : null}
+              ) : (
+                <div className="alert alert-warning small mb-0" role="alert" data-testid="admin-mfa-qr-fallback">
+                  The QR code image could not be displayed. Click <strong>Show QR Code Again</strong> below, or enter the manual setup key in your authenticator app.
                 </div>
+              )}
+              <div className="small text-muted mt-2">
+                Issuer: <strong className="text-dark">{mfaSetupInfo.issuer || 'Availync'}</strong>
+                {mfaSetupInfo.accountEmail ? (
+                  <>
+                    {' · '}Account: <strong className="text-dark text-break">{mfaSetupInfo.accountEmail}</strong>
+                  </>
+                ) : null}
               </div>
-            )}
+              <div className="mt-3 d-flex justify-content-center">
+                <button
+                  type="button"
+                  data-testid="show-qr-again-btn"
+                  disabled={qrReloading}
+                  onClick={handleShowQrAgain}
+                  className="av-btn av-btn-outline btn-sm px-3"
+                >
+                  {qrReloading ? 'Reloading QR...' : 'Show QR Code Again'}
+                </button>
+              </div>
+              {qrReloadMessage && (
+                <div className="small text-success mt-2" role="status" data-testid="show-qr-again-status">
+                  {qrReloadMessage}
+                </div>
+              )}
+            </div>
 
             <div className="p-3 rounded-3 border bg-light small">
               <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
@@ -224,7 +315,11 @@ export default function AdminLoginPage() {
                   {copiedKey ? 'Copied!' : 'Copy key'}
                 </button>
               </div>
-              <code className="fw-bold text-dark d-block fs-6" style={{ wordBreak: 'break-all', letterSpacing: '0.06em' }}>
+              <code
+                data-testid="admin-mfa-manual-key"
+                className="fw-bold text-dark d-block fs-6"
+                style={{ wordBreak: 'break-all', letterSpacing: '0.06em' }}
+              >
                 {mfaSetupInfo.sharedKey}
               </code>
             </div>
@@ -250,9 +345,20 @@ export default function AdminLoginPage() {
 
             <ErrorBanner error={error} />
 
+            {setupExpired ? (
+              <button
+                type="button"
+                data-testid="admin-mfa-restart-btn"
+                onClick={handleRestartEnrollment}
+                className="av-btn av-btn-outline av-btn-press w-100"
+              >
+                Sign in again
+              </button>
+            ) : null}
+
             <button
               type="submit"
-              disabled={loading || totpCode.length !== 6}
+              disabled={loading || setupExpired || totpCode.length !== 6}
               className="av-btn av-btn-aubergine av-btn-press w-100"
             >
               {loading ? 'Verifying code...' : 'Verify and Continue'}

@@ -69,7 +69,7 @@ export const authApi = {
     clearCsrfToken();
     return res;
   },
-  adminMfaSetup: (setupToken) => api.post('/api/admin/auth/mfa/setup', { setupToken }),
+  adminMfaSetup: (setupToken) => api.post('/api/admin/auth/mfa/setup', setupToken ? { setupToken } : {}),
   adminMfaConfirm: async (payload) => {
     const res = await api.post('/api/admin/auth/mfa/confirm', payload);
     clearCsrfToken();

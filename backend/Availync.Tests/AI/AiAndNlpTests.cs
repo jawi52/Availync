@@ -142,7 +142,7 @@ public sealed class AiAndNlpTests
             Task.FromResult(new PagedResult<RequestSummaryDto>(Array.Empty<RequestSummaryDto>(), 0, page, pageSize));
         public Task<PagedResult<RequestSummaryDto>> GetProviderInboxAsync(int providerUserId, int page = 1, int pageSize = 20, CancellationToken ct = default) =>
             Task.FromResult(new PagedResult<RequestSummaryDto>(Array.Empty<RequestSummaryDto>(), 0, page, pageSize));
-        public Task<PagedResult<JobListItemDto>> GetMyJobsAsync(int userId, JobStatus? status = null, int page = 1, int pageSize = 20, CancellationToken ct = default) =>
+        public Task<PagedResult<JobListItemDto>> GetMyJobsAsync(int userId, JobStatus? status = null, int page = 1, int pageSize = 20, string? role = null, CancellationToken ct = default) =>
             Task.FromResult(new PagedResult<JobListItemDto>(Array.Empty<JobListItemDto>(), 0, page, pageSize));
         public Task<ProviderDashboardStatsDto> GetProviderDashboardAsync(int providerUserId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<CustomerDashboardStatsDto> GetCustomerDashboardAsync(int customerUserId, CancellationToken ct = default) => throw new NotImplementedException();

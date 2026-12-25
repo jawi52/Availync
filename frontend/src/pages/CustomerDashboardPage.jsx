@@ -39,19 +39,30 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
   const [jobFilter, setJobFilter] = useState(initialTab === 'jobs' ? 'all' : 'all');
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState(null);
 
+  const currentUserId = user?.id != null ? Number(user.id) : null;
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setSummary(null);
+    setRequests([]);
+    setJobs([]);
+    setSelectedRequest(null);
     try {
       const [dash, reqs, jobList] = await Promise.all([
         marketplaceApi.getCustomerDashboard(),
         marketplaceApi.getMyRequests(1, 100),
-        marketplaceApi.getMyJobs(1, 100),
+        marketplaceApi.getMyJobs(1, 100, '', 'customer'),
       ]);
       setSummary(dash);
       const reqItems = reqs?.items || [];
       setRequests(reqItems);
-      setJobs(jobList?.items || []);
+      const rawJobs = jobList?.items || [];
+      const customerOnlyJobs =
+        currentUserId == null
+          ? rawJobs
+          : rawJobs.filter((j) => Number(j.customerUserId) === currentUserId);
+      setJobs(customerOnlyJobs);
 
       if (reqItems.length > 0) {
         const firstId = reqItems[0].requestId || reqItems[0].id;
@@ -65,7 +76,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -176,8 +187,11 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
   const offers = selectedRequest?.offers || [];
 
   const totalSpent = useMemo(
-    () => completedJobs.reduce((acc, j) => acc + (Number(j.agreedPrice) || 0), 0),
-    [completedJobs]
+    () =>
+      summary && typeof summary.totalSpentPkr === 'number'
+        ? summary.totalSpentPkr
+        : completedJobs.reduce((acc, j) => acc + (Number(j.agreedPrice) || 0), 0),
+    [summary, completedJobs]
   );
 
   // 8-month pill bar series (clean Donezo proportions)

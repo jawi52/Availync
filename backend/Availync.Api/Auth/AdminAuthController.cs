@@ -20,6 +20,8 @@ public sealed class AdminAuthController(
     IDataProtectionProvider dataProtection,
     IAdminAuditService auditService) : ControllerBase
 {
+    private const string MfaSetupCookieName = "availync.admin.mfa.setup";
+
     private readonly ITimeLimitedDataProtector _setupProtector =
         dataProtection.CreateProtector(AuthConstants.MfaSetupPurpose).ToTimeLimitedDataProtector();
 
@@ -56,6 +58,8 @@ public sealed class AdminAuthController(
         {
             var setupPayload = $"{user.Id}|{user.SecurityStamp}";
             var setupToken = _setupProtector.Protect(setupPayload, TimeSpan.FromMinutes(10));
+            SetMfaSetupCookie(setupToken);
+            SetNoCacheHeaders();
             return Ok(new
             {
                 status = "mfa_setup_required",
@@ -64,6 +68,8 @@ public sealed class AdminAuthController(
                 message = "Mandatory authenticator-app TOTP MFA enrollment is required before accessing the admin dashboard. Codes are generated in an authenticator app, not sent by email."
             });
         }
+
+        ClearMfaSetupCookie();
 
         // Issue pending 2FA cookie so user must complete TOTP or recovery code verification.
         var twoFactorIdentity = new ClaimsIdentity(IdentityConstants.TwoFactorUserIdScheme);
@@ -87,23 +93,44 @@ public sealed class AdminAuthController(
     {
         SetNoCacheHeaders();
 
-        var user = await ResolveUserFromSetupTokenOrAdminSessionAsync(request?.SetupToken);
+        var (user, expiredOrInvalid) = await ResolveSetupTokenAsync(request?.SetupToken);
+        if (expiredOrInvalid)
+        {
+            ClearMfaSetupCookie();
+            return Unauthorized(new
+            {
+                error = "setup_token_expired",
+                message = "Your enrollment session expired or is no longer valid. Please sign in again with your email and password."
+            });
+        }
         if (user is null)
-            return Unauthorized(new { error = "Valid administrator authentication or setup token is required." });
+        {
+            return Unauthorized(new
+            {
+                error = "setup_token_required",
+                message = "Valid administrator authentication or setup token is required."
+            });
+        }
 
         // Preserve any existing valid authenticator key so we never unnecessarily rotate keys.
+        string? refreshedSetupToken = null;
         var key = await users.GetAuthenticatorKeyAsync(user);
         if (string.IsNullOrWhiteSpace(key))
         {
             await users.ResetAuthenticatorKeyAsync(user);
             key = await users.GetAuthenticatorKeyAsync(user);
+            // ResetAuthenticatorKeyAsync rotates user.SecurityStamp inside ASP.NET Core Identity.
+            // Re-issue the short-lived setup token and HttpOnly cookie with the new SecurityStamp
+            // so "Show QR Code Again", page refresh, and ConfirmMfaSetup all remain valid.
+            refreshedSetupToken = _setupProtector.Protect($"{user.Id}|{user.SecurityStamp}", TimeSpan.FromMinutes(10));
+            SetMfaSetupCookie(refreshedSetupToken);
         }
 
         var normalizedSecret = key!.Replace(" ", string.Empty).ToUpperInvariant();
         var formattedKey = FormatKey(normalizedSecret);
         var email = user.Email ?? user.UserName ?? $"admin-{user.Id}";
         var uri = BuildTotpProvisioningUri(email, normalizedSecret);
-        var qrCodeDataUrl = GenerateQrCodeSvgDataUrl(uri);
+        var qrCodeDataUrl = GenerateQrCodePngDataUrl(uri);
 
         return Ok(new
         {
@@ -111,7 +138,8 @@ public sealed class AdminAuthController(
             issuer = "Availync",
             sharedKey = formattedKey,
             authenticatorUri = uri,
-            qrCodeDataUrl
+            qrCodeDataUrl,
+            setupToken = refreshedSetupToken
         });
     }
 
@@ -124,9 +152,24 @@ public sealed class AdminAuthController(
         if (request is null || string.IsNullOrWhiteSpace(request.Code))
             return BadRequest(new { error = "Verification code is required." });
 
-        var user = await ResolveUserFromSetupTokenOrAdminSessionAsync(request.SetupToken);
+        var (user, expiredOrInvalid) = await ResolveSetupTokenAsync(request.SetupToken);
+        if (expiredOrInvalid)
+        {
+            ClearMfaSetupCookie();
+            return Unauthorized(new
+            {
+                error = "setup_token_expired",
+                message = "Your enrollment session expired or is no longer valid. Please sign in again with your email and password."
+            });
+        }
         if (user is null)
-            return Unauthorized(new { error = "Valid administrator authentication or setup token is required." });
+        {
+            return Unauthorized(new
+            {
+                error = "setup_token_required",
+                message = "Valid administrator authentication or setup token is required."
+            });
+        }
 
         var cleanCode = request.Code.Replace(" ", string.Empty).Replace("-", string.Empty);
         var valid = await users.VerifyTwoFactorTokenAsync(
@@ -147,6 +190,7 @@ public sealed class AdminAuthController(
         var recoveryCodes = (await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 10))?.ToArray()
             ?? Array.Empty<string>();
 
+        ClearMfaSetupCookie();
         await SignInAdminWithMfaClaimAsync(user, isPersistent: false);
         await auditService.LogAsync(user.Id, "AdminMfaEnrolled", "User", user.Id,
             "Administrator enrolled TOTP MFA and completed sign-in.", ct);
@@ -220,6 +264,7 @@ public sealed class AdminAuthController(
 
         var setupPayload = $"{user.Id}|{user.SecurityStamp}";
         var setupToken = _setupProtector.Protect(setupPayload, TimeSpan.FromMinutes(10));
+        SetMfaSetupCookie(setupToken);
         await auditService.LogAsync(user.Id, "AdminMfaReenrollStarted", "User", user.Id,
             "MFA-verified administrator initiated secure authenticator re-enrollment.", ct);
 
@@ -299,13 +344,17 @@ public sealed class AdminAuthController(
             new AuthenticationProperties { IsPersistent = isPersistent });
     }
 
-    private async Task<ApplicationUser?> ResolveUserFromSetupTokenOrAdminSessionAsync(string? setupToken)
+    private async Task<(ApplicationUser? User, bool ExpiredOrInvalid)> ResolveSetupTokenAsync(string? bodySetupToken)
     {
-        if (!string.IsNullOrWhiteSpace(setupToken))
+        var candidateToken = !string.IsNullOrWhiteSpace(bodySetupToken)
+            ? bodySetupToken
+            : Request?.Cookies?[MfaSetupCookieName];
+
+        if (!string.IsNullOrWhiteSpace(candidateToken))
         {
             try
             {
-                var raw = _setupProtector.Unprotect(setupToken);
+                var raw = _setupProtector.Unprotect(candidateToken);
                 var parts = raw.Split('|', 2);
                 if (parts.Length == 2 && int.TryParse(parts[0], out int uid))
                 {
@@ -315,14 +364,16 @@ public sealed class AdminAuthController(
                         string.Equals(u.SecurityStamp, parts[1], StringComparison.Ordinal) &&
                         await users.IsInRoleAsync(u, "Admin"))
                     {
-                        return u;
+                        return (u, false);
                     }
                 }
             }
             catch
             {
-                return null;
+                return (null, true);
             }
+
+            return (null, true);
         }
 
         if (User.Identity?.IsAuthenticated == true &&
@@ -332,10 +383,37 @@ public sealed class AdminAuthController(
             if (u is { IsActive: true, EmailConfirmed: true } &&
                 !await users.GetTwoFactorEnabledAsync(u) &&
                 await users.IsInRoleAsync(u, "Admin"))
-                return u;
+                return (u, false);
         }
 
-        return null;
+        return (null, false);
+    }
+
+    private void SetMfaSetupCookie(string setupToken)
+    {
+        if (Response?.Cookies is null) return;
+        Response.Cookies.Append(MfaSetupCookieName, setupToken, new CookieOptions
+        {
+            HttpOnly = true,
+            IsEssential = true,
+            Secure = Request?.IsHttps ?? true,
+            SameSite = SameSiteMode.Lax,
+            Path = "/api/admin/auth",
+            Expires = DateTimeOffset.UtcNow.AddMinutes(10)
+        });
+    }
+
+    private void ClearMfaSetupCookie()
+    {
+        if (Response?.Cookies is null) return;
+        Response.Cookies.Delete(MfaSetupCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            IsEssential = true,
+            Secure = Request?.IsHttps ?? true,
+            SameSite = SameSiteMode.Lax,
+            Path = "/api/admin/auth"
+        });
     }
 
     private static string FormatKey(string unformattedKey)
@@ -384,14 +462,17 @@ public sealed class AdminAuthController(
         return $"otpauth://totp/{label}?secret={base32Secret}&issuer=Availync&algorithm=SHA1&digits=6&period=30";
     }
 
-    private static string GenerateQrCodeSvgDataUrl(string provisioningUri)
+    private static string GenerateQrCodePngDataUrl(string provisioningUri)
     {
         using var generator = new QRCodeGenerator();
         using var qrData = generator.CreateQrCode(provisioningUri, QRCodeGenerator.ECCLevel.M);
-        var svgQr = new SvgQRCode(qrData);
-        var svg = svgQr.GetGraphic(pixelsPerModule: 6, darkColorHex: "#132E26", lightColorHex: "#FFFFFF", drawQuietZones: true);
-        var base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(svg));
-        return $"data:image/svg+xml;base64,{base64}";
+        var pngQr = new PngByteQRCode(qrData);
+        var pngBytes = pngQr.GetGraphic(
+            pixelsPerModule: 10,
+            darkColorRgba: [0x13, 0x2E, 0x26, 0xFF],
+            lightColorRgba: [0xFF, 0xFF, 0xFF, 0xFF],
+            drawQuietZones: true);
+        return $"data:image/png;base64,{Convert.ToBase64String(pngBytes)}";
     }
 
     public sealed record AdminLoginRequest(string Email, string Password);

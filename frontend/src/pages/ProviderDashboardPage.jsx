@@ -49,9 +49,16 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const [directionsLoadingId, setDirectionsLoadingId] = useState(null);
   const [jobFilter, setJobFilter] = useState('all');
 
+  const currentUserId = user?.id != null ? Number(user.id) : null;
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setSummary(null);
+    setProfile(null);
+    setRules([]);
+    setInbox([]);
+    setJobs([]);
     try {
       const prof = await providersApi.getMyProfile().catch((err) => {
         if (err?.status === 404) return null;
@@ -64,10 +71,15 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
 
       const [ruleList, jobList] = await Promise.all([
         prof ? availabilityApi.getRules() : Promise.resolve([]),
-        marketplaceApi.getMyJobs(1, 50),
+        marketplaceApi.getMyJobs(1, 50, '', 'provider'),
       ]);
       setRules(Array.isArray(ruleList) ? ruleList : []);
-      setJobs(jobList?.items || []);
+      const rawJobs = jobList?.items || [];
+      const providerOnlyJobs =
+        currentUserId == null
+          ? rawJobs
+          : rawJobs.filter((j) => Number(j.providerUserId) === currentUserId);
+      setJobs(providerOnlyJobs);
 
       if (!draft) {
         const [dash, reqInbox] = await Promise.all([
@@ -85,7 +97,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     const id = setTimeout(() => {

@@ -13,9 +13,10 @@ export const marketplaceApi = {
   rejectOffer: (offerId) => api.post(`/api/offers/${offerId}/reject`, {}),
   withdrawOffer: (offerId) => api.post(`/api/offers/${offerId}/withdraw`, {}),
 
-  getMyJobs: (page = 1, pageSize = 20, status = '') => {
+  getMyJobs: (page = 1, pageSize = 20, status = '', role = '') => {
     const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
     if (status) params.set('status', status);
+    if (role) params.set('role', role);
     return api.get(`/api/jobs/my-jobs?${params.toString()}`);
   },
   startJob: (id) => api.post(`/api/jobs/${id}/start`, {}),

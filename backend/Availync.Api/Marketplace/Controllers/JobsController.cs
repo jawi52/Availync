@@ -38,14 +38,30 @@ public class JobsController : ControllerBase
         [FromQuery] JobStatus? status = null,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] string? role = null,
         CancellationToken ct = default)
     {
+        string? normalizedRole = null;
+        if (!string.IsNullOrWhiteSpace(role))
+        {
+            normalizedRole = role.Trim().ToLowerInvariant();
+            if (normalizedRole is not ("customer" or "provider"))
+            {
+                return BadRequest(new
+                {
+                    error = "ValidationError",
+                    message = "Invalid role filter. Allowed values are 'customer' or 'provider'."
+                });
+            }
+        }
+
         int userId = _currentUser.RequireUserId();
         var result = await _repository.GetMyJobsAsync(
             userId,
             status,
             page,
             pageSize,
+            normalizedRole,
             ct);
 
         return Ok(result);
