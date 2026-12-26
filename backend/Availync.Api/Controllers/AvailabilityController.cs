@@ -160,7 +160,11 @@ public sealed class AvailabilityController : ControllerBase
             Exceptions = schedule.Exceptions.Select(e => new AvailabilityException(
                 DateTime.SpecifyKind(e.StartsAtUtc, DateTimeKind.Utc),
                 DateTime.SpecifyKind(e.EndsAtUtc, DateTimeKind.Utc), e.IsAvailable)).ToList(),
-            BookedJobs = new List<TimeInterval>()
+            BookedJobs = (schedule.BookedJobs ?? Array.Empty<BookedJobIntervalDto>())
+                .Select(b => new TimeInterval(
+                    DateTime.SpecifyKind(b.StartsAtUtc, DateTimeKind.Utc),
+                    DateTime.SpecifyKind(b.EndsAtUtc, DateTimeKind.Utc)))
+                .ToList()
         };
 
         var intervals = _checker.GetEffectiveAvailabilityIntervals(provider, start, end)
@@ -200,3 +204,5 @@ public sealed class AvailabilityController : ControllerBase
 public sealed record ReplaceWeeklyRulesRequest(IReadOnlyList<WeeklyRuleDto>? Rules);
 public sealed record CreateAvailabilityExceptionRequest(
     DateTimeOffset StartsAtUtc, DateTimeOffset EndsAtUtc, bool IsAvailable, string? Reason);
+
+// Manages provider weekly rules, exceptions, and effective availability previews that account for booked jobs.

@@ -1,3 +1,4 @@
+using System.Net;
 using Availync.Api.Auth;
 using Availync.Api.Contracts;
 using Availync.Api.Services;
@@ -9,11 +10,12 @@ namespace Availync.Api.Controllers;
 
 [ApiController]
 [Route("api/provider/portfolio")]
-[Authorize(Policy = AuthPolicies.VerifiedActiveUser)]
+[Authorize(Policy = AuthPolicies.ProviderOnboarding)]
 public sealed class ProviderPortfolioController(
     ICurrentUser currentUser,
     IProviderPortfolioRepository repository,
-    IProviderIndexRefresher indexRefresher)
+    IProviderIndexRefresher indexRefresher,
+    IConfiguration? configuration = null)
     : ControllerBase
 {
     [HttpGet]
@@ -44,7 +46,7 @@ public sealed class ProviderPortfolioController(
         [FromBody] ProviderPortfolioRequest request,
         CancellationToken cancellationToken)
     {
-        var validation = ValidateRequest(request);
+        var validation = ValidateRequest(request, configuration);
 
         if (validation is not null)
             return BadRequest(new { error = validation });
@@ -77,7 +79,7 @@ public sealed class ProviderPortfolioController(
         if (id <= 0)
             return BadRequest(new { error = "Portfolio item ID must be greater than zero." });
 
-        var validation = ValidateRequest(request);
+        var validation = ValidateRequest(request, configuration);
 
         if (validation is not null)
             return BadRequest(new { error = validation });
@@ -127,7 +129,8 @@ public sealed class ProviderPortfolioController(
     }
 
     private static string? ValidateRequest(
-        ProviderPortfolioRequest request)
+        ProviderPortfolioRequest request,
+        IConfiguration? configuration = null)
     {
         if (string.IsNullOrWhiteSpace(request.Title))
             return "Title is required.";
@@ -144,17 +147,65 @@ public sealed class ProviderPortfolioController(
         if (request.MediaUrl.Length > 500)
             return "Media URL cannot exceed 500 characters.";
 
-        if (!Uri.TryCreate(
-                request.MediaUrl,
-                UriKind.Absolute,
-                out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttps
-                && uri.Scheme != Uri.UriSchemeHttp))
+        if (!Uri.TryCreate(request.MediaUrl.Trim(), UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || string.IsNullOrWhiteSpace(uri.Host))
         {
-            return "Media URL must be a valid HTTP or HTTPS URL.";
+            return "Media URL must be a valid HTTPS URL without embedded credentials.";
+        }
+
+        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Media URL host is not allowed.";
+        }
+
+        if (IPAddress.TryParse(uri.Host.Trim('[', ']'), out var ip) && IsDisallowedIp(ip))
+            return "Media URL cannot target private, loopback, or link-local IP addresses.";
+
+        var allowedHosts = configuration?.GetSection("Portfolio:AllowedMediaHosts").Get<string[]>();
+        if (allowedHosts is { Length: > 0 })
+        {
+            bool allowed = allowedHosts.Any(h =>
+                !string.IsNullOrWhiteSpace(h) &&
+                (uri.Host.Equals(h.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                 uri.Host.EndsWith("." + h.Trim().TrimStart('.'), StringComparison.OrdinalIgnoreCase)));
+            if (!allowed)
+                return "Media URL host is not in the allowed media host list.";
         }
 
         return null;
+    }
+
+    private static bool IsDisallowedIp(IPAddress ip)
+    {
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) ||
+            ip.Equals(IPAddress.None) || ip.Equals(IPAddress.IPv6None))
+            return true;
+
+        if (ip.IsIPv4MappedToIPv6)
+            ip = ip.MapToIPv4();
+
+        var bytes = ip.GetAddressBytes();
+        if (bytes.Length == 4)
+        {
+            if (bytes[0] == 10 || bytes[0] == 127 || bytes[0] == 0) return true;
+            if (bytes[0] == 169 && bytes[1] == 254) return true;
+            if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return true;
+            if (bytes[0] == 192 && bytes[1] == 168) return true;
+            if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) return true;
+            return false;
+        }
+
+        if (bytes.Length == 16)
+        {
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast) return true;
+            if ((bytes[0] & 0xFE) == 0xFC) return true;
+        }
+
+        return false;
     }
 
     private static ProviderPortfolioWriteModel ToWriteModel(
@@ -166,3 +217,5 @@ public sealed class ProviderPortfolioController(
             request.MediaUrl.Trim());
     }
 }
+
+// Manages provider portfolio items with onboarding authorization and strict HTTPS media URL validation.

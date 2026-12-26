@@ -181,6 +181,32 @@ public static class AvailyncEmailTemplates
             textBody: text);
     }
 
+    public static EmailContent BuildEmailChangeReauthOtpEmail(string displayName, string otpCode, int expiryMinutes)
+    {
+        var name = SafeName(displayName);
+        var body =
+            $"<p style=\"margin:0 0 14px;\">Hello {Encode(name)},</p>" +
+            "<p style=\"margin:0 0 14px;\">We received a request to change the email address on your Availync account. Enter this verification code to confirm your identity:</p>";
+
+        var text =
+            $"Hello {name},\n\nConfirm your identity before changing your Availync email address.\n" +
+            $"Verification code: {otpCode} (expires in {expiryMinutes} minutes).\n" +
+            "If you did not request this change, ignore this email.\n\n— Availync Security";
+
+        return Render(
+            subject: "Confirm your identity to change your Availync email",
+            preheader: $"Security code {otpCode} to authorize an email change.",
+            eyebrow: "ACCOUNT RE-AUTHENTICATION",
+            heading: "Verify your current email",
+            bodyHtml: body,
+            otpCode: otpCode,
+            otpExpiryMinutes: expiryMinutes,
+            ctaLabel: null,
+            ctaUrl: null,
+            securityNote: "Do not share this code. Only use it if you started an email change in Account Security.",
+            textBody: text);
+    }
+
     public static EmailContent BuildEmailChangeOtpEmail(string displayName, string newEmail, string otpCode, int expiryMinutes)
     {
         var name = SafeName(displayName);
@@ -420,3 +446,5 @@ public static class AvailyncEmailTemplates
             : string.Empty;
     }
 }
+
+// Renders branded HTML and plain-text transactional email templates for verification, login, reset, and security notices.

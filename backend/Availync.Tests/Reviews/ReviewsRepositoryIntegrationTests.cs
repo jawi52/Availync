@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 namespace Availync.Tests.Reviews;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public class ReviewsRepositoryIntegrationTests : IAsyncLifetime
 {
     private readonly string _connectionString;
@@ -593,3 +594,5 @@ WHERE Id IN
             });
     }
 }
+
+// Integration-tests review submission, eligibility checks, and moderation against SQL Server LocalDB.

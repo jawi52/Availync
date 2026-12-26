@@ -178,11 +178,24 @@ FROM ProviderAvailabilityExceptions
 WHERE provider_user_id = @ProviderUserId AND ends_at_utc > @FromUtc AND starts_at_utc < @ToUtc
 ORDER BY starts_at_utc;";
 
+        const string bookedJobsSql = @"
+SELECT ro.proposed_start_utc AS StartsAtUtc, ro.proposed_end_utc AS EndsAtUtc
+FROM dbo.Jobs j
+INNER JOIN dbo.ServiceRequests sr ON sr.request_id = j.request_id
+INNER JOIN dbo.ProviderServices ps ON ps.provider_service_id = sr.provider_service_id
+INNER JOIN dbo.RequestOffers ro ON ro.offer_id = j.accepted_offer_id
+WHERE ps.provider_user_id = @ProviderUserId
+  AND j.status IN ('Accepted', 'InProgress')
+  AND ro.proposed_end_utc > @FromUtc
+  AND ro.proposed_start_utc < @ToUtc
+ORDER BY ro.proposed_start_utc;";
+
         var parameters = new { ProviderUserId = providerUserId, FromUtc = fromUtc, ToUtc = toUtc };
         var rules = await connection.QueryAsync<WeeklyRuleDto>(new CommandDefinition(rulesSql, parameters, transaction, cancellationToken: cancellationToken));
         var exceptions = await connection.QueryAsync<AvailabilityExceptionDto>(new CommandDefinition(exceptionsSql, parameters, transaction, cancellationToken: cancellationToken));
+        var bookedJobs = await connection.QueryAsync<BookedJobIntervalDto>(new CommandDefinition(bookedJobsSql, parameters, transaction, cancellationToken: cancellationToken));
         await transaction.CommitAsync(cancellationToken);
-        return new ProviderAvailabilityDto(rules.AsList(), exceptions.AsList());
+        return new ProviderAvailabilityDto(rules.AsList(), exceptions.AsList(), bookedJobs.AsList());
     }
 
     private static bool IsUniqueConstraintViolation(SqlException exception) =>
@@ -194,3 +207,5 @@ public sealed class ProviderProfileNotFoundException(int providerUserId)
 
 public sealed class DuplicateAvailabilityException(string message, Exception innerException)
     : Exception(message, innerException);
+
+// Persists provider schedules and loads overlapping booked jobs alongside rules and exceptions.

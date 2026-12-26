@@ -42,7 +42,9 @@ public static class PasswordResetExtensions
                 if (string.IsNullOrWhiteSpace(pepper) || pepper.Length < 32)
                     throw new InvalidOperationException("Production SQL OTP storage requires Otp:Pepper with at least 32 characters.");
             }
-            services.AddSingleton<IOtpStore, SqlOtpStore>();
+            services.AddSingleton<SqlOtpStore>();
+            services.AddSingleton<IOtpStore>(sp => sp.GetRequiredService<SqlOtpStore>());
+            services.AddHostedService<OtpCleanupHostedService>();
         }
         else
         {
@@ -118,3 +120,5 @@ public static class PasswordResetExtensions
         return services;
     }
 }
+
+// Registers OTP storage, periodic cleanup, password-reset services, rate limiting, and configured transactional email senders.

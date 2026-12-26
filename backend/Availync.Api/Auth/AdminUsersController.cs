@@ -13,8 +13,10 @@ public sealed class AdminUsersController(
     AccountService accounts,
     UserManager<ApplicationUser> users,
     ICurrentUser currentUser,
-    IAdminAuditService? auditService = null) : ControllerBase
+    IAdminAuditService? auditService = null,
+    AvailyncIdentityDbContext? identityDb = null) : ControllerBase
 {
+    private static readonly SemaphoreSlim AdminMutationLock = new(1, 1);
     [HttpGet]
     public async Task<IActionResult> GetUsers(
         [FromQuery] int page = 1,
@@ -63,21 +65,38 @@ public sealed class AdminUsersController(
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        var items = new List<AdminUserListItem>(pageUsers.Count);
-
-        foreach (var user in pageUsers)
+        Dictionary<int, IList<string>> rolesByUserId;
+        if (identityDb is not null && pageUsers.Count > 0)
         {
-            var roles = await users.GetRolesAsync(user);
+            var userIds = pageUsers.Select(u => u.Id).ToList();
+            var roleRows = await (
+                from ur in identityDb.UserRoles.AsNoTracking()
+                join r in identityDb.Roles.AsNoTracking() on ur.RoleId equals r.Id
+                where userIds.Contains(ur.UserId) && r.Name != null
+                select new { ur.UserId, RoleName = r.Name! }
+            ).ToListAsync(cancellationToken);
 
-            items.Add(new AdminUserListItem(
+            rolesByUserId = roleRows
+                .GroupBy(row => row.UserId)
+                .ToDictionary(g => g.Key, g => (IList<string>)g.Select(x => x.RoleName).ToList());
+        }
+        else
+        {
+            rolesByUserId = new Dictionary<int, IList<string>>(pageUsers.Count);
+            foreach (var user in pageUsers)
+                rolesByUserId[user.Id] = await users.GetRolesAsync(user);
+        }
+
+        var items = pageUsers
+            .Select(user => new AdminUserListItem(
                 user.Id,
                 user.DisplayName,
                 user.Email,
-                roles,
+                rolesByUserId.TryGetValue(user.Id, out var r) ? r : Array.Empty<string>(),
                 user.IsActive,
                 user.EmailConfirmed,
-                user.CreatedAtUtc));
-        }
+                user.CreatedAtUtc))
+            .ToList();
 
         return Ok(new PagedAdminUsersResult(
             items,
@@ -93,21 +112,37 @@ public sealed class AdminUsersController(
         if (actorId == id)
             return BadRequest(new { error = "You cannot deactivate your own administrator account." });
 
-        var result = await accounts.DeactivateAsync(
-            id,
-            HttpContext.RequestAborted);
-
-        if (result.Succeeded && auditService is not null)
+        await AdminMutationLock.WaitAsync(HttpContext.RequestAborted);
+        try
         {
-            await auditService.LogAsync(actorId, "UserDeactivated", "User", id,
-                $"Deactivated user account #{id}.", HttpContext.RequestAborted);
-        }
+            var target = await users.FindByIdAsync(id.ToString());
+            if (target is not null && target.IsActive && target.EmailConfirmed &&
+                await users.IsInRoleAsync(target, "Admin") &&
+                await CountOtherActiveConfirmedAdminsAsync(id, HttpContext.RequestAborted) == 0)
+            {
+                return Conflict(new { error = "Cannot deactivate the last active confirmed administrator account." });
+            }
 
-        return result.Succeeded
-            ? NoContent()
-            : Problem(
-                statusCode: 404,
-                title: "The account operation could not be completed.");
+            var result = await accounts.DeactivateAsync(
+                id,
+                HttpContext.RequestAborted);
+
+            if (result.Succeeded && auditService is not null)
+            {
+                await auditService.LogAsync(actorId, "UserDeactivated", "User", id,
+                    $"Deactivated user account #{id}.", HttpContext.RequestAborted);
+            }
+
+            return result.Succeeded
+                ? NoContent()
+                : Problem(
+                    statusCode: 404,
+                    title: "The account operation could not be completed.");
+        }
+        finally
+        {
+            AdminMutationLock.Release();
+        }
     }
 
     [HttpPost("{id:int}/reactivate")]
@@ -147,26 +182,61 @@ public sealed class AdminUsersController(
         if (actorId == id && role == "Admin" && !request.Assign)
             return BadRequest(new { error = "You cannot remove your own Admin role." });
 
-        var target = await users.FindByIdAsync(id.ToString());
-        if (target is null)
-            return NotFound(new { error = "User not found." });
-
-        IdentityResult result = request.Assign
-            ? await users.AddToRoleAsync(target, role)
-            : await users.RemoveFromRoleAsync(target, role);
-
-        if (!result.Succeeded)
-            return BadRequest(new { error = string.Join(" ", result.Errors.Select(e => e.Description)) });
-
-        await users.UpdateSecurityStampAsync(target);
-        if (auditService is not null)
+        await AdminMutationLock.WaitAsync(ct);
+        try
         {
-            await auditService.LogAsync(actorId, request.Assign ? "RoleAssigned" : "RoleRevoked", "User", id,
-                $"{(request.Assign ? "Assigned" : "Revoked")} role '{role}' on user #{id}.", ct);
+            var target = await users.FindByIdAsync(id.ToString());
+            if (target is null)
+                return NotFound(new { error = "User not found." });
+
+            if (role == "Admin" && request.Assign && (!target.IsActive || !target.EmailConfirmed))
+                return BadRequest(new { error = "Only active, email-confirmed accounts may be granted the Admin role." });
+
+            if (role == "Admin" && !request.Assign && target.IsActive && target.EmailConfirmed &&
+                await users.IsInRoleAsync(target, "Admin") &&
+                await CountOtherActiveConfirmedAdminsAsync(id, ct) == 0)
+            {
+                return Conflict(new { error = "Cannot revoke the Admin role from the last active confirmed administrator." });
+            }
+
+            IdentityResult result = request.Assign
+                ? await users.AddToRoleAsync(target, role)
+                : await users.RemoveFromRoleAsync(target, role);
+
+            if (!result.Succeeded)
+                return BadRequest(new { error = string.Join(" ", result.Errors.Select(e => e.Description)) });
+
+            await users.UpdateSecurityStampAsync(target);
+            if (auditService is not null)
+            {
+                await auditService.LogAsync(actorId, request.Assign ? "RoleAssigned" : "RoleRevoked", "User", id,
+                    $"{(request.Assign ? "Assigned" : "Revoked")} role '{role}' on user #{id}.", ct);
+            }
+
+            var updatedRoles = await users.GetRolesAsync(target);
+            return Ok(new { id = target.Id, roles = updatedRoles });
+        }
+        finally
+        {
+            AdminMutationLock.Release();
+        }
+    }
+
+    private async Task<int> CountOtherActiveConfirmedAdminsAsync(int excludedUserId, CancellationToken ct)
+    {
+        if (identityDb is not null)
+        {
+            return await (
+                from ur in identityDb.UserRoles.AsNoTracking()
+                join r in identityDb.Roles.AsNoTracking() on ur.RoleId equals r.Id
+                join u in identityDb.Users.AsNoTracking() on ur.UserId equals u.Id
+                where r.Name == "Admin" && u.IsActive && u.EmailConfirmed && u.Id != excludedUserId
+                select u.Id
+            ).Distinct().CountAsync(ct);
         }
 
-        var updatedRoles = await users.GetRolesAsync(target);
-        return Ok(new { id = target.Id, roles = updatedRoles });
+        var admins = await users.GetUsersInRoleAsync("Admin");
+        return admins.Count(u => u.IsActive && u.EmailConfirmed && u.Id != excludedUserId);
     }
 }
 
@@ -186,3 +256,5 @@ public sealed record PagedAdminUsersResult(
     int TotalCount,
     int Page,
     int PageSize);
+
+// Provides audited admin user listing with batched role loading, activation controls, and last-admin protection.

@@ -33,7 +33,11 @@ export default function AdminLoginPage() {
     if (isAuthenticated && isAdmin) return undefined;
     let cancelled = false;
     authApi
-      .adminMfaSetup()
+      .adminMfaSetupStatus()
+      .then((status) => {
+        if (cancelled || !status?.hasActiveSetup) return null;
+        return authApi.adminMfaSetup();
+      })
       .then((setup) => {
         if (cancelled || !setup?.qrCodeDataUrl) return;
         if (setup.setupToken) setSetupToken(setup.setupToken);
@@ -43,7 +47,6 @@ export default function AdminLoginPage() {
         setStep('mfa_setup');
       })
       .catch(() => {
-        // No active enrollment cookie — stay on credentials step silently.
       });
     return () => {
       cancelled = true;
@@ -481,3 +484,5 @@ export default function AdminLoginPage() {
     </div>
   );
 }
+
+// Drives administrator sign-in, setup-status restoration, QR-based TOTP enrollment, recovery codes, and MFA verification.

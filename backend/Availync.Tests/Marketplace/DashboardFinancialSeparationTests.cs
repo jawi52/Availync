@@ -13,6 +13,7 @@ using Microsoft.Extensions.Configuration;
 namespace Availync.Tests.Marketplace;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public sealed class DashboardFinancialSeparationTests : IAsyncLifetime
 {
     private readonly string _connectionString;
@@ -350,3 +351,5 @@ public sealed class DashboardFinancialSeparationTests : IAsyncLifetime
         public int RequireUserId() => userId;
     }
 }
+
+// Integration-tests strict customer spending versus provider earnings separation for dual-role accounts.

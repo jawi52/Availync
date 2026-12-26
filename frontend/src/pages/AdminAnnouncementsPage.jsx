@@ -14,7 +14,12 @@ const EMPTY_FORM = {
 
 export default function AdminAnnouncementsPage() {
   const [announcements, setAnnouncements] = useState([]);
+  const [announcementsTotal, setAnnouncementsTotal] = useState(0);
+  const [announcementsPage, setAnnouncementsPage] = useState(1);
   const [auditLogs, setAuditLogs] = useState([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditPage, setAuditPage] = useState(1);
+  const [busyAnnouncementId, setBusyAnnouncementId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [editingId, setEditingId] = useState(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -23,22 +28,27 @@ export default function AdminAnnouncementsPage() {
   const [error, setError] = useState(null);
   const [statusMsg, setStatusMsg] = useState(null);
 
+  const announcementsPageSize = 15;
+  const auditPageSize = 15;
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const [annRes, auditRes] = await Promise.all([
-        announcementsApi.getAll(1, 30),
-        announcementsApi.getAuditLogs(1, 20),
+        announcementsApi.getAll(announcementsPage, announcementsPageSize),
+        announcementsApi.getAuditLogs(auditPage, auditPageSize),
       ]);
       setAnnouncements(annRes?.items || []);
+      setAnnouncementsTotal(annRes?.totalCount ?? (annRes?.items?.length || 0));
       setAuditLogs(auditRes?.items || []);
+      setAuditTotal(auditRes?.totalCount ?? (auditRes?.items?.length || 0));
     } catch (err) {
       setError(err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [announcementsPage, auditPage]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -78,18 +88,22 @@ export default function AdminAnnouncementsPage() {
   const handlePublish = async (id) => {
     setError(null);
     setStatusMsg(null);
+    setBusyAnnouncementId(id);
     try {
       const res = await announcementsApi.publish(id);
       setStatusMsg(`Announcement #${id} published to ${res?.deliveredCount ?? 0} user(s).`);
       await loadAll();
     } catch (err) {
       setError(err);
+    } finally {
+      setBusyAnnouncementId(null);
     }
   };
 
   const handleStatusChange = async (id, action) => {
     setError(null);
     setStatusMsg(null);
+    setBusyAnnouncementId(id);
     try {
       if (action === 'deactivate') await announcementsApi.deactivate(id);
       else await announcementsApi.cancel(id);
@@ -97,6 +111,8 @@ export default function AdminAnnouncementsPage() {
       await loadAll();
     } catch (err) {
       setError(err);
+    } finally {
+      setBusyAnnouncementId(null);
     }
   };
 
@@ -252,13 +268,15 @@ export default function AdminAnnouncementsPage() {
                         <>
                           <button
                             type="button"
+                            disabled={busyAnnouncementId === a.announcementId}
                             className="av-btn av-btn-aubergine btn-sm"
                             onClick={() => handlePublish(a.announcementId)}
                           >
-                            Publish
+                            {busyAnnouncementId === a.announcementId ? 'Working...' : 'Publish'}
                           </button>
                           <button
                             type="button"
+                            disabled={busyAnnouncementId === a.announcementId}
                             className="av-btn av-btn-outline btn-sm"
                             onClick={() => {
                               setEditingId(a.announcementId);
@@ -276,25 +294,52 @@ export default function AdminAnnouncementsPage() {
                           </button>
                           <button
                             type="button"
+                            disabled={busyAnnouncementId === a.announcementId}
                             className="av-btn av-btn-ghost btn-sm text-danger"
                             onClick={() => handleStatusChange(a.announcementId, 'cancel')}
                           >
-                            Cancel
+                            {busyAnnouncementId === a.announcementId ? 'Working...' : 'Cancel'}
                           </button>
                         </>
                       )}
                       {a.status === 'Published' && (
                         <button
                           type="button"
+                          disabled={busyAnnouncementId === a.announcementId}
                           className="av-btn av-btn-outline btn-sm text-danger"
                           onClick={() => handleStatusChange(a.announcementId, 'deactivate')}
                         >
-                          Deactivate
+                          {busyAnnouncementId === a.announcementId ? 'Working...' : 'Deactivate'}
                         </button>
                       )}
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+            {announcementsTotal > announcementsPageSize && (
+              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 mt-3 border-top small" style={{ borderColor: 'var(--av-border)' }}>
+                <span className="text-muted">
+                  Page {announcementsPage} of {Math.max(1, Math.ceil(announcementsTotal / announcementsPageSize))}
+                </span>
+                <div className="d-flex gap-2">
+                  <button
+                    type="button"
+                    disabled={announcementsPage <= 1 || loading}
+                    onClick={() => setAnnouncementsPage((p) => Math.max(1, p - 1))}
+                    className="av-btn av-btn-outline btn-sm py-1 px-3"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={announcementsPage >= Math.ceil(announcementsTotal / announcementsPageSize) || loading}
+                    onClick={() => setAnnouncementsPage((p) => p + 1)}
+                    className="av-btn av-btn-outline btn-sm py-1 px-3"
+                  >
+                    Next
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -318,9 +363,36 @@ export default function AdminAnnouncementsPage() {
                 ))}
               </div>
             )}
+            {auditTotal > auditPageSize && (
+              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 mt-3 border-top small" style={{ borderColor: 'var(--av-border)' }}>
+                <span className="text-muted">
+                  Page {auditPage} of {Math.max(1, Math.ceil(auditTotal / auditPageSize))}
+                </span>
+                <div className="d-flex gap-2">
+                  <button
+                    type="button"
+                    disabled={auditPage <= 1 || loading}
+                    onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                    className="av-btn av-btn-outline btn-sm py-1 px-3"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={auditPage >= Math.ceil(auditTotal / auditPageSize) || loading}
+                    onClick={() => setAuditPage((p) => p + 1)}
+                    className="av-btn av-btn-outline btn-sm py-1 px-3"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
     </div>
   );
 }
+
+// Supports drafting, previewing, publishing, paginating, and auditing platform announcements with busy states.

@@ -25,6 +25,24 @@ public class MarketplaceRepository : IMarketplaceRepository
         _messaging = messaging ?? new MessagingRepository(_connectionFactory, _notifications);
     }
 
+    public async Task<int?> GetJobProviderUserIdAsync(int jobId, CancellationToken ct = default)
+    {
+        if (jobId <= 0)
+            return null;
+
+        const string sql = """
+            SELECT ps.provider_user_id
+            FROM dbo.Jobs j
+            INNER JOIN dbo.ServiceRequests sr ON sr.request_id = j.request_id
+            INNER JOIN dbo.ProviderServices ps ON ps.provider_service_id = sr.provider_service_id
+            WHERE j.job_id = @JobId;
+            """;
+
+        await using var conn = _connectionFactory.Create();
+        await conn.OpenAsync(ct);
+        return await conn.ExecuteScalarAsync<int?>(new CommandDefinition(sql, new { JobId = jobId }, cancellationToken: ct));
+    }
+
     #region Requests
 
     public async Task<int> CreateRequestAsync(CreateRequestCommand command, CancellationToken ct = default)
@@ -73,6 +91,9 @@ public class MarketplaceRepository : IMarketplaceRepository
             command, cancellationToken: ct));
         if (!providerId.HasValue)
             throw new UnauthorizedAccessException("The selected provider service is not eligible for this request.");
+
+        if (providerId.Value == command.CustomerUserId)
+            throw new ArgumentException("You cannot submit a service request to your own provider listing.");
 
         await using var transaction = await conn.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         try
@@ -1776,3 +1797,5 @@ public class MarketplaceRepository : IMarketplaceRepository
     private sealed class RawAcceptRequestRow { public int CustomerUserId { get; set; } public string Status { get; set; } = string.Empty; }
     private sealed class RawAcceptOfferRow { public int OfferedByUserId { get; set; } public DateTime ProposedStartUtc { get; set; } public DateTime ProposedEndUtc { get; set; } public string Status { get; set; } = string.Empty; }
 }
+
+// Executes transactional marketplace workflows including self-booking prevention and provider lookup for jobs.

@@ -15,6 +15,7 @@ using Microsoft.Extensions.Configuration;
 namespace Availync.Tests.NotificationsAndMessaging;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public sealed class RoleSeparationIntegrationTests : IAsyncLifetime
 {
     private readonly string _connectionString;
@@ -261,3 +262,5 @@ public sealed class RoleSeparationIntegrationTests : IAsyncLifetime
         public int RequireUserId() => userId;
     }
 }
+
+// Integration-tests strict customer and provider isolation for notifications, conversations, and unread badges.

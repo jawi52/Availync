@@ -118,6 +118,12 @@ describe('Core Availync Repairs', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url) => {
+        if (String(url).includes('/api/auth/session')) {
+          return new Response(JSON.stringify({ authenticated: true, user: mockUser }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
         if (String(url).includes('/api/auth/me')) {
           return new Response(JSON.stringify(mockUser), {
             status: 200,
@@ -378,6 +384,12 @@ describe('Core Availync Repairs', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url) => {
+        if (String(url).includes('/api/auth/session')) {
+          return new Response(JSON.stringify({ authenticated: true, user: dualUser }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
         if (String(url).includes('/api/auth/me')) {
           return new Response(JSON.stringify(dualUser), {
             status: 200,
@@ -433,3 +445,5 @@ describe('Core Availync Repairs', () => {
     expect(providerView.container.querySelector('.av-navbar a[href="/provider/notifications"]')).not.toBeNull();
   });
 });
+
+// Unit-tests branding, location helpers, CSRF retry behavior, workspace mode persistence, QR UI, and role-scoped links.

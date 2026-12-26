@@ -25,4 +25,7 @@ public interface IMarketplaceRepository
     Task StartJobAsync(int jobId, int providerUserId, CancellationToken ct = default);
     Task CompleteJobAsync(int jobId, int providerUserId, CancellationToken ct = default);
     Task CancelJobAsync(int jobId, int actingUserId, string reason, CancellationToken ct = default);
+    Task<int?> GetJobProviderUserIdAsync(int jobId, CancellationToken ct = default);
 }
+
+// Declares marketplace persistence operations for requests, offers, jobs, dashboards, and job-provider lookups.

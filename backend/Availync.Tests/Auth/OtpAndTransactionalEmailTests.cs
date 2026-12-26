@@ -434,7 +434,7 @@ public sealed class OtpAndTransactionalEmailTests
         public override Task<bool> HasPasswordAsync(ApplicationUser user) =>
             Task.FromResult(user is StubUser { HasPasswordFlag: true } || user.PasswordHash is not null);
         public override Task<bool> CheckPasswordAsync(ApplicationUser user, string password) =>
-            Task.FromResult(password == "ValidPass#123");
+            Task.FromResult(password is "ValidPass#123" or "StrongPass#1234");
     }
 
     private sealed class StubSignInManager(UserManager<ApplicationUser> um, StubAuthService authService)
@@ -514,3 +514,5 @@ public sealed class OtpAndTransactionalEmailTests
         public Task<IdentityResult> UpdateAsync(ApplicationUser user, CancellationToken cancellationToken) => Task.FromResult(IdentityResult.Success);
     }
 }
+
+// Covers OTP issuance, verification, cooldowns, single-use enforcement, email-change flows, and transactional templates.

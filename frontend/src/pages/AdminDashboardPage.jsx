@@ -18,10 +18,20 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
   const [summary, setSummary] = useState(null);
   const [engineHealth, setEngineHealth] = useState(null);
   const [reviews, setReviews] = useState([]);
+  const [reviewsTotal, setReviewsTotal] = useState(0);
+  const [reviewsPage, setReviewsPage] = useState(1);
+  const [reviewsVisibility, setReviewsVisibility] = useState('');
+  const [reviewsSearch, setReviewsSearch] = useState('');
   const [auditLogs, setAuditLogs] = useState([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditPage, setAuditPage] = useState(1);
+  const [busyReviewId, setBusyReviewId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState(null);
+
+  const reviewsPageSize = 15;
+  const auditPageSize = 15;
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -30,19 +40,26 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
       const [dash, eng, revs, logs] = await Promise.all([
         marketplaceApi.getAdminDashboard(),
         searchApi.getEngineHealth().catch(() => null),
-        adminApi.getReviews({ page: 1, pageSize: 20 }).catch(() => ({ items: [] })),
-        adminApi.getAuditLogs(1, 15).catch(() => ({ items: [] })),
+        adminApi.getReviews({
+          page: reviewsPage,
+          pageSize: reviewsPageSize,
+          visibility: reviewsVisibility,
+          search: reviewsSearch.trim(),
+        }).catch(() => ({ items: [], totalCount: 0 })),
+        adminApi.getAuditLogs(auditPage, auditPageSize).catch(() => ({ items: [], totalCount: 0 })),
       ]);
       setSummary(dash);
       setEngineHealth(eng);
       setReviews(revs?.items || []);
+      setReviewsTotal(revs?.totalCount ?? (revs?.items?.length || 0));
       setAuditLogs(logs?.items || []);
+      setAuditTotal(logs?.totalCount ?? (logs?.items?.length || 0));
     } catch (err) {
       setError(err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [reviewsPage, reviewsVisibility, reviewsSearch, auditPage]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -66,12 +83,15 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
 
   const handleToggleReview = async (reviewId, currentVisibility) => {
     setError(null);
+    setBusyReviewId(reviewId);
     try {
       const makeVisible = currentVisibility === 'Hidden';
       await adminApi.setReviewVisibility(reviewId, makeVisible);
       await loadAll();
     } catch (err) {
       setError(err);
+    } finally {
+      setBusyReviewId(null);
     }
   };
 
@@ -341,16 +361,22 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
                         </div>
                         <button
                           type="button"
+                          disabled={busyReviewId === rev.reviewId}
                           onClick={() => handleToggleReview(rev.reviewId, rev.visibility)}
                           className="av-tag border-0 flex-shrink-0"
                           style={{
                             backgroundColor:
                               rev.visibility === 'Hidden' ? 'var(--av-danger-soft)' : 'var(--av-cream-alt)',
                             color: rev.visibility === 'Hidden' ? 'var(--av-danger)' : 'var(--av-dark)',
-                            cursor: 'pointer',
+                            cursor: busyReviewId === rev.reviewId ? 'not-allowed' : 'pointer',
+                            opacity: busyReviewId === rev.reviewId ? 0.65 : 1,
                           }}
                         >
-                          {rev.visibility === 'Hidden' ? 'Restore' : 'Hide'}
+                          {busyReviewId === rev.reviewId
+                            ? 'Updating...'
+                            : rev.visibility === 'Hidden'
+                              ? 'Restore'
+                              : 'Hide'}
                         </button>
                       </div>
                     ))}
@@ -378,7 +404,7 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {auditLogs.slice(0, 10).map((log) => (
+                        {auditLogs.map((log) => (
                           <tr key={log.auditId}>
                             <td className="fw-semibold">{log.actionType}</td>
                             <td>{log.entityType}{log.entityId ? ` #${log.entityId}` : ''}</td>
@@ -391,12 +417,65 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
                     </table>
                   </div>
                 )}
+                {auditTotal > auditPageSize && (
+                  <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 mt-3 border-top small" style={{ borderColor: 'var(--av-border)' }}>
+                    <span className="text-muted">
+                      Page {auditPage} of {Math.max(1, Math.ceil(auditTotal / auditPageSize))} &middot; {auditTotal} entries
+                    </span>
+                    <div className="d-flex gap-2">
+                      <button
+                        type="button"
+                        disabled={auditPage <= 1 || loading}
+                        onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
+                        className="av-btn av-btn-outline btn-sm py-1 px-3"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={auditPage >= Math.ceil(auditTotal / auditPageSize) || loading}
+                        onClick={() => setAuditPage((p) => p + 1)}
+                        className="av-btn av-btn-outline btn-sm py-1 px-3"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}
 
           {initialTab === 'reviews' && (
             <div className="av-card p-4">
+              <div className="d-flex flex-wrap gap-2 mb-3">
+                <input
+                  type="search"
+                  className="av-input av-input-pill"
+                  style={{ maxWidth: 260 }}
+                  placeholder="Search reviews..."
+                  value={reviewsSearch}
+                  onChange={(e) => {
+                    setReviewsSearch(e.target.value);
+                    setReviewsPage(1);
+                  }}
+                  aria-label="Search reviews"
+                />
+                <select
+                  className="form-select av-select av-input-pill"
+                  style={{ maxWidth: 180 }}
+                  value={reviewsVisibility}
+                  onChange={(e) => {
+                    setReviewsVisibility(e.target.value);
+                    setReviewsPage(1);
+                  }}
+                  aria-label="Filter reviews by visibility"
+                >
+                  <option value="">All visibility</option>
+                  <option value="Visible">Visible</option>
+                  <option value="Hidden">Hidden</option>
+                </select>
+              </div>
               {reviews.length === 0 ? (
                 <p className="small text-muted mb-0">No reviews to moderate.</p>
               ) : (
@@ -419,14 +498,44 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
                         </span>
                         <button
                           type="button"
+                          disabled={busyReviewId === rev.reviewId}
                           onClick={() => handleToggleReview(rev.reviewId, rev.visibility)}
                           className="av-btn av-btn-outline btn-sm py-1 px-3"
                         >
-                          {rev.visibility === 'Hidden' ? 'Restore review' : 'Hide review'}
+                          {busyReviewId === rev.reviewId
+                            ? 'Updating...'
+                            : rev.visibility === 'Hidden'
+                              ? 'Restore review'
+                              : 'Hide review'}
                         </button>
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+              {reviewsTotal > reviewsPageSize && (
+                <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 mt-3 border-top small" style={{ borderColor: 'var(--av-border)' }}>
+                  <span className="text-muted">
+                    Page {reviewsPage} of {Math.max(1, Math.ceil(reviewsTotal / reviewsPageSize))} &middot; {reviewsTotal} reviews
+                  </span>
+                  <div className="d-flex gap-2">
+                    <button
+                      type="button"
+                      disabled={reviewsPage <= 1 || loading}
+                      onClick={() => setReviewsPage((p) => Math.max(1, p - 1))}
+                      className="av-btn av-btn-outline btn-sm py-1 px-3"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewsPage >= Math.ceil(reviewsTotal / reviewsPageSize) || loading}
+                      onClick={() => setReviewsPage((p) => p + 1)}
+                      className="av-btn av-btn-outline btn-sm py-1 px-3"
+                    >
+                      Next
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -436,3 +545,5 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
     </div>
   );
 }
+
+// Displays admin KPIs, search-engine health, review moderation with filtering and pagination, and audit logs.

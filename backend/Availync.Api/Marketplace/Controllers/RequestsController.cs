@@ -38,15 +38,41 @@ public class RequestsController : ControllerBase
             return BadRequest(new { error = "ValidationError", message = "Description is required." });
         }
 
+        if (request.Description.Trim().Length > 2000)
+        {
+            return BadRequest(new { error = "ValidationError", message = "Description cannot exceed 2000 characters." });
+        }
+
+        if (request.LocationLabel?.Trim().Length > 250)
+        {
+            return BadRequest(new { error = "ValidationError", message = "Location label cannot exceed 250 characters." });
+        }
+
+        if (request.AddressText?.Trim().Length > 500)
+        {
+            return BadRequest(new { error = "ValidationError", message = "Address text cannot exceed 500 characters." });
+        }
+
         if (request.Latitude < -90 || request.Latitude > 90 || request.Longitude < -180 || request.Longitude > 180)
         {
             return BadRequest(new { error = "ValidationError", message = "Valid latitude and longitude coordinates are required." });
+        }
+
+        if (request.ScheduledStartUtc.HasValue && request.ScheduledStartUtc.Value < DateTime.UtcNow.AddMinutes(-5))
+        {
+            return BadRequest(new { error = "ValidationError", message = "ScheduledStartUtc cannot be in the past." });
         }
 
         if (request.ScheduledStartUtc.HasValue && request.ScheduledEndUtc.HasValue &&
             request.ScheduledEndUtc.Value <= request.ScheduledStartUtc.Value)
         {
             return BadRequest(new { error = "ValidationError", message = "ScheduledEndUtc must be strictly after ScheduledStartUtc." });
+        }
+
+        if ((request.BudgetMin.HasValue && (request.BudgetMin.Value < 0 || request.BudgetMin.Value > 10_000_000m)) ||
+            (request.BudgetMax.HasValue && (request.BudgetMax.Value < 0 || request.BudgetMax.Value > 10_000_000m)))
+        {
+            return BadRequest(new { error = "ValidationError", message = "Budget values must be between 0 and 10,000,000." });
         }
 
         if (request.BudgetMin.HasValue && request.BudgetMax.HasValue &&
@@ -187,3 +213,5 @@ public record CreateRequestApiRequest(
     decimal? BudgetMin,
     decimal? BudgetMax
 );
+
+// Validates and manages customer service requests, provider inboxes, request details, and cancellations.

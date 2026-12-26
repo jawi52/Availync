@@ -71,12 +71,12 @@ public sealed class AuthExtensionsCookieTests
 
         var antiforgeryOptions = provider.GetRequiredService<IOptions<AntiforgeryOptions>>().Value;
         Assert.Equal(CookieSecurePolicy.Always, antiforgeryOptions.Cookie.SecurePolicy);
-        Assert.Equal(SameSiteMode.None, antiforgeryOptions.Cookie.SameSite);
+        Assert.Equal(SameSiteMode.Lax, antiforgeryOptions.Cookie.SameSite);
 
         var cookieOptionsMonitor = provider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>();
         var appCookie = cookieOptionsMonitor.Get(IdentityConstants.ApplicationScheme);
         Assert.Equal(CookieSecurePolicy.Always, appCookie.Cookie.SecurePolicy);
-        Assert.Equal(SameSiteMode.None, appCookie.Cookie.SameSite);
+        Assert.Equal(SameSiteMode.Lax, appCookie.Cookie.SameSite);
 
         var antiforgery = provider.GetRequiredService<IAntiforgery>();
         var httpContext = new DefaultHttpContext { RequestServices = provider };
@@ -126,7 +126,7 @@ public sealed class AuthExtensionsCookieTests
             options.Cookie.Name = "availync.csrf";
             options.Cookie.HttpOnly = true;
             options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-            options.Cookie.SameSite = SameSiteMode.None;
+            options.Cookie.SameSite = SameSiteMode.Lax;
         });
         services.AddDataProtection();
 
@@ -170,3 +170,5 @@ public sealed class AuthExtensionsCookieTests
         Assert.Throws<InvalidOperationException>(() => antiforgery.GetAndStoreTokens(untrustedContext));
     }
 }
+
+// Verifies cookie security flags, SameSite-Lax defaults, Data Protection blob paths, and forwarded-header trust.

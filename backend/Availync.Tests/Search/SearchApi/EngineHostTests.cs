@@ -162,6 +162,16 @@ public sealed class EngineHostTests
                     : Array.Empty<CatalogueName>());
         }
 
+        public Task<IReadOnlyDictionary<int, IReadOnlyList<CatalogueName>>> GetActiveSkillsByCategoryAsync(
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyDictionary<int, IReadOnlyList<CatalogueName>> map = new Dictionary<int, IReadOnlyList<CatalogueName>>
+            {
+                [3] = new[] { new CatalogueName(12, "Pipe fitting") }
+            };
+            return Task.FromResult(map);
+        }
+
         public Task<IReadOnlyList<CatalogueName>> GetActiveAreasAsync(
             CancellationToken cancellationToken = default)
         {
@@ -170,3 +180,5 @@ public sealed class EngineHostTests
         }
     }
 }
+
+// Tests search engine snapshot loading, readiness, and autocomplete index behavior.

@@ -87,6 +87,17 @@ public sealed class AdminAuthController(
         });
     }
 
+    [HttpGet("mfa/setup-status")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetMfaSetupStatus()
+    {
+        SetNoCacheHeaders();
+        var (user, expiredOrInvalid) = await ResolveSetupTokenAsync(null);
+        if (expiredOrInvalid)
+            ClearMfaSetupCookie();
+        return Ok(new { hasActiveSetup = user is not null });
+    }
+
     [HttpPost("mfa/setup")]
     [AllowAnonymous]
     public async Task<IActionResult> GetMfaSetup([FromBody] MfaSetupInitRequest? request)
@@ -482,3 +493,5 @@ public sealed class AdminAuthController(
     public sealed record MfaRegenerateRequest(string Code);
     public sealed record MfaReenrollStartRequest(string Password);
 }
+
+// Handles admin password login, TOTP MFA enrollment with PNG QR output, setup-status probing, recovery codes, and re-enrollment.

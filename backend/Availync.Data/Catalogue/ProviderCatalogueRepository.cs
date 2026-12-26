@@ -95,17 +95,24 @@ public sealed class ProviderCatalogueRepository(
             }
 
             const string existsSql = """
-                SELECT COUNT(1)
+                SELECT profile_status
                 FROM dbo.ProviderProfiles WITH (UPDLOCK, HOLDLOCK)
                 WHERE user_id = @ProviderUserId;
                 """;
 
-            var exists = await connection.ExecuteScalarAsync<int>(
+            var existingStatus = await connection.ExecuteScalarAsync<string?>(
                 new CommandDefinition(
                     existsSql,
                     new { ProviderUserId = providerUserId },
                     transaction,
                     cancellationToken: cancellationToken));
+
+            if (string.Equals(existingStatus, "Suspended", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Suspended provider profiles cannot be modified.");
+            }
+
+            var exists = existingStatus is not null ? 1 : 0;
 
             string status;
 
@@ -230,3 +237,5 @@ public sealed class ProviderCatalogueRepository(
         public decimal Longitude { get; set; }
     }
 }
+
+// Persists provider profiles while rejecting modifications to suspended profiles inside the transaction.

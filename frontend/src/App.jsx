@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { CookieConsentProvider } from './context/CookieConsentContext.jsx';
@@ -9,37 +9,39 @@ import MotionController from './components/MotionController.jsx';
 import RouteSeoManager from './components/RouteSeoManager.jsx';
 import DashboardLayout from './layouts/DashboardLayout.jsx';
 import PublicLayout from './layouts/PublicLayout.jsx';
-import AdminAiPage from './pages/AdminAiPage.jsx';
-import AdminAnnouncementsPage from './pages/AdminAnnouncementsPage.jsx';
-import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
-import AdminLoginPage from './pages/AdminLoginPage.jsx';
-import AdminUsersPage from './pages/AdminUsersPage.jsx';
-import AccountSecurityPage from './pages/AccountSecurityPage.jsx';
-import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthActionsPage.jsx';
-import CustomerDashboardPage from './pages/CustomerDashboardPage.jsx';
-import CustomerOnboardingPage from './pages/CustomerOnboardingPage.jsx';
-import {
-  ForbiddenPage,
-  NotFoundPage,
-  OfflinePage,
-  ServerErrorPage,
-  ServiceUnavailablePage,
-} from './pages/ErrorPages.jsx';
-import ExplorePage from './pages/ExplorePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
-import LegalPages from './pages/LegalPages.jsx';
-import LoginPage from './pages/LoginPage.jsx';
-import MessagesPage from './pages/MessagesPage.jsx';
-import NotificationsPage from './pages/NotificationsPage.jsx';
-import ProviderAvailabilityPage from './pages/ProviderAvailabilityPage.jsx';
-import ProviderDashboardPage from './pages/ProviderDashboardPage.jsx';
-import { ProviderListingsPage, ProviderPortfolioPage } from './pages/ProviderManagePages.jsx';
-import ProviderOnboardingPage from './pages/ProviderOnboardingPage.jsx';
-import ProviderProfilePage from './pages/ProviderProfilePage.jsx';
-import RegisterPage from './pages/RegisterPage.jsx';
-import SearchResultsPage from './pages/SearchResultsPage.jsx';
-import TeamBuilderPage from './pages/TeamBuilderPage.jsx';
 import { LoadingState } from './components/StateBanner.jsx';
+
+const AdminAiPage = lazy(() => import('./pages/AdminAiPage.jsx'));
+const AdminAnnouncementsPage = lazy(() => import('./pages/AdminAnnouncementsPage.jsx'));
+const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage.jsx'));
+const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage.jsx'));
+const AdminUsersPage = lazy(() => import('./pages/AdminUsersPage.jsx'));
+const AccountSecurityPage = lazy(() => import('./pages/AccountSecurityPage.jsx'));
+const ForgotPasswordPage = lazy(() => import('./pages/AuthActionsPage.jsx').then((m) => ({ default: m.ForgotPasswordPage })));
+const ResetPasswordPage = lazy(() => import('./pages/AuthActionsPage.jsx').then((m) => ({ default: m.ResetPasswordPage })));
+const VerifyEmailPage = lazy(() => import('./pages/AuthActionsPage.jsx').then((m) => ({ default: m.VerifyEmailPage })));
+const CustomerDashboardPage = lazy(() => import('./pages/CustomerDashboardPage.jsx'));
+const CustomerOnboardingPage = lazy(() => import('./pages/CustomerOnboardingPage.jsx'));
+const ForbiddenPage = lazy(() => import('./pages/ErrorPages.jsx').then((m) => ({ default: m.ForbiddenPage })));
+const NotFoundPage = lazy(() => import('./pages/ErrorPages.jsx').then((m) => ({ default: m.NotFoundPage })));
+const OfflinePage = lazy(() => import('./pages/ErrorPages.jsx').then((m) => ({ default: m.OfflinePage })));
+const ServerErrorPage = lazy(() => import('./pages/ErrorPages.jsx').then((m) => ({ default: m.ServerErrorPage })));
+const ServiceUnavailablePage = lazy(() => import('./pages/ErrorPages.jsx').then((m) => ({ default: m.ServiceUnavailablePage })));
+const ExplorePage = lazy(() => import('./pages/ExplorePage.jsx'));
+const LegalPages = lazy(() => import('./pages/LegalPages.jsx'));
+const LoginPage = lazy(() => import('./pages/LoginPage.jsx'));
+const MessagesPage = lazy(() => import('./pages/MessagesPage.jsx'));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage.jsx'));
+const ProviderAvailabilityPage = lazy(() => import('./pages/ProviderAvailabilityPage.jsx'));
+const ProviderDashboardPage = lazy(() => import('./pages/ProviderDashboardPage.jsx'));
+const ProviderListingsPage = lazy(() => import('./pages/ProviderManagePages.jsx').then((m) => ({ default: m.ProviderListingsPage })));
+const ProviderPortfolioPage = lazy(() => import('./pages/ProviderManagePages.jsx').then((m) => ({ default: m.ProviderPortfolioPage })));
+const ProviderOnboardingPage = lazy(() => import('./pages/ProviderOnboardingPage.jsx'));
+const ProviderProfilePage = lazy(() => import('./pages/ProviderProfilePage.jsx'));
+const RegisterPage = lazy(() => import('./pages/RegisterPage.jsx'));
+const SearchResultsPage = lazy(() => import('./pages/SearchResultsPage.jsx'));
+const TeamBuilderPage = lazy(() => import('./pages/TeamBuilderPage.jsx'));
 
 function RequireAuth({ children }) {
   const { isAuthenticated, loading } = useAuth();
@@ -70,6 +72,45 @@ function RequireAdmin({ children }) {
   }
   if (!isAdmin) {
     return <Navigate to="/403" replace />;
+  }
+  return children;
+}
+
+function RequireNonAdmin({ children, allowAnonymous = false }) {
+  const { isAuthenticated, isAdmin, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="container py-5">
+        <LoadingState message="Checking session..." />
+      </div>
+    );
+  }
+  if (!isAuthenticated) {
+    return allowAnonymous ? children : <Navigate to="/login" replace />;
+  }
+  if (isAdmin) {
+    return <Navigate to="/403" replace />;
+  }
+  return children;
+}
+
+function RequireProvider({ children }) {
+  const { isAuthenticated, isAdmin, hasProviderProfile, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="container py-5">
+        <LoadingState message="Checking provider session..." />
+      </div>
+    );
+  }
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+  if (isAdmin) {
+    return <Navigate to="/403" replace />;
+  }
+  if (!hasProviderProfile) {
+    return <Navigate to="/provider/onboarding" replace />;
   }
   return children;
 }
@@ -162,6 +203,7 @@ export default function App() {
             <MotionController />
             <CookieConsentBanner />
             <AvailyncAssistantWidget />
+            <Suspense fallback={<div className="container py-5"><LoadingState message="Loading page..." /></div>}>
             <Routes>
 
           <Route
@@ -255,157 +297,164 @@ export default function App() {
             }
           />
 
-          <Route path="/provider/onboarding" element={<ProviderOnboardingPage />} />
+          <Route
+            path="/provider/onboarding"
+            element={
+              <RequireNonAdmin allowAnonymous>
+                <ProviderOnboardingPage />
+              </RequireNonAdmin>
+            }
+          />
 
           <Route
             path="/customer/dashboard"
             element={
-              <RequireAuth>
+              <RequireNonAdmin>
                 <DashboardLayout mode="customer">
                   <CustomerDashboardPage initialTab="overview" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireNonAdmin>
             }
           />
           <Route
             path="/customer/requests"
             element={
-              <RequireAuth>
+              <RequireNonAdmin>
                 <DashboardLayout mode="customer">
                   <CustomerDashboardPage initialTab="requests" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireNonAdmin>
             }
           />
           <Route
             path="/customer/jobs"
             element={
-              <RequireAuth>
+              <RequireNonAdmin>
                 <DashboardLayout mode="customer">
                   <CustomerDashboardPage initialTab="jobs" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireNonAdmin>
             }
           />
           <Route
             path="/customer/messages"
             element={
-              <RequireAuth>
+              <RequireNonAdmin>
                 <DashboardLayout mode="customer">
                   <MessagesPage workspaceMode="customer" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireNonAdmin>
             }
           />
           <Route
             path="/customer/messages/:conversationId"
             element={
-              <RequireAuth>
+              <RequireNonAdmin>
                 <DashboardLayout mode="customer">
                   <MessagesPage workspaceMode="customer" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireNonAdmin>
             }
           />
           <Route
             path="/customer/notifications"
             element={
-              <RequireAuth>
+              <RequireNonAdmin>
                 <DashboardLayout mode="customer">
                   <NotificationsPage workspaceMode="customer" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireNonAdmin>
             }
           />
 
           <Route
             path="/provider/dashboard"
             element={
-              <RequireAuth>
+              <RequireProvider>
                 <DashboardLayout mode="provider">
                   <ProviderDashboardPage initialTab="overview" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireProvider>
             }
           />
           <Route
             path="/provider/requests"
             element={
-              <RequireAuth>
+              <RequireProvider>
                 <DashboardLayout mode="provider">
                   <ProviderDashboardPage initialTab="requests" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireProvider>
             }
           />
           <Route
             path="/provider/jobs"
             element={
-              <RequireAuth>
+              <RequireProvider>
                 <DashboardLayout mode="provider">
                   <ProviderDashboardPage initialTab="jobs" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireProvider>
             }
           />
           <Route
             path="/provider/availability"
             element={
-              <RequireAuth>
+              <RequireProvider>
                 <DashboardLayout mode="provider">
                   <ProviderAvailabilityPage />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireProvider>
             }
           />
           <Route
             path="/provider/listings"
             element={
-              <RequireAuth>
+              <RequireProvider>
                 <DashboardLayout mode="provider">
                   <ProviderListingsPage />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireProvider>
             }
           />
           <Route
             path="/provider/portfolio"
             element={
-              <RequireAuth>
+              <RequireProvider>
                 <DashboardLayout mode="provider">
                   <ProviderPortfolioPage />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireProvider>
             }
           />
           <Route
             path="/provider/messages"
             element={
-              <RequireAuth>
+              <RequireProvider>
                 <DashboardLayout mode="provider">
                   <MessagesPage workspaceMode="provider" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireProvider>
             }
           />
           <Route
             path="/provider/messages/:conversationId"
             element={
-              <RequireAuth>
+              <RequireProvider>
                 <DashboardLayout mode="provider">
                   <MessagesPage workspaceMode="provider" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireProvider>
             }
           />
           <Route
             path="/provider/notifications"
             element={
-              <RequireAuth>
+              <RequireProvider>
                 <DashboardLayout mode="provider">
                   <NotificationsPage workspaceMode="provider" />
                 </DashboardLayout>
-              </RequireAuth>
+              </RequireProvider>
             }
           />
 
@@ -534,9 +583,12 @@ export default function App() {
 
           <Route path="*" element={<PublicLayout><NotFoundPage /></PublicLayout>} />
         </Routes>
+            </Suspense>
       </BrowserRouter>
       </RealtimeProvider>
     </AuthProvider>
     </CookieConsentProvider>
   );
 }
+
+// Configures lazy-loaded application routes, role-based guards, layouts, and global UI providers.

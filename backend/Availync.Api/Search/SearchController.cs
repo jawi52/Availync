@@ -1,12 +1,15 @@
+using Availync.Api.Extensions;
 using Availync.Core.Models;
 using Availync.Engine.Search;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Availync.Api.Search;
 
 [IgnoreAntiforgeryToken]
 [ApiController]
 [Route("api/search")]
+[EnableRateLimiting(AuthExtensions.PublicSearchRateLimitPolicy)]
 public sealed class SearchController : ControllerBase
 {
     private readonly EngineHost _host;
@@ -237,3 +240,5 @@ public sealed class SearchController : ControllerBase
 public sealed record RelaxedSearchRequest(
     SearchQuery? Query,
     SearchOverrides? AcceptedRelaxations);
+
+// Exposes rate-limited autocomplete, structured provider search, and relaxed search endpoints.

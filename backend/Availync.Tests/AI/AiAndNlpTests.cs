@@ -91,6 +91,8 @@ public sealed class AiAndNlpTests
         public Task<IReadOnlyList<CatalogueName>> GetActiveCategoriesAsync(CancellationToken ct = default) => Task.FromResult(Cats);
         public Task<IReadOnlyList<CatalogueName>> GetActiveSkillsForCategoryAsync(int categoryId, CancellationToken ct = default) =>
             Task.FromResult(Skills.TryGetValue(categoryId, out var s) ? s : (IReadOnlyList<CatalogueName>)Array.Empty<CatalogueName>());
+        public Task<IReadOnlyDictionary<int, IReadOnlyList<CatalogueName>>> GetActiveSkillsByCategoryAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<int, IReadOnlyList<CatalogueName>>>(Skills);
         public Task<IReadOnlyList<CatalogueName>> GetActiveAreasAsync(CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<CatalogueName>>(new List<CatalogueName> { new(1, "Johar Town"), new(2, "Gulberg") });
     }
@@ -157,6 +159,7 @@ public sealed class AiAndNlpTests
         public Task StartJobAsync(int jobId, int providerUserId, CancellationToken ct = default) => Task.CompletedTask;
         public Task CompleteJobAsync(int jobId, int providerUserId, CancellationToken ct = default) => Task.CompletedTask;
         public Task CancelJobAsync(int jobId, int actingUserId, string reason, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<int?> GetJobProviderUserIdAsync(int jobId, CancellationToken ct = default) => Task.FromResult<int?>(null);
     }
 
     private sealed class FakeNotificationRepo : INotificationRepository
@@ -918,3 +921,5 @@ public sealed class AiAndNlpTests
             => Task.FromResult(IsHealthy);
     }
 }
+
+// Tests LLM provider failover, budget controls, rate limits, NLP parsing, and assistant workflows.

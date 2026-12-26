@@ -1,5 +1,6 @@
 using Availync.Api.Auth;
 using Availync.Api.Hubs;
+using Availync.Api.Services;
 using Availync.Data;
 using Availync.Data.Marketplace;
 using Availync.Data.Marketplace.StateMachines;
@@ -20,17 +21,23 @@ public class JobsController : ControllerBase
     private readonly ICurrentUser _currentUser;
     private readonly ISqlConnectionFactory? _connectionFactory;
     private readonly IHubContext<ChatHub>? _chatHub;
+    private readonly IProviderIndexRefresher? _indexRefresher;
+    private readonly ILogger<JobsController>? _logger;
 
     public JobsController(
         IMarketplaceRepository repository,
         ICurrentUser currentUser,
         ISqlConnectionFactory? connectionFactory = null,
-        IHubContext<ChatHub>? chatHub = null)
+        IHubContext<ChatHub>? chatHub = null,
+        IProviderIndexRefresher? indexRefresher = null,
+        ILogger<JobsController>? logger = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _currentUser = currentUser ?? throw new ArgumentNullException(nameof(currentUser));
         _connectionFactory = connectionFactory;
         _chatHub = chatHub;
+        _indexRefresher = indexRefresher;
+        _logger = logger;
     }
 
     [HttpGet("my-jobs")]
@@ -110,6 +117,7 @@ public class JobsController : ControllerBase
         try
         {
             await _repository.CompleteJobAsync(id, providerUserId, ct);
+            await TryRefreshProviderAsync(providerUserId, id);
 
             if (_connectionFactory != null && _chatHub != null)
             {
@@ -175,6 +183,7 @@ public class JobsController : ControllerBase
         try
         {
             await _repository.CancelJobAsync(id, actingUserId, request.Reason.Trim(), ct);
+            await TryRefreshProviderForJobAsync(id, ct);
             return Ok(new
             {
                 jobId = id,
@@ -199,6 +208,35 @@ public class JobsController : ControllerBase
             return NotFound(new { error = "NotFound", message = ex.Message });
         }
     }
+    private async Task TryRefreshProviderAsync(int providerUserId, int jobId)
+    {
+        if (_indexRefresher is null)
+            return;
+        try
+        {
+            await _indexRefresher.RefreshProviderAsync(providerUserId);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Provider index refresh failed for ProviderUserId={ProviderUserId}, JobId={JobId}.", providerUserId, jobId);
+        }
+    }
+
+    private async Task TryRefreshProviderForJobAsync(int jobId, CancellationToken ct)
+    {
+        if (_indexRefresher is null)
+            return;
+        try
+        {
+            var providerUserId = await _repository.GetJobProviderUserIdAsync(jobId, ct);
+            if (providerUserId.HasValue)
+                await _indexRefresher.RefreshProviderAsync(providerUserId.Value);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger?.LogWarning(ex, "Provider index refresh failed after job cancellation for JobId={JobId}.", jobId);
+        }
+    }
 }
 
 public record CancelJobApiRequest(
@@ -212,3 +250,5 @@ internal sealed class ClearedConvBroadcastRow
     public int ProviderUserId { get; set; }
     public DateTime ClearedAtUtc { get; set; }
 }
+
+// Lists role-scoped jobs and drives start, complete, and cancel transitions with index refreshes and chat clearing.
