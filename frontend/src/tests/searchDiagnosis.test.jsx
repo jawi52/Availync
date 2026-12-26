@@ -207,4 +207,29 @@ describe('SearchResultsPage zero-result diagnosis and relaxation apply', () => {
     expect(screen.getAllByText('Available 30 min after requested time').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Best match')).toBeInTheDocument();
   });
+
+  it('renders responsive wrapping empty state with long explanation and no relaxation suggestions', async () => {
+    searchApi.search.mockResolvedValue({
+      results: [],
+      stageFunnel: [],
+      diagnosis: {
+        limitingConstraints: ['Category'],
+        explanation:
+          'No_unbroken_long_token_provider_service_matched_your_specialized_natural_language_request_in_this_area.',
+      },
+      relaxationSuggestions: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/search?categoryId=1&city=Lahore&area=Anarkali']}>
+        <SearchResultsPage />
+      </MemoryRouter>
+    );
+
+    const emptyCard = await screen.findByTestId('search-empty-state');
+    expect(emptyCard.className).toContain('overflow-hidden');
+    const resetBtn = emptyCard.querySelector('button');
+    expect(resetBtn).not.toBeNull();
+    expect(resetBtn).toHaveClass('av-btn-wrap');
+  });
 });

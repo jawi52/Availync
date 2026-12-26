@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
+
+if (typeof maplibregl.setWorkerUrl === "function" && maplibreWorkerUrl) {
+  maplibregl.setWorkerUrl(maplibreWorkerUrl);
+}
 
 const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const OSM_FALLBACK_STYLE = {
@@ -67,6 +72,9 @@ export default function AvailyncMap({
         }
       };
       map.on("error", mapErrorHandlerRef.current);
+      map.once("load", () => {
+        map.resize();
+      });
 
       mapRef.current = map;
     } catch {
@@ -76,7 +84,18 @@ export default function AvailyncMap({
       return undefined;
     }
 
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== "undefined" && containerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        map.resize();
+      });
+      resizeObserver.observe(containerRef.current);
+    }
+
     return () => {
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
       if (mapErrorHandlerRef.current) {
         map.off("error", mapErrorHandlerRef.current);
         mapErrorHandlerRef.current = null;

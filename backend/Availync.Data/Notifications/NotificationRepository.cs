@@ -280,6 +280,12 @@ public sealed class NotificationRepository : INotificationRepository
 
     public async Task<bool> DeleteAsync(int notificationId, int userId, CancellationToken ct = default)
     {
+        const string unlinkDeliverySql = @"
+            UPDATE AdminAnnouncementDeliveries
+            SET notification_id = NULL
+            WHERE notification_id = @NotificationId
+              AND recipient_user_id = @UserId;";
+
         const string sql = @"
             DELETE FROM Notifications
             WHERE notification_id = @NotificationId
@@ -287,9 +293,22 @@ public sealed class NotificationRepository : INotificationRepository
 
         await using var conn = _connectionFactory.Create();
         await conn.OpenAsync(ct);
-        int affected = await conn.ExecuteAsync(
-            new CommandDefinition(sql, new { NotificationId = notificationId, UserId = userId }, cancellationToken: ct));
-        return affected > 0;
+        await using var trans = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+        try
+        {
+            await conn.ExecuteAsync(
+                new CommandDefinition(unlinkDeliverySql, new { NotificationId = notificationId, UserId = userId }, trans, cancellationToken: ct));
+
+            int affected = await conn.ExecuteAsync(
+                new CommandDefinition(sql, new { NotificationId = notificationId, UserId = userId }, trans, cancellationToken: ct));
+            await trans.CommitAsync(ct);
+            return affected > 0;
+        }
+        catch
+        {
+            await trans.RollbackAsync(ct);
+            throw;
+        }
     }
 
     public async Task<int> DeleteAllAsync(int userId, string? role = null, CancellationToken ct = default)
@@ -304,6 +323,14 @@ public sealed class NotificationRepository : INotificationRepository
         {
             if (normalizedRole == null)
             {
+                const string unlinkDeliveriesSql = @"
+                    UPDATE AdminAnnouncementDeliveries
+                    SET notification_id = NULL
+                    WHERE recipient_user_id = @UserId
+                      AND notification_id IS NOT NULL;";
+                await conn.ExecuteAsync(
+                    new CommandDefinition(unlinkDeliveriesSql, new { UserId = userId }, trans, cancellationToken: ct));
+
                 const string outboxSql = @"
                     DELETE FROM NotificationOutbox
                     WHERE recipient_user_id = @UserId;";
@@ -318,6 +345,17 @@ public sealed class NotificationRepository : INotificationRepository
                 await trans.CommitAsync(ct);
                 return affectedAll;
             }
+
+            string unlinkScopedDeliveriesSql = $@"
+                UPDATE d
+                SET d.notification_id = NULL
+                FROM AdminAnnouncementDeliveries d
+                INNER JOIN Notifications n ON n.notification_id = d.notification_id
+                {AudienceApplySql}
+                WHERE n.recipient_user_id = @UserId
+                  {roleWhere};";
+            await conn.ExecuteAsync(
+                new CommandDefinition(unlinkScopedDeliveriesSql, new { UserId = userId }, trans, cancellationToken: ct));
 
             string outboxScopedSql = $@"
                 DELETE o

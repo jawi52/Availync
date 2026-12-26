@@ -194,6 +194,7 @@ export default function NotificationsPage({ workspaceMode = null }) {
 
   const handleDelete = async (e, id) => {
     e.stopPropagation();
+    setError(null);
     setBusyId(id);
     try {
       await notificationsApi.deleteNotification(id);

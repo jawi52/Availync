@@ -60,6 +60,14 @@ textarea:focus-visible {
   cursor: not-allowed;
 }
 
+.av-btn-wrap {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.35;
+  border-radius: var(--av-radius-md);
+  min-height: 40px;
+}
+
 .av-btn-aubergine {
   background-color: var(--av-aubergine);
   color: #ffffff;

@@ -695,7 +695,7 @@ export default function SearchResultsPage() {
                     className="av-card p-3 position-absolute end-0"
                     style={{
                       top: 'calc(100% + 10px)',
-                      width: 'min(440px, 90vw)',
+                      width: 'min(440px, calc(100vw - 2rem))',
                       zIndex: 1050,
                       boxShadow: 'var(--av-shadow-lg)',
                       border: '1px solid var(--av-border-strong)',
@@ -945,14 +945,16 @@ export default function SearchResultsPage() {
           <ErrorBanner error={error} onRetry={runSearch} />
 
           {!loading && !error && (!categoryId || !activeLocation) && (
-            <div className="av-card p-4 p-md-5 text-center mb-4">
-              <h2 className="h5 fw-bold mb-2">Select your service and location</h2>
-              <p className="text-muted small mb-3">
-                Choose a service category, city, and area above — or click anywhere on the map to pin your location.
-              </p>
-              <Link to="/request/new" className="av-btn av-btn-aubergine av-btn-press">
-                Start guided request &rarr;
-              </Link>
+            <div className="av-card p-3 p-sm-4 p-md-5 text-center mb-4">
+              <div className="mx-auto" style={{ maxWidth: 520 }}>
+                <h2 className="h5 fw-bold mb-2">Select your service and location</h2>
+                <p className="text-muted small mb-3 text-break">
+                  Choose a service category, city, and area above — or click anywhere on the map to pin your location.
+                </p>
+                <Link to="/request/new" className="av-btn av-btn-aubergine av-btn-press av-btn-wrap">
+                  Start guided request &rarr;
+                </Link>
+              </div>
             </div>
           )}
 
@@ -1179,101 +1181,105 @@ export default function SearchResultsPage() {
       )}
 
       {!loading && !error && Boolean(categoryId && activeLocation) && searchOutcome && results.length === 0 && (
-        <div className="av-card p-4">
-          <h2 className="h6 fw-bold mb-2">Why no providers matched</h2>
+        <div className="av-card p-3 p-sm-4 p-md-5 text-center text-sm-start overflow-hidden" data-testid="search-empty-state">
+          <div className="mx-auto mx-sm-0" style={{ maxWidth: 720 }}>
+            <h2 className="h5 fw-bold mb-2">Why no providers matched</h2>
 
-          <div
-            className="p-3 rounded-3 small mb-3 fw-medium"
-            style={{ backgroundColor: 'var(--av-cream-alt)', color: 'var(--av-dark)' }}
-          >
-            {searchOutcome?.diagnosis?.explanation ||
-              searchOutcome?.diagnosis?.summary ||
-              'No providers matched all of your current filters.'}
-          </div>
+            <div
+              className="p-3 rounded-3 small mb-3 fw-medium text-break"
+              style={{ backgroundColor: 'var(--av-cream-alt)', color: 'var(--av-dark)', lineHeight: 1.5 }}
+            >
+              {searchOutcome?.diagnosis?.explanation ||
+                searchOutcome?.diagnosis?.summary ||
+                'No providers matched all of your current filters.'}
+            </div>
 
-          {(() => {
-            const constraintNames = (searchOutcome?.diagnosis?.limitingConstraints || []).map((c) => {
-              const map = ['Category', 'Skills', 'Location', 'Availability', 'MinRating', 'MinExperience', 'Budget'];
-              return typeof c === 'number' ? map[c] : c;
-            });
-            const suggestions = searchOutcome?.relaxationSuggestions || [];
-            const hasSkillsFix = constraintNames.includes('Skills') && selectedSkillIds.length > 0;
-            const hasBudgetFix = constraintNames.includes('Budget') && budget && !suggestions.some((s) => s.overrides?.budget != null);
-            const hasRatingFix = constraintNames.includes('MinRating') && minRating && !suggestions.some((s) => s.overrides?.minRating != null);
-            const hasTimeFix = constraintNames.includes('Availability') && whenDate && whenTime && !suggestions.some((s) => s.kind === 'TimeWindow' || s.kind === 3);
-            const hasRadiusFix = constraintNames.includes('Location') && Number(radiusKm) < 30 && !suggestions.some((s) => s.overrides?.searchRadiusKm != null);
+            {(() => {
+              const constraintNames = (searchOutcome?.diagnosis?.limitingConstraints || []).map((c) => {
+                const map = ['Category', 'Skills', 'Location', 'Availability', 'MinRating', 'MinExperience', 'Budget'];
+                return typeof c === 'number' ? map[c] : c;
+              });
+              const suggestions = searchOutcome?.relaxationSuggestions || [];
+              const hasSkillsFix = constraintNames.includes('Skills') && selectedSkillIds.length > 0;
+              const hasBudgetFix = constraintNames.includes('Budget') && budget && !suggestions.some((s) => s.overrides?.budget != null);
+              const hasRatingFix = constraintNames.includes('MinRating') && minRating && !suggestions.some((s) => s.overrides?.minRating != null);
+              const hasTimeFix = constraintNames.includes('Availability') && whenDate && whenTime && !suggestions.some((s) => s.kind === 'TimeWindow' || s.kind === 3);
+              const hasRadiusFix = constraintNames.includes('Location') && Number(radiusKm) < 30 && !suggestions.some((s) => s.overrides?.searchRadiusKm != null);
 
-            if (suggestions.length === 0 && !hasSkillsFix && !hasBudgetFix && !hasRatingFix && !hasTimeFix && !hasRadiusFix) {
+              if (suggestions.length === 0 && !hasSkillsFix && !hasBudgetFix && !hasRatingFix && !hasTimeFix && !hasRadiusFix) {
+                return (
+                  <div className="d-grid d-sm-flex gap-2">
+                    <button type="button" onClick={handleReset} className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3">
+                      Reset all filters
+                    </button>
+                  </div>
+                );
+              }
+
               return (
-                <button type="button" onClick={handleReset} className="av-btn av-btn-aubergine av-btn-press btn-sm">
-                  Reset all filters
-                </button>
-              );
-            }
-
-            return (
-              <div>
-                <div className="small text-muted mb-2">Click an option below to apply that change:</div>
-                <div className="d-flex flex-wrap gap-2">
-                  {suggestions.map((sug, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => handleApplyRelaxation(sug)}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: {sug.description || sug.explanation || sug.label || 'Relax requirement'}
-                    </button>
-                  ))}
-                  {hasSkillsFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('Skills')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Remove skill filters
-                    </button>
-                  )}
-                  {hasBudgetFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('Budget')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Remove budget limit
-                    </button>
-                  )}
-                  {hasRatingFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('MinRating')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Show providers of any rating
-                    </button>
-                  )}
-                  {hasTimeFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('Availability')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Search any available time
-                    </button>
-                  )}
-                  {hasRadiusFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('Location')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Widen radius to 30 km
-                    </button>
-                  )}
+                <div>
+                  <div className="small text-muted mb-2">Click an option below to apply that change:</div>
+                  <div className="d-grid d-sm-flex flex-sm-wrap gap-2">
+                    {suggestions.map((sug, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleApplyRelaxation(sug)}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: {sug.description || sug.explanation || sug.label || 'Relax requirement'}
+                      </button>
+                    ))}
+                    {hasSkillsFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('Skills')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Remove skill filters
+                      </button>
+                    )}
+                    {hasBudgetFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('Budget')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Remove budget limit
+                      </button>
+                    )}
+                    {hasRatingFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('MinRating')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Show providers of any rating
+                      </button>
+                    )}
+                    {hasTimeFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('Availability')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Search any available time
+                      </button>
+                    )}
+                    {hasRadiusFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('Location')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Widen radius to 30 km
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })()}
+              );
+            })()}
+          </div>
         </div>
       )}
         </div>

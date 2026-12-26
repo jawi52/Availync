@@ -275,6 +275,53 @@ public class NotificationsAndMessagingIntegrationTests : IAsyncLifetime
         Assert.Equal(0, await _notifications.GetUnreadCountAsync(CustomerId));
     }
 
+    [Fact]
+    public async Task AdminAnnouncementNotifications_CanBeDeletedIndividuallyAndViaClearAll()
+    {
+        int? n1 = await _notifications.CreateAsync(new CreateNotificationCommand(
+            CustomerId, "Announcement:System", "[High] Maintenance", "Planned downtime.", IsEssential: true));
+        int? n2 = await _notifications.CreateAsync(new CreateNotificationCommand(
+            CustomerId, "Announcement:General", "[Normal] Welcome", "Welcome to Availync.", IsEssential: false));
+        Assert.NotNull(n1);
+        Assert.NotNull(n2);
+
+        await using var conn = new SqlConnection(_connectionString);
+        await conn.OpenAsync();
+        int annId = await conn.ExecuteScalarAsync<int>("""
+            INSERT INTO AdminAnnouncements (created_by_user_id, title, message, category, priority, target_audience, status, published_at_utc)
+            VALUES (@AdminId, 'Test Ann', 'Test Msg', 'System', 'High', 'All', 'Published', SYSUTCDATETIME());
+            SELECT CAST(SCOPE_IDENTITY() AS int);
+            """, new { AdminId });
+        int annId2 = await conn.ExecuteScalarAsync<int>("""
+            INSERT INTO AdminAnnouncements (created_by_user_id, title, message, category, priority, target_audience, status, published_at_utc)
+            VALUES (@AdminId, 'Test Ann 2', 'Test Msg 2', 'General', 'Normal', 'All', 'Published', SYSUTCDATETIME());
+            SELECT CAST(SCOPE_IDENTITY() AS int);
+            """, new { AdminId });
+
+        await conn.ExecuteAsync("""
+            INSERT INTO AdminAnnouncementDeliveries (announcement_id, recipient_user_id, notification_id)
+            VALUES (@Ann1, @CustId, @N1), (@Ann2, @CustId, @N2);
+            """, new { Ann1 = annId, Ann2 = annId2, CustId = CustomerId, N1 = n1.Value, N2 = n2.Value });
+
+        // Individual delete of an Admin-announcement-linked notification must succeed without FK failure
+        Assert.True(await _notifications.DeleteAsync(n1.Value, CustomerId));
+
+        // Delivery record must be preserved with notification_id = NULL
+        int? remainingLink1 = await conn.ExecuteScalarAsync<int?>(
+            "SELECT notification_id FROM AdminAnnouncementDeliveries WHERE announcement_id = @AnnId AND recipient_user_id = @CustId;",
+            new { AnnId = annId, CustId = CustomerId });
+        Assert.Null(remainingLink1);
+
+        // Role-scoped Clear All must also succeed for Admin-announcement-linked notifications
+        int cleared = await _notifications.DeleteAllAsync(CustomerId, role: "customer");
+        Assert.True(cleared >= 1);
+
+        int? remainingLink2 = await conn.ExecuteScalarAsync<int?>(
+            "SELECT notification_id FROM AdminAnnouncementDeliveries WHERE announcement_id = @Ann2 AND recipient_user_id = @CustId;",
+            new { Ann2 = annId2, CustId = CustomerId });
+        Assert.Null(remainingLink2);
+    }
+
     private async Task SeedBaseTestDataAsync()
     {
         await using var conn = new SqlConnection(_connectionString);
@@ -329,6 +376,9 @@ public class NotificationsAndMessagingIntegrationTests : IAsyncLifetime
         await conn.OpenAsync();
 
         const string sql = @"
+            DELETE FROM AdminAnnouncementDeliveries WHERE recipient_user_id IN (@CId, @PId, @TId, @AId)
+                OR announcement_id IN (SELECT announcement_id FROM AdminAnnouncements WHERE created_by_user_id = @AId);
+            DELETE FROM AdminAnnouncements WHERE created_by_user_id = @AId;
             DELETE FROM NotificationOutbox WHERE recipient_user_id IN (@CId, @PId, @TId, @AId);
             DELETE FROM Notifications WHERE recipient_user_id IN (@CId, @PId, @TId, @AId);
             DELETE FROM NotificationPreferences WHERE user_id IN (@CId, @PId, @TId, @AId);
