@@ -56,7 +56,8 @@ public sealed record NotificationDto(
     bool IsRead,
     DateTime CreatedAtUtc,
     DateTime? ReadAtUtc,
-    DateTime? ExpiresAtUtc);
+    DateTime? ExpiresAtUtc,
+    string? Audience = null);
 
 public sealed record NotificationPreferencesDto(
     int UserId,

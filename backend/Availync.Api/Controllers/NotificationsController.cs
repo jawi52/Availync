@@ -25,18 +25,31 @@ public sealed class NotificationsController : ControllerBase
         [FromQuery] string? eventType = null,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] string? role = null,
         CancellationToken ct = default)
     {
+        if (!TryNormalizeRole(role, out var normalizedRole))
+        {
+            return BadRequest(new { error = "ValidationError", message = "Invalid role filter. Allowed values are 'customer' or 'provider'." });
+        }
+
         int userId = _currentUser.RequireUserId();
-        var result = await _notifications.GetNotificationsAsync(userId, unreadOnly, eventType, page, pageSize, ct);
+        var result = await _notifications.GetNotificationsAsync(userId, unreadOnly, eventType, page, pageSize, normalizedRole, ct);
         return Ok(result);
     }
 
     [HttpGet("unread-count")]
-    public async Task<IActionResult> GetUnreadCount(CancellationToken ct = default)
+    public async Task<IActionResult> GetUnreadCount(
+        [FromQuery] string? role = null,
+        CancellationToken ct = default)
     {
+        if (!TryNormalizeRole(role, out var normalizedRole))
+        {
+            return BadRequest(new { error = "ValidationError", message = "Invalid role filter. Allowed values are 'customer' or 'provider'." });
+        }
+
         int userId = _currentUser.RequireUserId();
-        int unreadCount = await _notifications.GetUnreadCountAsync(userId, ct);
+        int unreadCount = await _notifications.GetUnreadCountAsync(userId, normalizedRole, ct);
         return Ok(new { unreadCount });
     }
 
@@ -54,10 +67,17 @@ public sealed class NotificationsController : ControllerBase
     }
 
     [HttpPatch("read-all")]
-    public async Task<IActionResult> MarkAllAsRead(CancellationToken ct = default)
+    public async Task<IActionResult> MarkAllAsRead(
+        [FromQuery] string? role = null,
+        CancellationToken ct = default)
     {
+        if (!TryNormalizeRole(role, out var normalizedRole))
+        {
+            return BadRequest(new { error = "ValidationError", message = "Invalid role filter. Allowed values are 'customer' or 'provider'." });
+        }
+
         int userId = _currentUser.RequireUserId();
-        int updatedCount = await _notifications.MarkAllAsReadAsync(userId, ct);
+        int updatedCount = await _notifications.MarkAllAsReadAsync(userId, normalizedRole, ct);
         return Ok(new { updatedCount });
     }
 
@@ -75,11 +95,37 @@ public sealed class NotificationsController : ControllerBase
     }
 
     [HttpDelete]
-    public async Task<IActionResult> ClearAll(CancellationToken ct = default)
+    public async Task<IActionResult> ClearAll(
+        [FromQuery] string? role = null,
+        CancellationToken ct = default)
     {
+        if (!TryNormalizeRole(role, out var normalizedRole))
+        {
+            return BadRequest(new { error = "ValidationError", message = "Invalid role filter. Allowed values are 'customer' or 'provider'." });
+        }
+
         int userId = _currentUser.RequireUserId();
-        int deletedCount = await _notifications.DeleteAllAsync(userId, ct);
+        int deletedCount = await _notifications.DeleteAllAsync(userId, normalizedRole, ct);
         return Ok(new { deletedCount });
+    }
+
+    private static bool TryNormalizeRole(string? role, out string? normalized)
+    {
+        if (string.IsNullOrWhiteSpace(role))
+        {
+            normalized = null;
+            return true;
+        }
+
+        var trimmed = role.Trim().ToLowerInvariant();
+        if (trimmed is "customer" or "provider")
+        {
+            normalized = trimmed;
+            return true;
+        }
+
+        normalized = null;
+        return false;
     }
 
     [HttpGet("preferences")]

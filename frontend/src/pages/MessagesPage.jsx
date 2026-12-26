@@ -51,18 +51,31 @@ export default function MessagesPage({ workspaceMode = null }) {
   const messagesEndRef = useRef(null);
   const threadSeqRef = useRef(0);
 
+  const apiRole = resolvedMode || '';
+  const currentUserId = user?.id != null ? Number(user.id) : null;
+
   const loadConversations = useCallback(async () => {
     setLoadingList(true);
     setError(null);
+    setConversations([]);
     try {
-      const res = await messagingApi.getConversations(1, 50);
-      setConversations(res?.items || []);
+      const res = await messagingApi.getConversations(1, 50, apiRole);
+      const rawItems = res?.items || [];
+      const scopedItems =
+        !apiRole || currentUserId == null
+          ? rawItems
+          : rawItems.filter((c) =>
+              apiRole === 'provider'
+                ? Number(c.providerUserId) === currentUserId
+                : Number(c.customerUserId) === currentUserId
+            );
+      setConversations(scopedItems);
     } catch (err) {
       setError(err);
     } finally {
       setLoadingList(false);
     }
-  }, []);
+  }, [apiRole, currentUserId]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -94,6 +107,22 @@ export default function MessagesPage({ workspaceMode = null }) {
         ]);
 
         if (seq !== threadSeqRef.current) return;
+        if (
+          apiRole &&
+          currentUserId != null &&
+          conv &&
+          ((apiRole === 'provider' && Number(conv.providerUserId) !== currentUserId) ||
+            (apiRole === 'customer' && Number(conv.customerUserId) !== currentUserId))
+        ) {
+          setSelectedConv(null);
+          setMessages([]);
+          setChatError(
+            apiRole === 'provider'
+              ? 'This conversation belongs to your Customer account. Switch to Customer Messages to view it.'
+              : 'This conversation belongs to your Provider account. Switch to Provider Messages to view it.'
+          );
+          return;
+        }
         setSelectedConv(conv);
 
         if (conv?.status === 'Cleared' || msgRes?.__cleared) {
@@ -124,7 +153,7 @@ export default function MessagesPage({ workspaceMode = null }) {
         }
       }
     },
-    [refreshUnreadCounts]
+    [refreshUnreadCounts, apiRole, currentUserId]
   );
 
   useEffect(() => {

@@ -163,39 +163,47 @@ public sealed class NotificationRepository : INotificationRepository
         string? eventType = null,
         int page = 1,
         int pageSize = 20,
+        string? role = null,
         CancellationToken ct = default)
     {
         page = Math.Clamp(page, 1, 100_000);
         pageSize = Math.Clamp(pageSize, 1, 100);
         int offset = (page - 1) * pageSize;
         string? normalizedType = string.IsNullOrWhiteSpace(eventType) ? null : eventType.Trim();
+        string? normalizedRole = NormalizeRole(role);
+        string roleWhere = BuildRoleWhereClause(normalizedRole);
 
-        const string sql = @"
+        string sql = $@"
             SELECT COUNT(*)
-            FROM Notifications
-            WHERE recipient_user_id = @UserId
-              AND (expires_at_utc IS NULL OR expires_at_utc > SYSUTCDATETIME())
-              AND (@UnreadOnly IS NULL OR is_read = CASE WHEN @UnreadOnly = 1 THEN 0 ELSE is_read END)
-              AND (@EventType IS NULL OR event_type = @EventType);
+            FROM Notifications n
+            {AudienceApplySql}
+            WHERE n.recipient_user_id = @UserId
+              AND (n.expires_at_utc IS NULL OR n.expires_at_utc > SYSUTCDATETIME())
+              AND (@UnreadOnly IS NULL OR n.is_read = CASE WHEN @UnreadOnly = 1 THEN 0 ELSE n.is_read END)
+              AND (@EventType IS NULL OR n.event_type = @EventType)
+              {roleWhere};
 
             SELECT
-                notification_id AS NotificationId,
-                recipient_user_id AS RecipientUserId,
-                event_type AS EventType,
-                title AS Title,
-                description AS Description,
-                related_entity_type AS RelatedEntityType,
-                related_entity_id AS RelatedEntityId,
-                is_read AS IsRead,
-                created_at_utc AS CreatedAtUtc,
-                read_at_utc AS ReadAtUtc,
-                expires_at_utc AS ExpiresAtUtc
-            FROM Notifications
-            WHERE recipient_user_id = @UserId
-              AND (expires_at_utc IS NULL OR expires_at_utc > SYSUTCDATETIME())
-              AND (@UnreadOnly IS NULL OR is_read = CASE WHEN @UnreadOnly = 1 THEN 0 ELSE is_read END)
-              AND (@EventType IS NULL OR event_type = @EventType)
-            ORDER BY created_at_utc DESC, notification_id DESC
+                n.notification_id AS NotificationId,
+                n.recipient_user_id AS RecipientUserId,
+                n.event_type AS EventType,
+                n.title AS Title,
+                n.description AS Description,
+                n.related_entity_type AS RelatedEntityType,
+                n.related_entity_id AS RelatedEntityId,
+                n.is_read AS IsRead,
+                n.created_at_utc AS CreatedAtUtc,
+                n.read_at_utc AS ReadAtUtc,
+                n.expires_at_utc AS ExpiresAtUtc,
+                aud.Audience AS Audience
+            FROM Notifications n
+            {AudienceApplySql}
+            WHERE n.recipient_user_id = @UserId
+              AND (n.expires_at_utc IS NULL OR n.expires_at_utc > SYSUTCDATETIME())
+              AND (@UnreadOnly IS NULL OR n.is_read = CASE WHEN @UnreadOnly = 1 THEN 0 ELSE n.is_read END)
+              AND (@EventType IS NULL OR n.event_type = @EventType)
+              {roleWhere}
+            ORDER BY n.created_at_utc DESC, n.notification_id DESC
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;";
 
         await using var conn = _connectionFactory.Create();
@@ -216,14 +224,17 @@ public sealed class NotificationRepository : INotificationRepository
         return new PagedResult<NotificationDto>(items, totalCount, page, pageSize);
     }
 
-    public async Task<int> GetUnreadCountAsync(int userId, CancellationToken ct = default)
+    public async Task<int> GetUnreadCountAsync(int userId, string? role = null, CancellationToken ct = default)
     {
-        const string sql = @"
+        string roleWhere = BuildRoleWhereClause(NormalizeRole(role));
+        string sql = $@"
             SELECT COUNT(*)
-            FROM Notifications
-            WHERE recipient_user_id = @UserId
-              AND is_read = 0
-              AND (expires_at_utc IS NULL OR expires_at_utc > SYSUTCDATETIME());";
+            FROM Notifications n
+            {AudienceApplySql}
+            WHERE n.recipient_user_id = @UserId
+              AND n.is_read = 0
+              AND (n.expires_at_utc IS NULL OR n.expires_at_utc > SYSUTCDATETIME())
+              {roleWhere};";
 
         await using var conn = _connectionFactory.Create();
         await conn.OpenAsync(ct);
@@ -247,15 +258,19 @@ public sealed class NotificationRepository : INotificationRepository
         return affected > 0;
     }
 
-    public async Task<int> MarkAllAsReadAsync(int userId, CancellationToken ct = default)
+    public async Task<int> MarkAllAsReadAsync(int userId, string? role = null, CancellationToken ct = default)
     {
-        const string sql = @"
-            UPDATE Notifications
-            SET is_read = 1,
-                read_at_utc = SYSUTCDATETIME()
-            WHERE recipient_user_id = @UserId
-              AND is_read = 0
-              AND (expires_at_utc IS NULL OR expires_at_utc > SYSUTCDATETIME());";
+        string roleWhere = BuildRoleWhereClause(NormalizeRole(role));
+        string sql = $@"
+            UPDATE n
+            SET n.is_read = 1,
+                n.read_at_utc = SYSUTCDATETIME()
+            FROM Notifications n
+            {AudienceApplySql}
+            WHERE n.recipient_user_id = @UserId
+              AND n.is_read = 0
+              AND (n.expires_at_utc IS NULL OR n.expires_at_utc > SYSUTCDATETIME())
+              {roleWhere};";
 
         await using var conn = _connectionFactory.Create();
         await conn.OpenAsync(ct);
@@ -277,25 +292,51 @@ public sealed class NotificationRepository : INotificationRepository
         return affected > 0;
     }
 
-    public async Task<int> DeleteAllAsync(int userId, CancellationToken ct = default)
+    public async Task<int> DeleteAllAsync(int userId, string? role = null, CancellationToken ct = default)
     {
-        const string sql = @"
-            DELETE FROM Notifications
-            WHERE recipient_user_id = @UserId;";
+        string? normalizedRole = NormalizeRole(role);
+        string roleWhere = BuildRoleWhereClause(normalizedRole);
 
         await using var conn = _connectionFactory.Create();
         await conn.OpenAsync(ct);
         await using var trans = (SqlTransaction)await conn.BeginTransactionAsync(ct);
         try
         {
-            const string outboxSql = @"
-                DELETE FROM NotificationOutbox
-                WHERE recipient_user_id = @UserId;";
-            await conn.ExecuteAsync(
-                new CommandDefinition(outboxSql, new { UserId = userId }, trans, cancellationToken: ct));
+            if (normalizedRole == null)
+            {
+                const string outboxSql = @"
+                    DELETE FROM NotificationOutbox
+                    WHERE recipient_user_id = @UserId;";
+                await conn.ExecuteAsync(
+                    new CommandDefinition(outboxSql, new { UserId = userId }, trans, cancellationToken: ct));
 
+                const string deleteSql = @"
+                    DELETE FROM Notifications
+                    WHERE recipient_user_id = @UserId;";
+                int affectedAll = await conn.ExecuteAsync(
+                    new CommandDefinition(deleteSql, new { UserId = userId }, trans, cancellationToken: ct));
+                await trans.CommitAsync(ct);
+                return affectedAll;
+            }
+
+            string outboxScopedSql = $@"
+                DELETE o
+                FROM NotificationOutbox o
+                INNER JOIN Notifications n ON n.notification_id = o.notification_id
+                {AudienceApplySql}
+                WHERE n.recipient_user_id = @UserId
+                  {roleWhere};";
+            await conn.ExecuteAsync(
+                new CommandDefinition(outboxScopedSql, new { UserId = userId }, trans, cancellationToken: ct));
+
+            string deleteScopedSql = $@"
+                DELETE n
+                FROM Notifications n
+                {AudienceApplySql}
+                WHERE n.recipient_user_id = @UserId
+                  {roleWhere};";
             int affected = await conn.ExecuteAsync(
-                new CommandDefinition(sql, new { UserId = userId }, trans, cancellationToken: ct));
+                new CommandDefinition(deleteScopedSql, new { UserId = userId }, trans, cancellationToken: ct));
             await trans.CommitAsync(ct);
             return affected;
         }
@@ -305,6 +346,82 @@ public sealed class NotificationRepository : INotificationRepository
             throw;
         }
     }
+
+    private static string? NormalizeRole(string? role) =>
+        role?.Trim().ToLowerInvariant() switch
+        {
+            "customer" => "customer",
+            "provider" => "provider",
+            null or "" => null,
+            _ => throw new ArgumentException("Role filter must be 'customer' or 'provider'.", nameof(role))
+        };
+
+    private static string BuildRoleWhereClause(string? normalizedRole) =>
+        normalizedRole switch
+        {
+            "customer" => "AND aud.Audience IN ('customer', 'account')",
+            "provider" => "AND aud.Audience IN ('provider', 'account')",
+            _ => string.Empty
+        };
+
+    private const string AudienceApplySql = @"
+            OUTER APPLY (
+                SELECT CASE
+                    WHEN n.event_type IN ('RequestCreatedAdmin', 'JobCreatedAdmin', 'JobCompletedAdmin', 'ConversationReported')
+                        THEN 'admin'
+                    WHEN n.dedupe_key LIKE '%:admin:%'
+                        THEN 'admin'
+                    WHEN n.event_type IN ('NewRequestOpportunity', 'OfferSubmitted', 'ReviewReceived', 'ReviewModerated', 'ProviderStatusChanged')
+                        THEN 'provider'
+                    WHEN n.event_type IN ('RequestCreated', 'OfferReceived', 'JobStarted')
+                        THEN 'customer'
+                    WHEN n.dedupe_key LIKE '%:prov'
+                        THEN 'provider'
+                    WHEN n.dedupe_key LIKE '%:cust'
+                        THEN 'customer'
+                    WHEN n.related_entity_type = 'ServiceRequest' AND n.related_entity_id IS NOT NULL THEN
+                        CASE
+                            WHEN EXISTS (
+                                SELECT 1 FROM dbo.ServiceRequests sr
+                                INNER JOIN dbo.ProviderServices ps ON ps.provider_service_id = sr.provider_service_id
+                                WHERE sr.request_id = n.related_entity_id AND ps.provider_user_id = n.recipient_user_id
+                            ) THEN 'provider'
+                            WHEN EXISTS (
+                                SELECT 1 FROM dbo.ServiceRequests sr
+                                WHERE sr.request_id = n.related_entity_id AND sr.customer_user_id = n.recipient_user_id
+                            ) THEN 'customer'
+                            ELSE 'account'
+                        END
+                    WHEN n.related_entity_type = 'Job' AND n.related_entity_id IS NOT NULL THEN
+                        CASE
+                            WHEN EXISTS (
+                                SELECT 1 FROM dbo.Jobs j
+                                INNER JOIN dbo.ServiceRequests sr ON sr.request_id = j.request_id
+                                INNER JOIN dbo.ProviderServices ps ON ps.provider_service_id = sr.provider_service_id
+                                WHERE j.job_id = n.related_entity_id AND ps.provider_user_id = n.recipient_user_id
+                            ) THEN 'provider'
+                            WHEN EXISTS (
+                                SELECT 1 FROM dbo.Jobs j
+                                INNER JOIN dbo.ServiceRequests sr ON sr.request_id = j.request_id
+                                WHERE j.job_id = n.related_entity_id AND sr.customer_user_id = n.recipient_user_id
+                            ) THEN 'customer'
+                            ELSE 'account'
+                        END
+                    WHEN n.related_entity_type = 'Conversation' AND n.related_entity_id IS NOT NULL THEN
+                        CASE
+                            WHEN EXISTS (
+                                SELECT 1 FROM dbo.Conversations c
+                                WHERE c.conversation_id = n.related_entity_id AND c.provider_user_id = n.recipient_user_id
+                            ) THEN 'provider'
+                            WHEN EXISTS (
+                                SELECT 1 FROM dbo.Conversations c
+                                WHERE c.conversation_id = n.related_entity_id AND c.customer_user_id = n.recipient_user_id
+                            ) THEN 'customer'
+                            ELSE 'account'
+                        END
+                    ELSE 'account'
+                END AS Audience
+            ) aud";
 
     public async Task<NotificationPreferencesDto> GetPreferencesAsync(int userId, CancellationToken ct = default)
     {

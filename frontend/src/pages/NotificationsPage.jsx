@@ -51,6 +51,7 @@ export default function NotificationsPage({ workspaceMode = null }) {
           : 'customer');
   const messagesBasePath =
     resolvedMode === 'provider' ? '/provider/messages' : '/customer/messages';
+  const apiRole = isAdmin ? '' : resolvedMode;
 
   const [items, setItems] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -66,14 +67,21 @@ export default function NotificationsPage({ workspaceMode = null }) {
     async (targetPage = 1, append = false) => {
       setLoading(true);
       setError(null);
+      if (!append) {
+        setItems([]);
+      }
       try {
         const res = await notificationsApi.getNotifications({
           unreadOnly: unreadOnly ? true : null,
           eventType: eventTypeFilter,
           page: targetPage,
           pageSize,
+          role: apiRole,
         });
-        const nextItems = res?.items || [];
+        const rawItems = res?.items || [];
+        const nextItems = apiRole
+          ? rawItems.filter((n) => !n.audience || n.audience === apiRole || n.audience === 'account')
+          : rawItems;
         setItems((prev) => {
           if (!append) return nextItems;
           const seen = new Set(prev.map((n) => n.notificationId));
@@ -87,7 +95,7 @@ export default function NotificationsPage({ workspaceMode = null }) {
         setLoading(false);
       }
     },
-    [unreadOnly, eventTypeFilter]
+    [unreadOnly, eventTypeFilter, apiRole]
   );
 
   useEffect(() => {
@@ -101,13 +109,10 @@ export default function NotificationsPage({ workspaceMode = null }) {
     return subscribeNotifications((incoming) => {
       if (!incoming) return;
       if (eventTypeFilter && incoming.eventType !== eventTypeFilter) return;
-      setItems((prev) => {
-        if (prev.some((n) => n.notificationId === incoming.notificationId)) return prev;
-        return [incoming, ...prev];
-      });
-      setTotalCount((prev) => prev + 1);
+      // Re-fetch from backend so role-scoped audience filtering stays authoritative.
+      loadNotifications(1, false);
     });
-  }, [subscribeNotifications, eventTypeFilter]);
+  }, [subscribeNotifications, eventTypeFilter, loadNotifications]);
 
   const resolveDestination = (n) => {
     const type = n.relatedEntityType;
@@ -194,7 +199,7 @@ export default function NotificationsPage({ workspaceMode = null }) {
   const handleMarkAllRead = async () => {
     setError(null);
     try {
-      await notificationsApi.markAllAsRead();
+      await notificationsApi.markAllAsRead(apiRole);
       setItems((prev) => prev.map((n) => ({ ...n, isRead: true, readAtUtc: n.readAtUtc || new Date().toISOString() })));
       setUnreadNotifications(0);
     } catch (err) {
@@ -204,15 +209,16 @@ export default function NotificationsPage({ workspaceMode = null }) {
 
   const handleClearAll = async () => {
     if (items.length === 0 && totalCount === 0) return;
+    const label = apiRole === 'provider' ? 'provider' : apiRole === 'customer' ? 'customer' : '';
     const confirmed = window.confirm(
-      'Clear all notifications? This permanently deletes all notifications in your inbox.'
+      `Clear all ${label ? `${label} ` : ''}notifications? This permanently deletes notifications in this view.`
     );
     if (!confirmed) return;
 
     setError(null);
     setBusyId('clear-all');
     try {
-      await notificationsApi.clearAll();
+      await notificationsApi.clearAll(apiRole);
       setItems([]);
       setTotalCount(0);
       setPage(1);
@@ -294,15 +300,25 @@ export default function NotificationsPage({ workspaceMode = null }) {
           aria-label="Filter notifications by event type"
         >
           <option value="">All event types</option>
-          <option value="NewRequestOpportunity">New request opportunities</option>
-          <option value="OfferReceived">New offers</option>
+          {(apiRole === 'provider' || !apiRole) && (
+            <option value="NewRequestOpportunity">New request opportunities</option>
+          )}
+          {(apiRole === 'customer' || !apiRole) && (
+            <option value="OfferReceived">New offers</option>
+          )}
           <option value="CounterOfferReceived">Counter-offers</option>
           <option value="OfferAccepted">Accepted offers</option>
-          <option value="JobStarted">Job started</option>
+          {(apiRole === 'customer' || !apiRole) && (
+            <option value="JobStarted">Job started</option>
+          )}
           <option value="JobCompleted">Job completed</option>
           <option value="NewMessage">New messages</option>
-          <option value="ReviewReceived">Reviews</option>
-          <option value="ConversationReported">Moderation reports</option>
+          {(apiRole === 'provider' || !apiRole) && (
+            <option value="ReviewReceived">Reviews</option>
+          )}
+          {!apiRole && (
+            <option value="ConversationReported">Moderation reports</option>
+          )}
         </select>
       </div>
 

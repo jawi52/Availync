@@ -168,16 +168,25 @@ public sealed class MessagingRepository : IMessagingRepository
         int userId,
         int page = 1,
         int pageSize = 20,
+        string? role = null,
         CancellationToken ct = default)
     {
         page = Math.Clamp(page, 1, 100_000);
         pageSize = Math.Clamp(pageSize, 1, 100);
         int offset = (page - 1) * pageSize;
 
-        const string sql = @"
+        string roleFilter = role?.Trim().ToLowerInvariant() switch
+        {
+            "customer" => "c.customer_user_id = @UserId",
+            "provider" => "c.provider_user_id = @UserId",
+            null or "" => "(c.customer_user_id = @UserId OR c.provider_user_id = @UserId)",
+            _ => throw new ArgumentException("Role filter must be 'customer' or 'provider'.", nameof(role))
+        };
+
+        string sql = $@"
             SELECT COUNT(*)
             FROM Conversations c
-            WHERE (c.customer_user_id = @UserId OR c.provider_user_id = @UserId)
+            WHERE {roleFilter}
               AND c.status = 'Active';
 
             SELECT
@@ -219,7 +228,7 @@ public sealed class MessagingRepository : IMessagingRepository
                 WHERE m.conversation_id = c.conversation_id
                 ORDER BY m.created_at_utc DESC, m.message_id DESC
             ) lm
-            WHERE (c.customer_user_id = @UserId OR c.provider_user_id = @UserId)
+            WHERE {roleFilter}
               AND c.status = 'Active'
             ORDER BY COALESCE(lm.created_at_utc, c.updated_at_utc) DESC, c.conversation_id DESC
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;";
@@ -602,14 +611,22 @@ public sealed class MessagingRepository : IMessagingRepository
         }
     }
 
-    public async Task<int> GetTotalUnreadMessageCountAsync(int userId, CancellationToken ct = default)
+    public async Task<int> GetTotalUnreadMessageCountAsync(int userId, string? role = null, CancellationToken ct = default)
     {
-        const string sql = @"
+        string roleFilter = role?.Trim().ToLowerInvariant() switch
+        {
+            "customer" => "c.customer_user_id = @UserId",
+            "provider" => "c.provider_user_id = @UserId",
+            null or "" => "(c.customer_user_id = @UserId OR c.provider_user_id = @UserId)",
+            _ => throw new ArgumentException("Role filter must be 'customer' or 'provider'.", nameof(role))
+        };
+
+        string sql = $@"
             SELECT COUNT(*)
             FROM Messages m
             INNER JOIN Conversations c ON c.conversation_id = m.conversation_id
             WHERE c.status = 'Active'
-              AND (c.customer_user_id = @UserId OR c.provider_user_id = @UserId)
+              AND {roleFilter}
               AND m.sender_user_id <> @UserId
               AND m.read_at_utc IS NULL;";
 
