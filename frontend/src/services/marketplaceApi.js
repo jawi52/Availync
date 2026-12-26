@@ -24,6 +24,21 @@ export const marketplaceApi = {
   cancelJob: (id, reason) => api.post(`/api/jobs/${id}/cancel`, { reason }),
   submitReview: (jobId, rating, comment) => api.post(`/api/jobs/${jobId}/review`, { rating, comment }),
 
+  proposeInspection: (requestId, payload) => api.post(`/api/requests/${requestId}/inspections`, payload),
+  getMyInspections: (page = 1, pageSize = 20, status = '', role = '') => {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (status) params.set('status', status);
+    if (role) params.set('role', role);
+    return api.get(`/api/inspections/my?${params.toString()}`);
+  },
+  getInspectionDetail: (id) => api.get(`/api/inspections/${id}`),
+  acceptInspection: (id) => api.post(`/api/inspections/${id}/accept`, {}),
+  rejectInspection: (id) => api.post(`/api/inspections/${id}/reject`, {}),
+  cancelInspection: (id, reason) => api.post(`/api/inspections/${id}/cancel`, { reason }),
+  startInspection: (id) => api.post(`/api/inspections/${id}/start`, {}),
+  completeInspection: (id) => api.post(`/api/inspections/${id}/complete`, {}),
+  sendFinalOfferFromInspection: (id, payload) => api.post(`/api/inspections/${id}/final-offer`, payload),
+
   getCustomerDashboard: () => api.get('/api/dashboard/customer'),
   getProviderDashboard: () => api.get('/api/dashboard/provider'),
   getAdminDashboard: () => api.get('/api/dashboard/admin'),

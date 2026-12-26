@@ -78,7 +78,11 @@ public record RequestSummaryDto(
     int? JobId,
     JobStatus? JobStatus,
     int? ConversationId = null,
-    string? ConversationStatus = null
+    string? ConversationStatus = null,
+    int? ActiveInspectionId = null,
+    InspectionStatus? ActiveInspectionStatus = null,
+    int? CompletedInspectionId = null,
+    decimal? CompletedInspectionFee = null
 );
 
 public record OfferDto(
@@ -94,7 +98,94 @@ public record OfferDto(
     OfferStatus Status,
     int? ResolvedByUserId,
     DateTime? ResolvedAtUtc,
-    DateTime CreatedAtUtc
+    DateTime CreatedAtUtc,
+    int? SourceInspectionId = null,
+    bool CreditInspectionFee = false,
+    decimal InspectionCreditAmount = 0m,
+    decimal? OriginalServicePrice = null
+);
+
+public record CreateInspectionCommand(
+    int RequestId,
+    int ProviderUserId,
+    decimal FeeAmount,
+    DateTime ProposedStartUtc,
+    DateTime ProposedEndUtc,
+    string ScopeDescription
+);
+
+public record CreateFinalOfferFromInspectionCommand(
+    int InspectionId,
+    int ProviderUserId,
+    decimal OriginalServicePrice,
+    bool CreditInspectionFee,
+    DateTime ProposedStartUtc,
+    DateTime ProposedEndUtc,
+    string ScopeDescription
+);
+
+public record InspectionHistoryDto(
+    int HistoryId,
+    int InspectionId,
+    string? FromStatus,
+    string ToStatus,
+    int ChangedByUserId,
+    string ChangedByName,
+    DateTime ChangedAtUtc,
+    string? Note
+);
+
+public record InspectionDto(
+    int InspectionId,
+    int RequestId,
+    int ProviderUserId,
+    string ProviderName,
+    int CustomerUserId,
+    string CustomerName,
+    decimal FeeAmount,
+    DateTime ProposedStartUtc,
+    DateTime ProposedEndUtc,
+    string ScopeDescription,
+    InspectionStatus Status,
+    DateTime CreatedAtUtc,
+    DateTime? AcceptedAtUtc,
+    DateTime? StartedAtUtc,
+    DateTime? CompletedAtUtc,
+    DateTime? RejectedAtUtc,
+    DateTime? CancelledAtUtc,
+    int? CancelledByUserId,
+    string? CancellationReason,
+    List<InspectionHistoryDto> History,
+    int? ConversationId = null,
+    string? ConversationStatus = null,
+    bool HasLiveFinalOffer = false
+);
+
+public sealed record InspectionListItemDto(
+    int InspectionId,
+    int RequestId,
+    string Description,
+    string CategoryName,
+    string ServiceTitle,
+    int CustomerUserId,
+    string CustomerName,
+    int ProviderUserId,
+    string ProviderName,
+    InspectionStatus Status,
+    decimal FeeAmount,
+    DateTime ProposedStartUtc,
+    DateTime ProposedEndUtc,
+    string ScopeDescription,
+    DateTime CreatedAtUtc,
+    DateTime? AcceptedAtUtc,
+    DateTime? StartedAtUtc,
+    DateTime? CompletedAtUtc,
+    DateTime? RejectedAtUtc,
+    DateTime? CancelledAtUtc,
+    string? CancellationReason,
+    int? ConversationId = null,
+    string? ConversationStatus = null,
+    bool HasLiveFinalOffer = false
 );
 
 public record JobHistoryDto(
@@ -127,7 +218,8 @@ public record JobDto(
 public record RequestDetailDto(
     RequestSummaryDto Request,
     List<OfferDto> Offers,
-    JobDto? Job
+    JobDto? Job,
+    List<InspectionDto>? Inspections = null
 );
 
 public record PagedResult<T>(
@@ -173,6 +265,18 @@ public sealed class ProviderDashboardStatsDto
     public decimal CompletedJobValuePkr { get; set; }
     public decimal CompletedJobValueLast30DaysPkr { get; set; }
     public decimal ActiveJobValuePkr { get; set; }
+    public int TotalInspections { get; set; }
+    public int PendingInspections { get; set; }
+    public int AcceptedInspections { get; set; }
+    public int InProgressInspections { get; set; }
+    public int CompletedInspections { get; set; }
+    public int CancelledInspections { get; set; }
+    public int RejectedInspections { get; set; }
+    public decimal CompletedInspectionValuePkr { get; set; }
+    public decimal CompletedInspectionValueLast30DaysPkr { get; set; }
+    public decimal ActiveInspectionValuePkr { get; set; }
+    public decimal TotalEarningsPkr { get; set; }
+    public decimal TotalEarningsLast30DaysPkr { get; set; }
 }
 
 public sealed class CustomerDashboardStatsDto
@@ -183,9 +287,19 @@ public sealed class CustomerDashboardStatsDto
     public int AcceptedRequests { get; set; }
     public int CancelledRequests { get; set; }
     public int TotalJobs { get; set; }
+    public int AcceptedJobs { get; set; }
     public int InProgressJobs { get; set; }
     public int CompletedJobs { get; set; }
     public int CancelledJobs { get; set; }
+    public int TotalInspections { get; set; }
+    public int PendingInspections { get; set; }
+    public int AcceptedInspections { get; set; }
+    public int InProgressInspections { get; set; }
+    public int CompletedInspections { get; set; }
+    public int CancelledInspections { get; set; }
+    public int RejectedInspections { get; set; }
+    public decimal CompletedJobSpendPkr { get; set; }
+    public decimal CompletedInspectionSpendPkr { get; set; }
     public decimal TotalSpentPkr { get; set; }
     public decimal SpentLast30DaysPkr { get; set; }
     public decimal ActiveCommittedSpendPkr { get; set; }

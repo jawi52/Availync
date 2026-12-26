@@ -127,3 +127,51 @@ public static class OfferStateMachine
         }
     }
 }
+
+public static class InspectionStateMachine
+{
+    public static bool CanTransition(InspectionStatus from, InspectionStatus to)
+    {
+        return (from, to) switch
+        {
+            (InspectionStatus.Pending, InspectionStatus.Accepted) => true,
+            (InspectionStatus.Pending, InspectionStatus.Rejected) => true,
+            (InspectionStatus.Pending, InspectionStatus.Cancelled) => true,
+            (InspectionStatus.Accepted, InspectionStatus.InProgress) => true,
+            (InspectionStatus.Accepted, InspectionStatus.Cancelled) => true,
+            (InspectionStatus.InProgress, InspectionStatus.Completed) => true,
+            (InspectionStatus.Completed, _) => false,
+            (InspectionStatus.Cancelled, _) => false,
+            (InspectionStatus.Rejected, _) => false,
+            _ => false
+        };
+    }
+
+    public static void ValidateTransition(InspectionStatus from, InspectionStatus to)
+    {
+        if (from == to)
+        {
+            return;
+        }
+
+        if (from is InspectionStatus.Completed or InspectionStatus.Cancelled or InspectionStatus.Rejected)
+        {
+            throw new IllegalTransitionException("ServiceInspection", from.ToString(), to.ToString(),
+                $"Status '{from}' is a terminal final state and cannot be modified.");
+        }
+
+        if (from == InspectionStatus.InProgress && to == InspectionStatus.Cancelled)
+        {
+            throw new IllegalTransitionException("ServiceInspection", from.ToString(), to.ToString(),
+                "An inspection cannot be cancelled once it is in progress.");
+        }
+
+        if (!CanTransition(from, to))
+        {
+            throw new IllegalTransitionException("ServiceInspection", from.ToString(), to.ToString(),
+                $"Transition from '{from}' to '{to}' is not allowed.");
+        }
+    }
+}
+
+// Enforces valid marketplace transitions for requests, offers, jobs, and service inspections.

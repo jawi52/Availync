@@ -609,6 +609,16 @@ public sealed class ProductionHardeningTests
         public Task CompleteJobAsync(int jobId, int providerUserId, CancellationToken ct = default) => Task.CompletedTask;
         public Task CancelJobAsync(int jobId, int actingUserId, string reason, CancellationToken ct = default) => Task.CompletedTask;
         public Task<int?> GetJobProviderUserIdAsync(int jobId, CancellationToken ct = default) => Task.FromResult(ProviderUserIdForJob);
+        public Task<int> CreateInspectionAsync(CreateInspectionCommand command, CancellationToken ct = default) => Task.FromResult(1);
+        public Task<PagedResult<InspectionListItemDto>> GetMyInspectionsAsync(int userId, InspectionStatus? status = null, int page = 1, int pageSize = 20, string? role = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<InspectionDto?> GetInspectionDetailsAsync(int inspectionId, int requestingUserId, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task AcceptInspectionAsync(int inspectionId, int customerUserId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task RejectInspectionAsync(int inspectionId, int customerUserId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task CancelInspectionAsync(int inspectionId, int actingUserId, string reason, CancellationToken ct = default) => Task.CompletedTask;
+        public Task StartInspectionAsync(int inspectionId, int providerUserId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task CompleteInspectionAsync(int inspectionId, int providerUserId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<int> CreateFinalOfferFromInspectionAsync(CreateFinalOfferFromInspectionCommand command, CancellationToken ct = default) => Task.FromResult(1);
+        public Task<int?> GetInspectionProviderUserIdAsync(int inspectionId, CancellationToken ct = default) => Task.FromResult(ProviderUserIdForJob);
     }
 
     private sealed class CountingCatalogueRepo : ICatalogueNameRepository

@@ -371,14 +371,26 @@ public sealed class NotificationRepository : INotificationRepository
                         THEN 'admin'
                     WHEN n.dedupe_key LIKE '%:admin:%'
                         THEN 'admin'
-                    WHEN n.event_type IN ('NewRequestOpportunity', 'OfferSubmitted', 'ReviewReceived', 'ReviewModerated', 'ProviderStatusChanged')
+                    WHEN n.event_type IN ('NewRequestOpportunity', 'OfferSubmitted', 'FinalOfferSubmitted', 'ReviewReceived', 'ReviewModerated', 'ProviderStatusChanged')
                         THEN 'provider'
-                    WHEN n.event_type IN ('RequestCreated', 'OfferReceived', 'JobStarted')
+                    WHEN n.event_type IN ('RequestCreated', 'OfferReceived', 'FinalOfferReceived', 'InspectionProposed', 'InspectionStarted', 'JobStarted')
                         THEN 'customer'
                     WHEN n.dedupe_key LIKE '%:prov'
                         THEN 'provider'
                     WHEN n.dedupe_key LIKE '%:cust'
                         THEN 'customer'
+                    WHEN n.related_entity_type = 'Inspection' AND n.related_entity_id IS NOT NULL THEN
+                        CASE
+                            WHEN EXISTS (
+                                SELECT 1 FROM dbo.ServiceInspections si
+                                WHERE si.inspection_id = n.related_entity_id AND si.provider_user_id = n.recipient_user_id
+                            ) THEN 'provider'
+                            WHEN EXISTS (
+                                SELECT 1 FROM dbo.ServiceInspections si
+                                WHERE si.inspection_id = n.related_entity_id AND si.customer_user_id = n.recipient_user_id
+                            ) THEN 'customer'
+                            ELSE 'account'
+                        END
                     WHEN n.related_entity_type = 'ServiceRequest' AND n.related_entity_id IS NOT NULL THEN
                         CASE
                             WHEN EXISTS (
@@ -617,12 +629,20 @@ public sealed class NotificationRepository : INotificationRepository
                 or NotificationEventTypes.OfferAccepted
                 or NotificationEventTypes.OfferRejected
                 or NotificationEventTypes.OfferWithdrawn
-                or NotificationEventTypes.NegotiationClosed => pref.OfferUpdatesEnabled,
+                or NotificationEventTypes.NegotiationClosed
+                or NotificationEventTypes.FinalOfferReceived
+                or NotificationEventTypes.FinalOfferSubmitted => pref.OfferUpdatesEnabled,
 
             NotificationEventTypes.JobCreated
                 or NotificationEventTypes.JobStarted
                 or NotificationEventTypes.JobCompleted
-                or NotificationEventTypes.JobCancelled => pref.JobUpdatesEnabled,
+                or NotificationEventTypes.JobCancelled
+                or NotificationEventTypes.InspectionProposed
+                or NotificationEventTypes.InspectionAccepted
+                or NotificationEventTypes.InspectionRejected
+                or NotificationEventTypes.InspectionCancelled
+                or NotificationEventTypes.InspectionStarted
+                or NotificationEventTypes.InspectionCompleted => pref.JobUpdatesEnabled,
 
             NotificationEventTypes.NewMessage => pref.MessageAlertsEnabled,
 
