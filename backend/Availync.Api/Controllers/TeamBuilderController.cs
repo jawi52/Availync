@@ -1,20 +1,25 @@
+using Availync.Api.Extensions;
 using Availync.Api.Search;
 using Availync.Core.Models;
 using Availync.Engine.Search;
 using Availync.Engine.TeamBuilder;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Availync.Api.Controllers;
 
 [ApiController]
 [Route("api/team-builder")]
 [AllowAnonymous]
+[EnableRateLimiting(AuthExtensions.PublicSearchRateLimitPolicy)]
 public sealed class TeamBuilderController(
     EngineHost engineHost,
     SearchPipeline searchPipeline,
     GreedyWeightedSetCover teamBuilder) : ControllerBase
 {
+    private const int MaxRequiredCategories = 10;
+
     [HttpPost]
     public IActionResult BuildTeam(TeamBuilderRequest request)
     {
@@ -25,6 +30,15 @@ public sealed class TeamBuilderController(
             return BadRequest(new
             {
                 message = "Select at least one valid service category."
+            });
+        }
+
+        var distinctCategoryIds = request.RequiredCategoryIds.Distinct().ToArray();
+        if (distinctCategoryIds.Length > MaxRequiredCategories)
+        {
+            return BadRequest(new
+            {
+                message = $"Select at most {MaxRequiredCategories} service categories per team-builder request."
             });
         }
 
@@ -46,7 +60,7 @@ public sealed class TeamBuilderController(
         var candidatesByProvider =
             new Dictionary<int, Dictionary<int, TeamListing>>();
 
-        foreach (int categoryId in request.RequiredCategoryIds.Distinct())
+        foreach (int categoryId in distinctCategoryIds)
         {
             var query = new SearchQuery
             {
@@ -128,3 +142,5 @@ public sealed record TeamBuilderRequest
     public DateTime? RequestedEndUtc { get; init; }
     public decimal? Budget { get; init; }
 }
+
+// Runs rate-limited greedy set-cover team matching capped at ten distinct categories per request.

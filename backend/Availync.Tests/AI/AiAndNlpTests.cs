@@ -91,6 +91,8 @@ public sealed class AiAndNlpTests
         public Task<IReadOnlyList<CatalogueName>> GetActiveCategoriesAsync(CancellationToken ct = default) => Task.FromResult(Cats);
         public Task<IReadOnlyList<CatalogueName>> GetActiveSkillsForCategoryAsync(int categoryId, CancellationToken ct = default) =>
             Task.FromResult(Skills.TryGetValue(categoryId, out var s) ? s : (IReadOnlyList<CatalogueName>)Array.Empty<CatalogueName>());
+        public Task<IReadOnlyDictionary<int, IReadOnlyList<CatalogueName>>> GetActiveSkillsByCategoryAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<int, IReadOnlyList<CatalogueName>>>(Skills);
         public Task<IReadOnlyList<CatalogueName>> GetActiveAreasAsync(CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<CatalogueName>>(new List<CatalogueName> { new(1, "Johar Town"), new(2, "Gulberg") });
     }
@@ -142,7 +144,7 @@ public sealed class AiAndNlpTests
             Task.FromResult(new PagedResult<RequestSummaryDto>(Array.Empty<RequestSummaryDto>(), 0, page, pageSize));
         public Task<PagedResult<RequestSummaryDto>> GetProviderInboxAsync(int providerUserId, int page = 1, int pageSize = 20, CancellationToken ct = default) =>
             Task.FromResult(new PagedResult<RequestSummaryDto>(Array.Empty<RequestSummaryDto>(), 0, page, pageSize));
-        public Task<PagedResult<JobListItemDto>> GetMyJobsAsync(int userId, JobStatus? status = null, int page = 1, int pageSize = 20, CancellationToken ct = default) =>
+        public Task<PagedResult<JobListItemDto>> GetMyJobsAsync(int userId, JobStatus? status = null, int page = 1, int pageSize = 20, string? role = null, CancellationToken ct = default) =>
             Task.FromResult(new PagedResult<JobListItemDto>(Array.Empty<JobListItemDto>(), 0, page, pageSize));
         public Task<ProviderDashboardStatsDto> GetProviderDashboardAsync(int providerUserId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<CustomerDashboardStatsDto> GetCustomerDashboardAsync(int customerUserId, CancellationToken ct = default) => throw new NotImplementedException();
@@ -157,6 +159,7 @@ public sealed class AiAndNlpTests
         public Task StartJobAsync(int jobId, int providerUserId, CancellationToken ct = default) => Task.CompletedTask;
         public Task CompleteJobAsync(int jobId, int providerUserId, CancellationToken ct = default) => Task.CompletedTask;
         public Task CancelJobAsync(int jobId, int actingUserId, string reason, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<int?> GetJobProviderUserIdAsync(int jobId, CancellationToken ct = default) => Task.FromResult<int?>(null);
     }
 
     private sealed class FakeNotificationRepo : INotificationRepository
@@ -165,13 +168,13 @@ public sealed class AiAndNlpTests
         public Task<int?> CreateAsync(CreateNotificationCommand command, CancellationToken ct = default) => Task.FromResult<int?>(1);
         public Task<IReadOnlyList<int>> GetAdminUserIdsAsync(Microsoft.Data.SqlClient.SqlConnection connection, Microsoft.Data.SqlClient.SqlTransaction? transaction = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<int>>(Array.Empty<int>());
         public Task<IReadOnlyList<int>> GetAdminUserIdsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<int>>(Array.Empty<int>());
-        public Task<PagedResult<NotificationDto>> GetNotificationsAsync(int userId, bool? unreadOnly = null, string? eventType = null, int page = 1, int pageSize = 20, CancellationToken ct = default) =>
+        public Task<PagedResult<NotificationDto>> GetNotificationsAsync(int userId, bool? unreadOnly = null, string? eventType = null, int page = 1, int pageSize = 20, string? role = null, CancellationToken ct = default) =>
             Task.FromResult(new PagedResult<NotificationDto>(Array.Empty<NotificationDto>(), 0, page, pageSize));
-        public Task<int> GetUnreadCountAsync(int userId, CancellationToken ct = default) => Task.FromResult(2);
+        public Task<int> GetUnreadCountAsync(int userId, string? role = null, CancellationToken ct = default) => Task.FromResult(2);
         public Task<bool> MarkAsReadAsync(int notificationId, int userId, CancellationToken ct = default) => Task.FromResult(true);
-        public Task<int> MarkAllAsReadAsync(int userId, CancellationToken ct = default) => Task.FromResult(0);
+        public Task<int> MarkAllAsReadAsync(int userId, string? role = null, CancellationToken ct = default) => Task.FromResult(0);
         public Task<bool> DeleteAsync(int notificationId, int userId, CancellationToken ct = default) => Task.FromResult(true);
-        public Task<int> DeleteAllAsync(int userId, CancellationToken ct = default) => Task.FromResult(0);
+        public Task<int> DeleteAllAsync(int userId, string? role = null, CancellationToken ct = default) => Task.FromResult(0);
         public Task<NotificationPreferencesDto> GetPreferencesAsync(int userId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<NotificationPreferencesDto> UpdatePreferencesAsync(int userId, UpdateNotificationPreferencesCommand command, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<OutboxDispatchItem>> ClaimPendingOutboxBatchAsync(int batchSize = 50, CancellationToken ct = default) => throw new NotImplementedException();
@@ -918,3 +921,5 @@ public sealed class AiAndNlpTests
             => Task.FromResult(IsHealthy);
     }
 }
+
+// Tests LLM provider failover, budget controls, rate limits, NLP parsing, and assistant workflows.

@@ -58,7 +58,8 @@ export function AuthProvider({ children }) {
 
   const refreshUser = useCallback(async () => {
     try {
-      const me = await authApi.getMe();
+      const session = await authApi.getSession();
+      const me = session?.authenticated ? session.user : null;
       applyAuthenticatedUser(me);
       return me;
     } catch {
@@ -72,9 +73,9 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     let active = true;
     authApi
-      .getMe()
-      .then((me) => {
-        if (active) applyAuthenticatedUser(me);
+      .getSession()
+      .then((session) => {
+        if (active) applyAuthenticatedUser(session?.authenticated ? session.user : null);
       })
       .catch(() => {
         if (active) applyAuthenticatedUser(null);
@@ -159,3 +160,5 @@ export function useAuth() {
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
 }
+
+// Manages authenticated user state from the session endpoint and persists validated workspace mode.

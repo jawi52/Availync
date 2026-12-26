@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 namespace Availync.Tests.Catalogue;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public sealed class ProviderListingRepositoryTests : IAsyncLifetime
 {
     private const int ProviderId = 777201;
@@ -414,3 +415,5 @@ public sealed class ProviderListingRepositoryTests : IAsyncLifetime
             new { ProviderIds = new[] { ProviderId, ProviderId + 1 } });
     }
 }
+
+// Integration-tests provider service listing persistence and skill constraints against SQL Server LocalDB.

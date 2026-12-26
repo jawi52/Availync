@@ -186,6 +186,9 @@ public sealed class CustomerDashboardStatsDto
     public int InProgressJobs { get; set; }
     public int CompletedJobs { get; set; }
     public int CancelledJobs { get; set; }
+    public decimal TotalSpentPkr { get; set; }
+    public decimal SpentLast30DaysPkr { get; set; }
+    public decimal ActiveCommittedSpendPkr { get; set; }
 }
 
 public sealed class AdminDashboardStatsDto

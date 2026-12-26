@@ -1,4 +1,5 @@
 using Availync.Api.Auth;
+using Availync.Api.Services;
 using Availync.Data.Marketplace;
 using Availync.Data.Marketplace.StateMachines;
 using Microsoft.AspNetCore.Authorization;
@@ -10,37 +11,34 @@ namespace Availync.Api.Marketplace.Controllers;
 [Authorize(Policy = "VerifiedActiveUser")]
 public class OffersController : ControllerBase
 {
+    private const decimal MaxPriceAmount = 10_000_000m;
+    private const int MaxScopeLength = 2000;
+
     private readonly IMarketplaceRepository _repository;
     private readonly ICurrentUser _currentUser;
+    private readonly IProviderIndexRefresher? _indexRefresher;
+    private readonly ILogger<OffersController>? _logger;
 
-    public OffersController(IMarketplaceRepository repository, ICurrentUser currentUser)
+    public OffersController(
+        IMarketplaceRepository repository,
+        ICurrentUser currentUser,
+        IProviderIndexRefresher? indexRefresher = null,
+        ILogger<OffersController>? logger = null)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _currentUser = currentUser ?? throw new ArgumentNullException(nameof(currentUser));
+        _indexRefresher = indexRefresher;
+        _logger = logger;
     }
 
     [HttpPost("api/requests/{requestId:int}/offers")]
     [Authorize(Policy = AuthPolicies.Provider)]
     public async Task<IActionResult> CreateOffer(int requestId, [FromBody] SubmitOfferApiRequest request, CancellationToken ct)
     {
-        if (request == null)
+        var offerValidation = ValidateOfferPayload(request);
+        if (offerValidation is not null)
         {
-            return BadRequest(new { error = "BadRequest", message = "Offer payload is required." });
-        }
-
-        if (request.PriceAmount <= 0)
-        {
-            return BadRequest(new { error = "ValidationError", message = "Price amount must be greater than zero." });
-        }
-
-        if (request.ProposedEndUtc <= request.ProposedStartUtc)
-        {
-            return BadRequest(new { error = "ValidationError", message = "Proposed end time must be after proposed start time." });
-        }
-
-        if (string.IsNullOrWhiteSpace(request.ScopeDescription))
-        {
-            return BadRequest(new { error = "ValidationError", message = "Scope description is required." });
+            return BadRequest(new { error = "ValidationError", message = offerValidation });
         }
 
         int actingUserId = _currentUser.RequireUserId();
@@ -86,24 +84,10 @@ public class OffersController : ControllerBase
     [HttpPost("api/offers/{id:int}/counter")]
     public async Task<IActionResult> CounterOffer(int id, [FromBody] SubmitOfferApiRequest request, CancellationToken ct)
     {
-        if (request == null)
+        var offerValidation = ValidateOfferPayload(request);
+        if (offerValidation is not null)
         {
-            return BadRequest(new { error = "BadRequest", message = "Counter-offer payload is required." });
-        }
-
-        if (request.PriceAmount <= 0)
-        {
-            return BadRequest(new { error = "ValidationError", message = "Price amount must be greater than zero." });
-        }
-
-        if (request.ProposedEndUtc <= request.ProposedStartUtc)
-        {
-            return BadRequest(new { error = "ValidationError", message = "Proposed end time must be after proposed start time." });
-        }
-
-        if (string.IsNullOrWhiteSpace(request.ScopeDescription))
-        {
-            return BadRequest(new { error = "ValidationError", message = "Scope description is required." });
+            return BadRequest(new { error = "ValidationError", message = offerValidation });
         }
 
         int actingUserId = _currentUser.RequireUserId();
@@ -158,6 +142,7 @@ public class OffersController : ControllerBase
         try
         {
             int jobId = await _repository.AcceptOfferAsync(id, actingUserId, ct);
+            await TryRefreshProviderForJobAsync(jobId, ct);
             return Ok(new
             {
                 jobId,
@@ -255,6 +240,38 @@ public class OffersController : ControllerBase
             return NotFound(new { error = "NotFound", message = ex.Message });
         }
     }
+    private static string? ValidateOfferPayload(SubmitOfferApiRequest? request)
+    {
+        if (request is null)
+            return "Offer payload is required.";
+        if (request.PriceAmount <= 0 || request.PriceAmount > MaxPriceAmount)
+            return $"Price amount must be greater than zero and at most {MaxPriceAmount:N0}.";
+        if (request.ProposedStartUtc < DateTime.UtcNow.AddMinutes(-5))
+            return "Proposed start time cannot be in the past.";
+        if (request.ProposedEndUtc <= request.ProposedStartUtc)
+            return "Proposed end time must be after proposed start time.";
+        if (string.IsNullOrWhiteSpace(request.ScopeDescription))
+            return "Scope description is required.";
+        if (request.ScopeDescription.Trim().Length > MaxScopeLength)
+            return $"Scope description cannot exceed {MaxScopeLength} characters.";
+        return null;
+    }
+
+    private async Task TryRefreshProviderForJobAsync(int jobId, CancellationToken ct)
+    {
+        if (_indexRefresher is null)
+            return;
+        try
+        {
+            var providerUserId = await _repository.GetJobProviderUserIdAsync(jobId, ct);
+            if (providerUserId.HasValue)
+                await _indexRefresher.RefreshProviderAsync(providerUserId.Value);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger?.LogWarning(ex, "Provider index refresh failed after accepting offer for JobId={JobId}.", jobId);
+        }
+    }
 }
 
 public record SubmitOfferApiRequest(
@@ -263,3 +280,5 @@ public record SubmitOfferApiRequest(
     DateTime ProposedEndUtc,
     string ScopeDescription
 );
+
+// Validates and handles offer creation, counter-offers, rejections, withdrawals, and acceptance with index refreshes.

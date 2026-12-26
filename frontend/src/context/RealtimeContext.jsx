@@ -19,7 +19,12 @@ function createHubConnection(path) {
 }
 
 export function RealtimeProvider({ children }) {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, isAdmin, hasProviderProfile, activeMode } = useAuth();
+  const effectiveRole = isAdmin
+    ? ''
+    : hasProviderProfile && activeMode === 'provider'
+      ? 'provider'
+      : 'customer';
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [connectionState, setConnectionState] = useState('disconnected');
@@ -30,10 +35,15 @@ export function RealtimeProvider({ children }) {
   const clearedListenersRef = useRef(new Set());
   const chatConnRef = useRef(null);
   const userIdRef = useRef(null);
+  const roleRef = useRef(effectiveRole);
 
   useEffect(() => {
     userIdRef.current = user?.id ?? null;
   }, [user]);
+
+  useEffect(() => {
+    roleRef.current = effectiveRole;
+  }, [effectiveRole]);
 
   const refreshUnreadCounts = useCallback(async () => {
     if (!isAuthenticated) {
@@ -42,17 +52,27 @@ export function RealtimeProvider({ children }) {
       return;
     }
 
+    const role = roleRef.current;
     try {
       const [notifRes, msgRes] = await Promise.all([
-        notificationsApi.getUnreadCount().catch(() => ({ unreadCount: 0 })),
-        messagingApi.getUnreadCount().catch(() => ({ unreadCount: 0 })),
+        notificationsApi.getUnreadCount(role).catch(() => ({ unreadCount: 0 })),
+        messagingApi.getUnreadCount(role).catch(() => ({ unreadCount: 0 })),
       ]);
+      if (roleRef.current !== role) return;
       setUnreadNotifications(Number(notifRes?.unreadCount || 0));
       setUnreadMessages(Number(msgRes?.unreadCount || 0));
     } catch {
       // Keep previous counts on transient network error
     }
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    const id = setTimeout(() => {
+      refreshUnreadCounts();
+    }, 0);
+    return () => clearTimeout(id);
+  }, [isAuthenticated, effectiveRole, refreshUnreadCounts]);
 
   useEffect(() => {
     if (!isAuthenticated || !user?.id) {
@@ -66,7 +86,8 @@ export function RealtimeProvider({ children }) {
 
     notifConn.on('NotificationReceived', (payload) => {
       if (!active) return;
-      setUnreadNotifications((prev) => prev + 1);
+      // Re-fetch mode-scoped unread count instead of blindly incrementing across roles.
+      refreshUnreadCounts();
       notifListenersRef.current.forEach((fn) => {
         try {
           fn(payload);
@@ -79,7 +100,7 @@ export function RealtimeProvider({ children }) {
     chatConn.on('MessageReceived', (message) => {
       if (!active) return;
       if (message?.senderUserId !== userIdRef.current) {
-        setUnreadMessages((prev) => prev + 1);
+        refreshUnreadCounts();
       }
       msgListenersRef.current.forEach((fn) => {
         try {

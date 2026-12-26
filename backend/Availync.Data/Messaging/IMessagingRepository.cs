@@ -33,6 +33,7 @@ public interface IMessagingRepository
         int userId,
         int page = 1,
         int pageSize = 20,
+        string? role = null,
         CancellationToken ct = default);
 
     Task<ConversationDto?> GetConversationByIdAsync(
@@ -58,7 +59,7 @@ public interface IMessagingRepository
         int userId,
         CancellationToken ct = default);
 
-    Task<int> GetTotalUnreadMessageCountAsync(int userId, CancellationToken ct = default);
+    Task<int> GetTotalUnreadMessageCountAsync(int userId, string? role = null, CancellationToken ct = default);
 
     Task<bool> IsParticipantAsync(int conversationId, int userId, CancellationToken ct = default);
 

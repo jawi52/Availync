@@ -1,6 +1,8 @@
+using Availync.Api.Extensions;
 using Availync.Data;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Availync.Api.Controllers;
 
@@ -15,6 +17,7 @@ public class HealthController : ControllerBase
     public IActionResult Live() => Ok(new { status = "ok", timestampUtc = DateTimeOffset.UtcNow });
 
     [HttpGet("db")]
+    [EnableRateLimiting(AuthExtensions.PublicSearchRateLimitPolicy)]
     public async Task<IActionResult> CheckDb()
     {
         try
@@ -29,3 +32,5 @@ public class HealthController : ControllerBase
         }
     }
 }
+
+// Serves unthrottled liveness checks and rate-limited database connectivity probes.

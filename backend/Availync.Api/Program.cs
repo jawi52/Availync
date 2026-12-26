@@ -27,7 +27,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor |
         ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-    options.ForwardLimit = builder.Configuration.GetValue<int?>("ReverseProxy:ForwardLimit") ?? 2;
+    options.ForwardLimit = builder.Configuration.GetValue<int?>("ReverseProxy:ForwardLimit") ?? 1;
     foreach (var proxyAddress in trustedProxyAddresses)
     {
         if (!IPAddress.TryParse(proxyAddress, out var address))
@@ -114,62 +114,74 @@ if (await app.UseDemoSeederAsync(args))
 
 var enableStartupDbInit = app.Configuration.GetValue<bool>("Database:EnableStartupInitialization");
 var activationConnectionFactory = app.Services.GetRequiredService<Availync.Data.SqlConnectionFactory>();
-await using (var activationConnection = activationConnectionFactory.Create())
+const int maxDbStartupAttempts = 5;
+for (int attempt = 1; ; attempt++)
 {
-    await activationConnection.OpenAsync();
-
-    if (enableStartupDbInit && !app.Environment.IsProduction())
+    try
     {
-        const string reconcileProviderActivationSql = """
-            UPDATE dbo.ProviderProfiles
-            SET profile_status = CASE
-                WHEN profile_status = 'Suspended' THEN 'Suspended'
-                WHEN EXISTS (SELECT 1 FROM dbo.ProviderServices WHERE provider_user_id = ProviderProfiles.user_id AND is_active = 1)
-                 AND EXISTS (SELECT 1 FROM dbo.ProviderAvailabilityRules WHERE provider_user_id = ProviderProfiles.user_id)
-                    THEN 'Active'
-                ELSE 'Draft'
-            END,
-            updated_at = SYSUTCDATETIME()
-            WHERE profile_status <> 'Suspended';
-            """;
-        await activationConnection.ExecuteAsync(reconcileProviderActivationSql);
-        await NotificationMessagingSchemaInitializer.EnsureCreatedAsync(activationConnection);
+        await using var activationConnection = activationConnectionFactory.Create();
+        await activationConnection.OpenAsync();
 
-        using var scope = app.Services.CreateScope();
-        var locationRepo = scope.ServiceProvider.GetRequiredService<Availync.Data.Locations.ILocationRepository>();
-        await locationRepo.EnsureBaselineSeedAsync();
-    }
-    else
-    {
-        // Read-only startup check: report missing optional/new schema objects without altering the database.
-        var existingTables = (await activationConnection.QueryAsync<string>(
-            """
-            SELECT TABLE_NAME
-            FROM INFORMATION_SCHEMA.TABLES
-            WHERE TABLE_SCHEMA = 'dbo'
-            """)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (enableStartupDbInit && !app.Environment.IsProduction())
+        {
+            const string reconcileProviderActivationSql = """
+                UPDATE dbo.ProviderProfiles
+                SET profile_status = CASE
+                    WHEN profile_status = 'Suspended' THEN 'Suspended'
+                    WHEN EXISTS (SELECT 1 FROM dbo.ProviderServices WHERE provider_user_id = ProviderProfiles.user_id AND is_active = 1)
+                     AND EXISTS (SELECT 1 FROM dbo.ProviderAvailabilityRules WHERE provider_user_id = ProviderProfiles.user_id)
+                        THEN 'Active'
+                    ELSE 'Draft'
+                END,
+                updated_at = SYSUTCDATETIME()
+                WHERE profile_status <> 'Suspended';
+                """;
+            await activationConnection.ExecuteAsync(reconcileProviderActivationSql);
+            await NotificationMessagingSchemaInitializer.EnsureCreatedAsync(activationConnection);
 
-        var expectedTables = new List<string>
-        {
-            "ProviderProfiles", "ProviderServices", "ProviderAvailabilityRules",
-            "Notifications", "Conversations", "Messages",
-            "AdminAnnouncements", "AdminAnnouncementDeliveries", "NotificationOutbox",
-            "AdminAuditLogs", "Locations", "LocationImportBatches",
-            "UserConsentLogs", "AiUsageLedger", "AdminAiRuntimeSettings"
-        };
-        if (string.Equals(app.Configuration["Otp:StoreMode"]?.Trim(), "SqlServer", StringComparison.OrdinalIgnoreCase))
-            expectedTables.Add("AuthOtpCodes");
-        var missingTables = expectedTables.Where(t => !existingTables.Contains(t)).ToArray();
-        if (missingTables.Length > 0)
-        {
-            app.Logger.LogWarning(
-                "Database startup read-only check detected missing dbo tables ({MissingTables}). Startup DDL/seeding is disabled by Database:EnableStartupInitialization=false; apply reviewed SQL scripts manually when authorized.",
-                string.Join(", ", missingTables));
+            using var scope = app.Services.CreateScope();
+            var locationRepo = scope.ServiceProvider.GetRequiredService<Availync.Data.Locations.ILocationRepository>();
+            await locationRepo.EnsureBaselineSeedAsync();
         }
         else
         {
-            app.Logger.LogInformation("Database startup read-only check passed: all expected dbo tables are present.");
+            var existingTables = (await activationConnection.QueryAsync<string>(
+                """
+                SELECT TABLE_NAME
+                FROM INFORMATION_SCHEMA.TABLES
+                WHERE TABLE_SCHEMA = 'dbo'
+                """)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var expectedTables = new List<string>
+            {
+                "ProviderProfiles", "ProviderServices", "ProviderAvailabilityRules",
+                "Notifications", "Conversations", "Messages",
+                "AdminAnnouncements", "AdminAnnouncementDeliveries", "NotificationOutbox",
+                "AdminAuditLogs", "Locations", "LocationImportBatches",
+                "UserConsentLogs", "AiUsageLedger", "AdminAiRuntimeSettings"
+            };
+            if (string.Equals(app.Configuration["Otp:StoreMode"]?.Trim(), "SqlServer", StringComparison.OrdinalIgnoreCase))
+                expectedTables.Add("AuthOtpCodes");
+            var missingTables = expectedTables.Where(t => !existingTables.Contains(t)).ToArray();
+            if (missingTables.Length > 0)
+            {
+                app.Logger.LogWarning(
+                    "Database startup read-only check detected missing dbo tables ({MissingTables}). Startup DDL/seeding is disabled by Database:EnableStartupInitialization=false; apply reviewed SQL scripts manually when authorized.",
+                    string.Join(", ", missingTables));
+            }
+            else
+            {
+                app.Logger.LogInformation("Database startup read-only check passed: all expected dbo tables are present.");
+            }
         }
+        break;
+    }
+    catch (Exception ex) when (attempt < maxDbStartupAttempts && (ex is Microsoft.Data.SqlClient.SqlException || ex is TimeoutException))
+    {
+        var delay = TimeSpan.FromMilliseconds(Math.Min(5000, 500 * Math.Pow(2, attempt - 1)));
+        app.Logger.LogWarning(ex, "Transient database startup error on attempt {Attempt}/{MaxAttempts}. Retrying in {DelayMs}ms.",
+            attempt, maxDbStartupAttempts, (int)delay.TotalMilliseconds);
+        await Task.Delay(delay);
     }
 }
 
@@ -197,6 +209,14 @@ foreach (var origin in canonicalAllowedOrigins)
 
 app.Use(async (context, next) =>
 {
+    var headers = context.Response.Headers;
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["X-Frame-Options"] = "DENY";
+    headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    headers["Permissions-Policy"] = "camera=(), microphone=(), payment=(), usb=(), geolocation=(self)";
+    headers["Content-Security-Policy"] =
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.openstreetmap.org https://lh3.googleusercontent.com https://*.googleusercontent.com; connect-src 'self' wss: ws: https://router.project-osrm.org https://nominatim.openstreetmap.org; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none';";
+
     var path = context.Request.Path;
     if (path.StartsWithSegments("/api/auth", StringComparison.OrdinalIgnoreCase) ||
         path.StartsWithSegments("/api/admin/auth", StringComparison.OrdinalIgnoreCase))
@@ -324,3 +344,5 @@ if (File.Exists(spaIndex))
 app.Run();
 
 public partial class Program { }
+
+// Bootstraps Availync services, bounded DB startup checks, security headers, canonical redirects, SignalR hubs, and SPA fallback.

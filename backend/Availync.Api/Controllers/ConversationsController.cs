@@ -34,19 +34,51 @@ public sealed class ConversationsController : ControllerBase
     public async Task<IActionResult> GetConversations(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] string? role = null,
         CancellationToken ct = default)
     {
+        if (!TryNormalizeRole(role, out var normalizedRole))
+        {
+            return BadRequest(new { error = "ValidationError", message = "Invalid role filter. Allowed values are 'customer' or 'provider'." });
+        }
+
         int userId = _currentUser.RequireUserId();
-        var result = await _messaging.GetConversationsAsync(userId, page, pageSize, ct);
+        var result = await _messaging.GetConversationsAsync(userId, page, pageSize, normalizedRole, ct);
         return Ok(result);
     }
 
     [HttpGet("unread-count")]
-    public async Task<IActionResult> GetUnreadCount(CancellationToken ct = default)
+    public async Task<IActionResult> GetUnreadCount(
+        [FromQuery] string? role = null,
+        CancellationToken ct = default)
     {
+        if (!TryNormalizeRole(role, out var normalizedRole))
+        {
+            return BadRequest(new { error = "ValidationError", message = "Invalid role filter. Allowed values are 'customer' or 'provider'." });
+        }
+
         int userId = _currentUser.RequireUserId();
-        int unreadCount = await _messaging.GetTotalUnreadMessageCountAsync(userId, ct);
+        int unreadCount = await _messaging.GetTotalUnreadMessageCountAsync(userId, normalizedRole, ct);
         return Ok(new { unreadCount });
+    }
+
+    private static bool TryNormalizeRole(string? role, out string? normalized)
+    {
+        if (string.IsNullOrWhiteSpace(role))
+        {
+            normalized = null;
+            return true;
+        }
+
+        var trimmed = role.Trim().ToLowerInvariant();
+        if (trimmed is "customer" or "provider")
+        {
+            normalized = trimmed;
+            return true;
+        }
+
+        normalized = null;
+        return false;
     }
 
     [HttpGet("{id:int}")]

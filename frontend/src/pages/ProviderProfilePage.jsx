@@ -11,10 +11,20 @@ import { formatDateTimePkt, formatPkr, getInitials, toUtcIsoWholeSeconds } from 
 
 const TABS = ['About', 'Services', 'Photos', 'Reviews', 'Credentials'];
 
+function addHoursClamped(timeStr, hoursToAdd) {
+  const [hStr, mStr] = String(timeStr || '10:00').split(':');
+  const totalMinutes = (Number(hStr) || 0) * 60 + (Number(mStr) || 0) + hoursToAdd * 60;
+  const clamped = Math.min(totalMinutes, 23 * 60 + 59);
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export default function ProviderProfilePage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isAuthenticated } = useAuth();
+  const { user, isAuthenticated } = useAuth();
+  const isOwnProfile = Boolean(user?.id) && Number(user.id) === Number(id);
 
   const [provider, setProvider] = useState(null);
   const [reviewsData, setReviewsData] = useState({ items: [], totalCount: 0 });
@@ -28,7 +38,7 @@ export default function ProviderProfilePage() {
   const [addressText, setAddressText] = useState('');
   const [dateStr, setDateStr] = useState('');
   const [startTimeStr, setStartTimeStr] = useState('10:00');
-  const endTimeStr = '12:00';
+  const [endTimeStr, setEndTimeStr] = useState('12:00');
   const [budgetMin, setBudgetMin] = useState('');
   const [budgetMax, setBudgetMax] = useState('');
   const [description, setDescription] = useState('');
@@ -103,9 +113,18 @@ export default function ProviderProfilePage() {
       return;
     }
 
+    if (isOwnProfile) {
+      setSubmitError('You cannot submit a service request to your own provider listing.');
+      return;
+    }
+
     const areaCoords = findAreaCoordinates(selectedCity, selectedArea);
     if (!areaCoords) {
       setSubmitError('Please select a valid city and area.');
+      return;
+    }
+    if (dateStr && (!startTimeStr || !endTimeStr || endTimeStr <= startTimeStr)) {
+      setSubmitError('End time must be after start time.');
       return;
     }
     const scheduledStartUtc = dateStr ? toUtcIsoWholeSeconds(dateStr, startTimeStr) : null;
@@ -353,6 +372,11 @@ export default function ProviderProfilePage() {
             </div>
 
             <div className="p-4">
+            {isOwnProfile ? (
+              <div className="p-3 rounded-3 small text-muted text-center" style={{ backgroundColor: 'var(--av-cream-alt)' }}>
+                This is your public provider profile. Customers see the booking form here.
+              </div>
+            ) : (
             <form onSubmit={handleRequestSubmit} className="d-flex flex-column gap-3">
               <div>
                 <label htmlFor="req-service" className="form-label small fw-semibold mb-1">
@@ -416,7 +440,7 @@ export default function ProviderProfilePage() {
               </div>
 
               <div className="row g-2">
-                <div className="col-6">
+                <div className="col-12">
                   <label htmlFor="req-date" className="form-label small fw-semibold mb-1">
                     Preferred date
                   </label>
@@ -437,7 +461,25 @@ export default function ProviderProfilePage() {
                     type="time"
                     className="av-input av-input-rounded"
                     value={startTimeStr}
-                    onChange={(e) => setStartTimeStr(e.target.value)}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setStartTimeStr(nextStart);
+                      if (nextStart) {
+                        setEndTimeStr(addHoursClamped(nextStart, 2));
+                      }
+                    }}
+                  />
+                </div>
+                <div className="col-6">
+                  <label htmlFor="req-end-time" className="form-label small fw-semibold mb-1">
+                    End time (PKT)
+                  </label>
+                  <input
+                    id="req-end-time"
+                    type="time"
+                    className="av-input av-input-rounded"
+                    value={endTimeStr}
+                    onChange={(e) => setEndTimeStr(e.target.value)}
                   />
                 </div>
               </div>
@@ -489,6 +531,7 @@ export default function ProviderProfilePage() {
                   : 'Log in to request estimate'}
               </button>
             </form>
+            )}
 
             <div
               className="mt-3 p-3 rounded-3 small text-muted text-center"
@@ -503,3 +546,5 @@ export default function ProviderProfilePage() {
     </div>
   );
 }
+
+// Renders public provider profiles, reviews, portfolio items, and editable start/end-time booking requests.

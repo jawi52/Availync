@@ -1,12 +1,15 @@
+using Availync.Api.Extensions;
 using Availync.Data.Locations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Availync.Api.Controllers;
 
 [ApiController]
 [Route("api/locations")]
 [AllowAnonymous]
+[EnableRateLimiting(AuthExtensions.PublicSearchRateLimitPolicy)]
 public sealed class LocationsController : ControllerBase
 {
     private readonly ILocationRepository _locations;
@@ -88,3 +91,5 @@ public sealed class LocationsController : ControllerBase
     public async Task<IActionResult> GetMetadata(CancellationToken ct = default)
         => Ok(await _locations.GetMetadataAsync(ct));
 }
+
+// Serves rate-limited Pakistan location hierarchy lookups, search, reverse geocoding, and metadata.

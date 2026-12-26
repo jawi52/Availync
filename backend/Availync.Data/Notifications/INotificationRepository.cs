@@ -28,17 +28,18 @@ public interface INotificationRepository
         string? eventType = null,
         int page = 1,
         int pageSize = 20,
+        string? role = null,
         CancellationToken ct = default);
 
-    Task<int> GetUnreadCountAsync(int userId, CancellationToken ct = default);
+    Task<int> GetUnreadCountAsync(int userId, string? role = null, CancellationToken ct = default);
 
     Task<bool> MarkAsReadAsync(int notificationId, int userId, CancellationToken ct = default);
 
-    Task<int> MarkAllAsReadAsync(int userId, CancellationToken ct = default);
+    Task<int> MarkAllAsReadAsync(int userId, string? role = null, CancellationToken ct = default);
 
     Task<bool> DeleteAsync(int notificationId, int userId, CancellationToken ct = default);
 
-    Task<int> DeleteAllAsync(int userId, CancellationToken ct = default);
+    Task<int> DeleteAllAsync(int userId, string? role = null, CancellationToken ct = default);
 
     Task<NotificationPreferencesDto> GetPreferencesAsync(int userId, CancellationToken ct = default);
 

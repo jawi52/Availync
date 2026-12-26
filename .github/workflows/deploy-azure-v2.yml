@@ -49,7 +49,7 @@ jobs:
           npm --prefix frontend run build
           dotnet restore Availync.slnx
           dotnet build Availync.slnx -c Release --no-restore
-          dotnet test Availync.slnx -c Release --no-build --filter "FullyQualifiedName!~DatabaseIntegrationTests&FullyQualifiedName!~Marketplace&FullyQualifiedName!~NotificationsAndMessagingIntegrationTests&FullyQualifiedName!~ReviewsRepositoryIntegrationTests&FullyQualifiedName!~AvailabilityRepositoryIntegrationTests&FullyQualifiedName!~ProviderListingRepositoryTests&FullyQualifiedName!~ProviderLoaderTests&FullyQualifiedName!~LocationsSnapshotsAndAnnouncementsTests"
+          dotnet test Availync.slnx -c Release --no-build --filter "Category!=DatabaseIntegration"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -154,6 +154,7 @@ jobs:
                 Otp__StoreMode=SqlServer \
                 Routing__OsrmBaseUrl= \
                 DataProtection__BlobContainerUrl=https://availyncprodsa9262.blob.core.windows.net/dataprotection \
+                "DataProtection__KeyVaultKeyIdentifier=${{ vars.AZURE_DATAPROTECTION_KEY_ID }}" \
                 AZURE_CLIENT_ID=b71fc2c5-5e51-40e3-b82b-d14960ef2b7b \
                 ConnectionStrings__DefaultConnection=secretref:sqlconnection \
                 Email__Password=secretref:emailpassword \
@@ -223,6 +224,7 @@ jobs:
                 Otp__StoreMode=SqlServer \
                 Routing__OsrmBaseUrl= \
                 DataProtection__BlobContainerUrl=https://availyncprodsa9262.blob.core.windows.net/dataprotection \
+                "DataProtection__KeyVaultKeyIdentifier=${{ vars.AZURE_DATAPROTECTION_KEY_ID }}" \
                 AZURE_CLIENT_ID=b71fc2c5-5e51-40e3-b82b-d14960ef2b7b \
                 ConnectionStrings__DefaultConnection=secretref:sqlconnection \
                 Email__Password=secretref:emailpassword \

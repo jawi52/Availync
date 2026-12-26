@@ -1,13 +1,13 @@
 using Availync.Api.Auth;
 using Availync.Api.Extensions;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace Availync.Api.AI;
 
 [ApiController]
-[IgnoreAntiforgeryToken]
 [Route("api/ai/search")]
 [AllowAnonymous]
 [EnableRateLimiting(AuthExtensions.AiRateLimitPolicy)]
@@ -64,24 +64,29 @@ public sealed class NlpSearchController : ControllerBase
 }
 
 [ApiController]
-[IgnoreAntiforgeryToken]
 [Route("api/ai/assistant")]
 [AllowAnonymous]
 [EnableRateLimiting(AuthExtensions.AiRateLimitPolicy)]
 public sealed class AssistantController : ControllerBase
 {
+    private const string GuestCookieName = "availync.ai.guest";
+    private const string GuestCookiePurpose = "Availync.AiGuestSession.v1";
+
     private readonly IAvailyncAssistantService _assistant;
     private readonly ICurrentUser _currentUser;
     private readonly IAiRateLimiter? _rateLimiter;
+    private readonly IDataProtector? _guestProtector;
 
     public AssistantController(
         IAvailyncAssistantService assistant,
         ICurrentUser currentUser,
-        IAiRateLimiter? rateLimiter = null)
+        IAiRateLimiter? rateLimiter = null,
+        IDataProtectionProvider? dataProtection = null)
     {
         _assistant = assistant;
         _currentUser = currentUser;
         _rateLimiter = rateLimiter;
+        _guestProtector = dataProtection?.CreateProtector(GuestCookiePurpose);
     }
 
     [HttpPost("chat")]
@@ -104,7 +109,7 @@ public sealed class AssistantController : ControllerBase
         }
 
         using var _ = decision?.ConcurrencyLease;
-        var ownerKey = ResolveOwnerKey(request.GuestSessionId);
+        var ownerKey = ResolveOwnerKey(request.GuestSessionId, createIfMissing: true)!;
         try
         {
             var response = await _assistant.ChatAsync(request, ownerKey, ct);
@@ -126,7 +131,9 @@ public sealed class AssistantController : ControllerBase
         if (string.IsNullOrWhiteSpace(conversationId) || conversationId.Length > 64)
             return BadRequest(new { error = "Invalid conversationId." });
 
-        var ownerKey = ResolveOwnerKey(guestSessionId);
+        var ownerKey = ResolveOwnerKey(guestSessionId, createIfMissing: false);
+        if (ownerKey is null)
+            return Ok(new AssistantHistoryResponse(conversationId, Array.Empty<AssistantTurnDto>()));
         try
         {
             var messages = _assistant.GetHistory(conversationId, ownerKey);
@@ -144,7 +151,9 @@ public sealed class AssistantController : ControllerBase
         if (string.IsNullOrWhiteSpace(conversationId) || conversationId.Length > 64)
             return BadRequest(new { error = "Invalid conversationId." });
 
-        var ownerKey = ResolveOwnerKey(guestSessionId);
+        var ownerKey = ResolveOwnerKey(guestSessionId, createIfMissing: false);
+        if (ownerKey is null)
+            return Ok(new { conversationId, cleared = false });
         try
         {
             var cleared = _assistant.ClearConversation(conversationId, ownerKey);
@@ -156,23 +165,56 @@ public sealed class AssistantController : ControllerBase
         }
     }
 
-    private string ResolveOwnerKey(string? guestSessionId)
+    private string? ResolveOwnerKey(string? guestSessionId, bool createIfMissing)
     {
         if (_currentUser.UserId is int uid)
             return $"user:{uid}";
 
-        var headerGuest = Request.Headers["X-Availync-Guest-Id"].FirstOrDefault();
+        if (_guestProtector is not null)
+        {
+            var rawCookie = Request?.Cookies?[GuestCookieName];
+            if (!string.IsNullOrWhiteSpace(rawCookie))
+            {
+                try
+                {
+                    var verifiedId = _guestProtector.Unprotect(rawCookie);
+                    if (!string.IsNullOrWhiteSpace(verifiedId) && verifiedId.Length <= 64)
+                        return $"guest:{verifiedId}";
+                }
+                catch
+                {
+                }
+            }
+
+            if (!createIfMissing)
+                return null;
+
+            var issuedId = Guid.NewGuid().ToString("N");
+            Response?.Cookies?.Append(GuestCookieName, _guestProtector.Protect(issuedId), new CookieOptions
+            {
+                HttpOnly = true,
+                IsEssential = true,
+                SameSite = SameSiteMode.Lax,
+                Secure = Request?.IsHttps ?? false,
+                Path = "/api/ai/assistant",
+                Expires = DateTimeOffset.UtcNow.AddDays(7)
+            });
+            return $"guest:{issuedId}";
+        }
+
+        var headerGuest = Request?.Headers["X-Availync-Guest-Id"].FirstOrDefault();
         var candidate = !string.IsNullOrWhiteSpace(guestSessionId) ? guestSessionId.Trim() : headerGuest?.Trim();
         if (!string.IsNullOrWhiteSpace(candidate) && candidate.Length <= 64)
             return $"guest:{candidate}";
 
-        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        return $"guest-ip:{ip}";
+        if (!createIfMissing)
+            return null;
+
+        return $"guest:{Guid.NewGuid():N}";
     }
 }
 
 [ApiController]
-[IgnoreAntiforgeryToken]
 [Route("api/ai/health")]
 [AllowAnonymous]
 public sealed class AiHealthController : ControllerBase
@@ -283,3 +325,5 @@ public sealed class AdminAiController(
         int? WarningThresholdPercent = null,
         bool? HardStopOnBudgetExceeded = null);
 }
+
+// Exposes CSRF-protected NLP search, cookie-bound guest assistant chat, AI health, and admin AI routing endpoints.

@@ -83,13 +83,26 @@ public sealed class ProviderProfileController(
         {
             int providerUserId = currentUser.RequireUserId();
 
+            var account = await users.FindByIdAsync(providerUserId.ToString());
+            if (account is null || !account.IsActive || !account.EmailConfirmed)
+                return Unauthorized(new { error = "Your account is not eligible to manage a provider profile." });
+
+            if (await users.IsInRoleAsync(account, "Admin"))
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Administrator accounts cannot create or modify provider profiles." });
+
+            var existingProfile = await repository.GetProfileAsync(providerUserId, cancellationToken);
+            if (existingProfile is not null &&
+                string.Equals(existingProfile.ProfileStatus, "Suspended", StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Suspended provider profiles cannot be modified." });
+            }
+
             var status = await repository.SaveProfileAsync(
                 providerUserId,
                 model,
                 cancellationToken);
 
-            var account = await users.FindByIdAsync(providerUserId.ToString());
-            if (account is not null && !await users.IsInRoleAsync(account, "Provider"))
+            if (!await users.IsInRoleAsync(account, "Provider"))
             {
                 var roleResult = await users.AddToRoleAsync(account, "Provider");
                 if (!roleResult.Succeeded)
@@ -105,9 +118,15 @@ public sealed class ProviderProfileController(
                 profileStatus = status
             });
         }
+        catch (InvalidOperationException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = ex.Message });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { error = ex.Message });
         }
     }
 }
+
+// Reads and updates provider profiles while blocking administrator accounts and suspended profiles.

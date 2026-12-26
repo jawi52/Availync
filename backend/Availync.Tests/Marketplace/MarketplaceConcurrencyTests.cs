@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 namespace Availync.Tests.Marketplace;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public class MarketplaceConcurrencyTests : IAsyncLifetime
 {
     private readonly string _connectionString;
@@ -469,3 +470,5 @@ public class MarketplaceConcurrencyTests : IAsyncLifetime
         });
     }
 }
+
+// Integration-tests concurrent offer acceptance and double-booking prevention in SQL Server LocalDB.

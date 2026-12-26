@@ -160,6 +160,10 @@ public sealed class AuthAndAdminSecurityTests
         var signInManager = new TestSignInManager(userManager, authService);
         var controller = BuildAuthController(userManager, signInManager, authService);
 
+        var wrongResult = await controller.Login(new AuthController.LoginRequest("admin@availync.pk", "WrongPass#999"));
+        var wrongStatus = Assert.IsType<UnauthorizedObjectResult>(wrongResult);
+        Assert.DoesNotContain("admin_portal_required", wrongStatus.Value?.ToString() ?? string.Empty);
+
         var result = await controller.Login(new AuthController.LoginRequest("admin@availync.pk", "StrongPass#123"));
 
         var status = Assert.IsType<ObjectResult>(result);
@@ -214,7 +218,7 @@ public sealed class AuthAndAdminSecurityTests
         Assert.Contains("algorithm=SHA1", uri);
         Assert.Contains("digits=6", uri);
         Assert.Contains("period=30", uri);
-        Assert.StartsWith("data:image/svg+xml;base64,", qrDataUrl);
+        Assert.StartsWith("data:image/png;base64,", qrDataUrl);
         Assert.Equal("Availync", ExtractStringProperty(setupOk.Value!, "issuer"));
         Assert.Equal("admin@availync.pk", ExtractStringProperty(setupOk.Value!, "accountEmail"));
         Assert.False(string.IsNullOrWhiteSpace(sharedKey));
@@ -687,6 +691,9 @@ public sealed class AuthAndAdminSecurityTests
             return Task.FromResult(IdentityResult.Success);
         }
 
+        public override Task<bool> CheckPasswordAsync(ApplicationUser user, string password) =>
+            Task.FromResult(string.Equals(password, "StrongPass#123", StringComparison.Ordinal));
+
         public override Task<bool> IsInRoleAsync(ApplicationUser user, string role) =>
             Task.FromResult(_rolesByUser.TryGetValue(user.Id, out var roles) &&
                             roles.Any(r => string.Equals(r, role, StringComparison.OrdinalIgnoreCase)));
@@ -863,3 +870,5 @@ public sealed class AuthAndAdminSecurityTests
         public Task<IdentityResult> UpdateAsync(ApplicationRole role, CancellationToken cancellationToken) => Task.FromResult(IdentityResult.Success);
     }
 }
+
+// Verifies Google OAuth origin checks, login enumeration defenses, admin MFA lifecycles, and role policies.

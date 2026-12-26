@@ -25,6 +25,24 @@ public class MarketplaceRepository : IMarketplaceRepository
         _messaging = messaging ?? new MessagingRepository(_connectionFactory, _notifications);
     }
 
+    public async Task<int?> GetJobProviderUserIdAsync(int jobId, CancellationToken ct = default)
+    {
+        if (jobId <= 0)
+            return null;
+
+        const string sql = """
+            SELECT ps.provider_user_id
+            FROM dbo.Jobs j
+            INNER JOIN dbo.ServiceRequests sr ON sr.request_id = j.request_id
+            INNER JOIN dbo.ProviderServices ps ON ps.provider_service_id = sr.provider_service_id
+            WHERE j.job_id = @JobId;
+            """;
+
+        await using var conn = _connectionFactory.Create();
+        await conn.OpenAsync(ct);
+        return await conn.ExecuteScalarAsync<int?>(new CommandDefinition(sql, new { JobId = jobId }, cancellationToken: ct));
+    }
+
     #region Requests
 
     public async Task<int> CreateRequestAsync(CreateRequestCommand command, CancellationToken ct = default)
@@ -73,6 +91,9 @@ public class MarketplaceRepository : IMarketplaceRepository
             command, cancellationToken: ct));
         if (!providerId.HasValue)
             throw new UnauthorizedAccessException("The selected provider service is not eligible for this request.");
+
+        if (providerId.Value == command.CustomerUserId)
+            throw new ArgumentException("You cannot submit a service request to your own provider listing.");
 
         await using var transaction = await conn.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         try
@@ -294,20 +315,29 @@ public class MarketplaceRepository : IMarketplaceRepository
         JobStatus? status = null,
         int page = 1,
         int pageSize = 20,
+        string? role = null,
         CancellationToken ct = default)
     {
         page = Math.Clamp(page, 1, 1_000_000);
         pageSize = Math.Clamp(pageSize, 1, 100);
         int offset = (page - 1) * pageSize;
 
-        const string sql = """
+        string roleFilter = role?.Trim().ToLowerInvariant() switch
+        {
+            "customer" => "r.customer_user_id = @UserId",
+            "provider" => "ps.provider_user_id = @UserId",
+            null or "" => "(r.customer_user_id = @UserId OR ps.provider_user_id = @UserId)",
+            _ => throw new ArgumentException("Role filter must be 'customer' or 'provider'.", nameof(role))
+        };
+
+        string sql = $"""
             SELECT COUNT(*)
             FROM dbo.Jobs j
             INNER JOIN dbo.ServiceRequests r
                 ON r.request_id = j.request_id
             INNER JOIN dbo.ProviderServices ps
                 ON ps.provider_service_id = r.provider_service_id
-            WHERE (r.customer_user_id = @UserId OR ps.provider_user_id = @UserId)
+            WHERE {roleFilter}
               AND (@Status IS NULL OR j.status = @Status);
 
             SELECT
@@ -352,7 +382,7 @@ public class MarketplaceRepository : IMarketplaceRepository
                 ON conv.request_id = j.request_id
                AND conv.customer_user_id = r.customer_user_id
                AND conv.provider_user_id = ps.provider_user_id
-            WHERE (r.customer_user_id = @UserId OR ps.provider_user_id = @UserId)
+            WHERE {roleFilter}
               AND (@Status IS NULL OR j.status = @Status)
             ORDER BY j.updated_at DESC, j.job_id DESC
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
@@ -455,9 +485,14 @@ public class MarketplaceRepository : IMarketplaceRepository
                 COUNT(j.job_id) AS TotalJobs,
                 COALESCE(SUM(CASE WHEN j.status = 'InProgress' THEN 1 ELSE 0 END), 0) AS InProgressJobs,
                 COALESCE(SUM(CASE WHEN j.status = 'Completed' THEN 1 ELSE 0 END), 0) AS CompletedJobs,
-                COALESCE(SUM(CASE WHEN j.status = 'Cancelled' THEN 1 ELSE 0 END), 0) AS CancelledJobs
+                COALESCE(SUM(CASE WHEN j.status = 'Cancelled' THEN 1 ELSE 0 END), 0) AS CancelledJobs,
+                CAST(COALESCE(SUM(CASE WHEN j.status = 'Completed' THEN accepted.price_amount ELSE 0 END), 0) AS DECIMAL(18,2)) AS TotalSpentPkr,
+                CAST(COALESCE(SUM(CASE WHEN j.status = 'Completed' AND j.completed_at_utc >= DATEADD(day, -30, SYSUTCDATETIME()) THEN accepted.price_amount ELSE 0 END), 0) AS DECIMAL(18,2)) AS SpentLast30DaysPkr,
+                CAST(COALESCE(SUM(CASE WHEN j.status IN ('Accepted','InProgress') THEN accepted.price_amount ELSE 0 END), 0) AS DECIMAL(18,2)) AS ActiveCommittedSpendPkr
             FROM dbo.ServiceRequests r
             LEFT JOIN dbo.Jobs j ON j.request_id = r.request_id
+            LEFT JOIN dbo.RequestOffers accepted ON accepted.offer_id = j.accepted_offer_id
+                                               AND accepted.request_id = j.request_id
             WHERE r.customer_user_id = @CustomerUserId;
             """;
 
@@ -1762,3 +1797,5 @@ public class MarketplaceRepository : IMarketplaceRepository
     private sealed class RawAcceptRequestRow { public int CustomerUserId { get; set; } public string Status { get; set; } = string.Empty; }
     private sealed class RawAcceptOfferRow { public int OfferedByUserId { get; set; } public DateTime ProposedStartUtc { get; set; } public DateTime ProposedEndUtc { get; set; } public string Status { get; set; } = string.Empty; }
 }
+
+// Executes transactional marketplace workflows including self-booking prevention and provider lookup for jobs.

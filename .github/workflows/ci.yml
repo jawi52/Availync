@@ -8,6 +8,13 @@ on:
     paths-ignore:
       - "docs/**"
       - "*.md"
+  workflow_dispatch:
+    inputs:
+      run_db_tests:
+        description: "Run SQL Server LocalDB integration tests on Windows runner"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   verify-backend:
@@ -28,7 +35,34 @@ jobs:
 
       - name: Run unit and policy tests (non-DB suite)
         run: |
-          dotnet test Availync.slnx -c Release --no-build --filter "FullyQualifiedName!~DatabaseIntegrationTests&FullyQualifiedName!~Marketplace&FullyQualifiedName!~NotificationsAndMessagingIntegrationTests&FullyQualifiedName!~ReviewsRepositoryIntegrationTests&FullyQualifiedName!~AvailabilityRepositoryIntegrationTests&FullyQualifiedName!~ProviderListingRepositoryTests&FullyQualifiedName!~ProviderLoaderTests&FullyQualifiedName!~LocationsSnapshotsAndAnnouncementsTests"
+          dotnet test Availync.slnx -c Release --no-build --filter "Category!=DatabaseIntegration"
+
+  verify-db-integration:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_db_tests }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Start SQL Server LocalDB
+        shell: pwsh
+        run: |
+          sqllocaldb start mssqllocaldb
+          sqllocaldb info mssqllocaldb
+
+      - name: Run SQL Server integration tests
+        shell: pwsh
+        env:
+          ConnectionStrings__TestDatabase: "Server=(localdb)\\mssqllocaldb;Database=availync_test;Trusted_Connection=True;TrustServerCertificate=True;"
+        run: |
+          dotnet restore Availync.slnx
+          dotnet build Availync.slnx -c Release --no-restore
+          dotnet test Availync.slnx -c Release --no-build --filter "Category=DatabaseIntegration"
 
   verify-frontend:
     runs-on: ubuntu-latest

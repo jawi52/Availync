@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 namespace Availync.Tests.NotificationsAndMessaging;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public class NotificationsAndMessagingIntegrationTests : IAsyncLifetime
 {
     private readonly string _connectionString;
@@ -361,3 +362,5 @@ public class NotificationsAndMessagingIntegrationTests : IAsyncLifetime
         });
     }
 }
+
+// Integration-tests notifications, conversations, messages, and outbox rows in SQL Server LocalDB.

@@ -20,6 +20,7 @@ public static class AuthExtensions
 {
     public const string AuthRateLimitPolicy = "AuthEndpoints";
     public const string AiRateLimitPolicy = "AiEndpoints";
+    public const string PublicSearchRateLimitPolicy = "PublicSearchEndpoints";
 
     public static IServiceCollection AddAvailyncAuth(
         this IServiceCollection services,
@@ -63,9 +64,7 @@ public static class AuthExtensions
                 ? CookieSecurePolicy.SameAsRequest
                 : CookieSecurePolicy.Always;
 
-            options.Cookie.SameSite = environment.IsDevelopment()
-                ? SameSiteMode.Lax
-                : SameSiteMode.None;
+            options.Cookie.SameSite = SameSiteMode.Lax;
 
             options.ExpireTimeSpan = TimeSpan.FromDays(7);
             options.SlidingExpiration = true;
@@ -127,9 +126,7 @@ public static class AuthExtensions
             options.Cookie.SecurePolicy = environment.IsDevelopment()
                 ? CookieSecurePolicy.SameAsRequest
                 : CookieSecurePolicy.Always;
-            options.Cookie.SameSite = environment.IsDevelopment()
-                ? SameSiteMode.Lax
-                : SameSiteMode.None;
+            options.Cookie.SameSite = SameSiteMode.Lax;
         });
 
         services.AddRateLimiter(options =>
@@ -159,6 +156,19 @@ public static class AuthExtensions
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 30,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    }));
+
+            options.AddPolicy(PublicSearchRateLimitPolicy, context =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey:
+                        context.Connection.RemoteIpAddress?.ToString()
+                        ?? "unknown",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 60,
                         Window = TimeSpan.FromMinutes(1),
                         QueueLimit = 0,
                         AutoReplenishment = true
@@ -270,3 +280,5 @@ public static class AuthExtensions
         return new BlobClient(configuredUri, credential);
     }
 }
+
+// Configures Identity, SameSite-Lax cookies, antiforgery, rate limiters, authorization policies, and Azure Data Protection.

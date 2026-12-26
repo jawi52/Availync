@@ -14,6 +14,7 @@ function normalizeReturnOrigin(rawOrigin) {
 
 export const authApi = {
   getMe: () => api.get('/api/auth/me'),
+  getSession: () => api.get('/api/auth/session'),
   googleSignIn: ({ acceptTerms = false, termsVersion = CURRENT_TERMS_VERSION, returnOrigin = window.location.origin } = {}) => {
     const normalizedOrigin = normalizeReturnOrigin(returnOrigin);
     const params = new URLSearchParams({
@@ -58,6 +59,7 @@ export const authApi = {
   forgotPassword: (email) => api.post('/api/auth/forgot-password', { email }),
   resetPassword: (payload) => api.post('/api/auth/reset-password', payload),
   resetPasswordWithOtp: (payload) => api.post('/api/auth/password-reset/otp', payload),
+  requestEmailChangeReauth: () => api.post('/api/auth/email/change-reauth', {}),
   requestEmailChange: (payload) => api.post('/api/auth/email/change-request', payload),
   confirmEmailChange: async (payload) => {
     const res = await api.post('/api/auth/email/change-confirm', payload);
@@ -69,7 +71,8 @@ export const authApi = {
     clearCsrfToken();
     return res;
   },
-  adminMfaSetup: (setupToken) => api.post('/api/admin/auth/mfa/setup', { setupToken }),
+  adminMfaSetupStatus: () => api.get('/api/admin/auth/mfa/setup-status'),
+  adminMfaSetup: (setupToken) => api.post('/api/admin/auth/mfa/setup', setupToken ? { setupToken } : {}),
   adminMfaConfirm: async (payload) => {
     const res = await api.post('/api/admin/auth/mfa/confirm', payload);
     clearCsrfToken();
@@ -83,3 +86,5 @@ export const authApi = {
   adminRegenerateRecoveryCodes: (code) => api.post('/api/admin/auth/mfa/recovery-codes/regenerate', { code }),
   adminStartMfaReenroll: (password) => api.post('/api/admin/auth/mfa/reenroll/start', { password }),
 };
+
+// Wraps session probing, OAuth sign-in, OTP auth, email-change re-authentication, and admin MFA endpoints.
