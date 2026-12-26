@@ -45,7 +45,19 @@ public sealed class DashboardController(
             stats.CompletedJobValuePkr,
             stats.CompletedJobValueLast30DaysPkr,
             stats.ActiveJobValuePkr,
-            earningsNote = "These values are agreed offer amounts for completed jobs, not verified payouts or cash received. Availync does not currently record payment settlements."
+            stats.TotalInspections,
+            stats.PendingInspections,
+            stats.AcceptedInspections,
+            stats.InProgressInspections,
+            stats.CompletedInspections,
+            stats.CancelledInspections,
+            stats.RejectedInspections,
+            stats.CompletedInspectionValuePkr,
+            stats.CompletedInspectionValueLast30DaysPkr,
+            stats.ActiveInspectionValuePkr,
+            stats.TotalEarningsPkr,
+            stats.TotalEarningsLast30DaysPkr,
+            earningsNote = "These values are agreed offer and inspection fee amounts for completed work, not verified payouts or cash received. Availync does not currently record payment settlements."
         });
     }
 

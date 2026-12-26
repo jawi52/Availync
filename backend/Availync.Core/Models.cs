@@ -4,6 +4,7 @@ public enum PricingModel { Fixed, Starting, Hourly, Quote }
 public enum BudgetStatus { WithinBudget, PotentiallyWithinBudget, QuoteRequired, OverBudget }
 public enum JobStatus { Accepted, InProgress, Completed, Cancelled }
 public enum RequestStatus { Open, Negotiating, Accepted, Cancelled }
+public enum InspectionStatus { Pending, Accepted, InProgress, Completed, Cancelled, Rejected }
 
 public record TimeInterval(DateTime Start, DateTime End)
 {

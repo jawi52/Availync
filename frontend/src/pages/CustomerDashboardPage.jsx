@@ -16,18 +16,31 @@ function ArrowUpRightIcon({ size = 14 }) {
   );
 }
 
+function inspectionStatusTagClass(status) {
+  if (status === 'Completed' || status === 'Accepted') return 'av-tag-success';
+  if (status === 'InProgress' || status === 'Pending') return 'av-tag-amber';
+  if (status === 'Cancelled' || status === 'Rejected') return 'av-tag-danger';
+  return 'av-tag-aubergine';
+}
+
 export default function CustomerDashboardPage({ initialTab = 'overview' }) {
   const { user } = useAuth();
   const [summary, setSummary] = useState(null);
   const [requests, setRequests] = useState([]);
   const [jobs, setJobs] = useState([]);
+  const [inspections, setInspections] = useState([]);
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
+  const [actionSuccess, setActionSuccess] = useState('');
 
   const [counterOfferId, setCounterOfferId] = useState(null);
   const [counterAmount, setCounterAmount] = useState('');
+
+  const [cancelInspId, setCancelInspId] = useState(null);
+  const [cancelInspReason, setCancelInspReason] = useState('');
+  const [busyInspId, setBusyInspId] = useState(null);
 
   const [reviewJobId, setReviewJobId] = useState(null);
   const [reviewRating, setReviewRating] = useState(5);
@@ -47,12 +60,14 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
     setSummary(null);
     setRequests([]);
     setJobs([]);
+    setInspections([]);
     setSelectedRequest(null);
     try {
-      const [dash, reqs, jobList] = await Promise.all([
+      const [dash, reqs, jobList, inspList] = await Promise.all([
         marketplaceApi.getCustomerDashboard(),
         marketplaceApi.getMyRequests(1, 100),
         marketplaceApi.getMyJobs(1, 100, '', 'customer'),
+        marketplaceApi.getMyInspections(1, 100, '', 'customer'),
       ]);
       setSummary(dash);
       const reqItems = reqs?.items || [];
@@ -63,6 +78,13 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
           ? rawJobs
           : rawJobs.filter((j) => Number(j.customerUserId) === currentUserId);
       setJobs(customerOnlyJobs);
+
+      const rawInsp = inspList?.items || [];
+      const customerOnlyInsp =
+        currentUserId == null
+          ? rawInsp
+          : rawInsp.filter((si) => Number(si.customerUserId) === currentUserId);
+      setInspections(customerOnlyInsp);
 
       if (reqItems.length > 0) {
         const firstId = reqItems[0].requestId || reqItems[0].id;
@@ -138,11 +160,38 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
 
   const handleCancelJob = async (jobId) => {
     setActionError(null);
+    setActionSuccess('');
     try {
       await marketplaceApi.cancelJob(jobId, 'Cancelled by customer');
+      setActionSuccess(`Job #${jobId} cancelled.`);
       await loadData();
     } catch (err) {
       setActionError(err);
+    }
+  };
+
+  const handleInspectionAction = async (inspectionId, action, reasonText = '') => {
+    setActionError(null);
+    setActionSuccess('');
+    setBusyInspId(inspectionId);
+    try {
+      if (action === 'accept') {
+        await marketplaceApi.acceptInspection(inspectionId);
+        setActionSuccess(`Inspection #${inspectionId} accepted.`);
+      } else if (action === 'reject') {
+        await marketplaceApi.rejectInspection(inspectionId);
+        setActionSuccess(`Inspection #${inspectionId} rejected.`);
+      } else if (action === 'cancel') {
+        await marketplaceApi.cancelInspection(inspectionId, reasonText.trim() || 'Cancelled by customer');
+        setCancelInspId(null);
+        setCancelInspReason('');
+        setActionSuccess(`Inspection #${inspectionId} cancelled.`);
+      }
+      await loadData();
+    } catch (err) {
+      setActionError(err);
+    } finally {
+      setBusyInspId(null);
     }
   };
 
@@ -186,13 +235,37 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
   );
   const offers = selectedRequest?.offers || [];
 
+  const completedInspections = useMemo(() => inspections.filter((si) => si.status === 'Completed'), [inspections]);
+  const activeInspections = useMemo(
+    () => inspections.filter((si) => si.status === 'Pending' || si.status === 'Accepted' || si.status === 'InProgress'),
+    [inspections]
+  );
+
+  const completedJobSpend = useMemo(
+    () =>
+      summary && typeof summary.completedJobSpendPkr === 'number'
+        ? summary.completedJobSpendPkr
+        : completedJobs.reduce((acc, j) => acc + (Number(j.agreedPrice) || 0), 0),
+    [summary, completedJobs]
+  );
+  const completedInspectionSpend = useMemo(
+    () =>
+      summary && typeof summary.completedInspectionSpendPkr === 'number'
+        ? summary.completedInspectionSpendPkr
+        : completedInspections.reduce((acc, si) => acc + (Number(si.feeAmount) || 0), 0),
+    [summary, completedInspections]
+  );
   const totalSpent = useMemo(
     () =>
       summary && typeof summary.totalSpentPkr === 'number'
         ? summary.totalSpentPkr
-        : completedJobs.reduce((acc, j) => acc + (Number(j.agreedPrice) || 0), 0),
-    [summary, completedJobs]
+        : completedJobSpend + completedInspectionSpend,
+    [summary, completedJobSpend, completedInspectionSpend]
   );
+
+  const totalInspectionsCount = summary?.totalInspections ?? inspections.length;
+  const completedInspCount = summary?.completedInspections ?? completedInspections.length;
+  const activeInspCount = activeInspections.length;
 
   // 8-month pill bar series (clean Donezo proportions)
   const monthlySeries = useMemo(() => {
@@ -267,6 +340,148 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
 
   const nextJob = activeOrUpcomingJobs[0] || null;
 
+  const renderInspectionsSection = () => (
+    <div className="av-card p-4 mb-4">
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div>
+          <h2 className="h6 fw-bold mb-0">My Inspections</h2>
+          <p className="small text-muted mb-0" style={{ fontSize: '0.76rem' }}>
+            Paid inspection visits requested by providers before sending a final quotation.
+          </p>
+        </div>
+        <span className="av-tag av-tag-cream" style={{ fontSize: '0.72rem' }}>
+          {inspections.length} total
+        </span>
+      </div>
+
+      {inspections.length === 0 ? (
+        <p className="small text-muted mb-0">No inspections yet.</p>
+      ) : (
+        <div className="d-flex flex-column gap-2" style={{ maxHeight: 380, overflowY: 'auto' }}>
+          {inspections.map((si) => {
+            const sid = si.inspectionId;
+            const canCancel = si.status === 'Pending' || si.status === 'Accepted';
+            return (
+              <div
+                key={sid}
+                className="d-flex flex-wrap align-items-start justify-content-between gap-3 p-3 rounded-3 border"
+                style={{ borderColor: 'var(--av-border)' }}
+              >
+                <div className="d-flex align-items-start gap-3 min-w-0">
+                  <div className="av-avatar flex-shrink-0" style={{ width: 38, height: 38, fontSize: '0.8rem' }}>
+                    {getInitials(si.providerName || 'PR')}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="fw-bold small text-dark">
+                      Inspection #{sid} &middot; Request #{si.requestId} &middot; {si.categoryName}
+                    </div>
+                    <div className="small text-muted">
+                      {si.providerName} &middot; <strong className="text-dark">{formatPkr(si.feeAmount)}</strong> &middot; {formatDateTimePkt(si.proposedStartUtc)}
+                    </div>
+                    <div className="small text-muted mt-1" style={{ wordBreak: 'break-word' }}>
+                      {si.scopeDescription}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="d-flex align-items-center gap-2 flex-wrap">
+                  <span className={`av-tag ${inspectionStatusTagClass(si.status)}`}>
+                    {si.status}
+                  </span>
+                  {si.conversationId && si.conversationStatus !== 'Cleared' && (
+                    <Link
+                      to={`/customer/messages/${si.conversationId}`}
+                      className="av-btn av-btn-outline py-1 px-2"
+                      style={{ fontSize: '0.78rem' }}
+                    >
+                      Message
+                    </Link>
+                  )}
+                  {si.status === 'Pending' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busyInspId === sid}
+                        onClick={() => handleInspectionAction(sid, 'accept')}
+                        className="av-btn av-btn-aubergine av-btn-press btn-sm py-1 px-2"
+                        style={{ fontSize: '0.78rem' }}
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyInspId === sid}
+                        onClick={() => handleInspectionAction(sid, 'reject')}
+                        className="av-btn av-btn-ghost btn-sm py-1 px-2 text-danger"
+                        style={{ fontSize: '0.78rem' }}
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+                  {canCancel && (
+                    <button
+                      type="button"
+                      disabled={busyInspId === sid}
+                      onClick={() => {
+                        setCancelInspId(sid);
+                        setCancelInspReason('');
+                      }}
+                      className="av-btn av-btn-outline btn-sm py-1 px-2 text-danger"
+                      style={{ fontSize: '0.78rem' }}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {si.status === 'InProgress' && (
+                    <span className="small text-muted" style={{ fontSize: '0.74rem' }}>
+                      Inspection started — cannot be cancelled
+                    </span>
+                  )}
+                  {si.status === 'Completed' && (
+                    <span className="small text-muted" style={{ fontSize: '0.74rem' }}>
+                      {si.hasLiveFinalOffer ? 'Final job offer sent' : 'Completed — awaiting final job offer'}
+                    </span>
+                  )}
+                </div>
+
+                {cancelInspId === sid && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleInspectionAction(sid, 'cancel', cancelInspReason);
+                    }}
+                    className="w-100 d-flex flex-wrap gap-2 mt-2 pt-2 border-top"
+                  >
+                    <input
+                      type="text"
+                      required
+                      maxLength={300}
+                      className="av-input av-input-rounded flex-grow-1"
+                      placeholder="Reason for cancelling inspection..."
+                      value={cancelInspReason}
+                      onChange={(e) => setCancelInspReason(e.target.value)}
+                    />
+                    <button type="submit" disabled={busyInspId === sid} className="av-btn av-btn-coral btn-sm">
+                      Confirm cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCancelInspId(null)}
+                      className="av-btn av-btn-ghost btn-sm"
+                    >
+                      Dismiss
+                    </button>
+                  </form>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="av-page-enter">
       {/* Header */}
@@ -292,6 +507,11 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
       {loading && <LoadingState message="Loading customer dashboard..." />}
       <ErrorBanner error={error} onRetry={loadData} />
       <ErrorBanner error={actionError} />
+      {actionSuccess && (
+        <div className="alert alert-success py-2 small" role="status">
+          {actionSuccess}
+        </div>
+      )}
 
       {!loading && !error && (
         <>
@@ -314,17 +534,11 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                         <ArrowUpRightIcon />
                       </Link>
                     </div>
-                    <div className="fw-bold mb-2 text-white text-nowrap" style={{ fontSize: 'clamp(1.35rem, 2vw, 1.85rem)', lineHeight: 1.15 }}>
+                    <div className="fw-bold mb-2 text-white text-nowrap" style={{ fontSize: 'clamp(1.25rem, 1.9vw, 1.7rem)', lineHeight: 1.15 }}>
                       {formatPkr(totalSpent)}
                     </div>
-                    <div className="d-flex align-items-center gap-2" style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.85)' }}>
-                      <span
-                        className="px-2 py-0 rounded-pill fw-semibold"
-                        style={{ backgroundColor: 'rgba(255,255,255,0.18)', fontSize: '0.7rem' }}
-                      >
-                        {completedCount} jobs
-                      </span>
-                      <span>completed</span>
+                    <div className="small" style={{ fontSize: '0.73rem', color: 'rgba(255,255,255,0.88)', lineHeight: 1.35 }}>
+                      Jobs: {formatPkr(completedJobSpend)} &middot; Inspections: {formatPkr(completedInspectionSpend)}
                     </div>
                   </div>
                 </div>
@@ -346,9 +560,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                       {completedCount}
                     </div>
                     <div className="small text-muted" style={{ fontSize: '0.75rem' }}>
-                      {completedCount > 0
-                        ? `Avg ${formatPkr(Math.round(totalSpent / completedCount))} / job`
-                        : 'No completed jobs yet'}
+                      {activeCount} active right now
                     </div>
                   </div>
                 </div>
@@ -356,21 +568,21 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                 <div className="col-6 col-lg-3">
                   <div className="av-card p-4 h-100 d-flex flex-column justify-content-between">
                     <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
-                      <span className="small fw-semibold text-dark">Active Jobs</span>
+                      <span className="small fw-semibold text-dark">Inspections</span>
                       <Link
                         to="/customer/jobs"
                         className="av-kpi-arrow border text-dark text-decoration-none"
                         style={{ borderColor: 'var(--av-border)' }}
-                        aria-label="View active jobs"
+                        aria-label="View inspections"
                       >
                         <ArrowUpRightIcon />
                       </Link>
                     </div>
                     <div className="h2 fw-bold mb-2" style={{ color: 'var(--av-aubergine)' }}>
-                      {activeCount}
+                      {totalInspectionsCount}
                     </div>
                     <div className="small text-muted" style={{ fontSize: '0.75rem' }}>
-                      Accepted or in progress
+                      {completedInspCount} completed &middot; {activeInspCount} active
                     </div>
                   </div>
                 </div>
@@ -646,7 +858,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                                 >
                                   {j.status}
                                 </span>
-                                {(j.status === 'Accepted' || j.status === 'InProgress') && (
+                                {j.status === 'Accepted' && (
                                   <button
                                     type="button"
                                     onClick={() => handleCancelJob(jid)}
@@ -655,6 +867,11 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                                   >
                                     Cancel
                                   </button>
+                                )}
+                                {j.status === 'InProgress' && (
+                                  <span className="text-muted" style={{ fontSize: '0.68rem' }}>
+                                    In progress — cannot cancel
+                                  </span>
                                 )}
                               </div>
                             </div>
@@ -773,6 +990,8 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
               </div>
             </>
           )}
+
+          {renderInspectionsSection()}
 
           {/* Requests & Negotiation Workspace */}
           {(initialTab === 'overview' || initialTab === 'requests') && (
@@ -917,12 +1136,36 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                         const oid = o.offerId || o.id;
                         const amount = o.priceAmount ?? o.proposedPrice;
                         const isMine = user?.id != null && o.offeredByUserId === user.id;
+                        const origAmount = o.originalServicePrice ?? (Number(amount) + Number(o.inspectionCreditAmount || 0));
                         return (
                           <div key={oid} className="p-3 rounded-3 border" style={{ borderColor: 'var(--av-border)' }}>
-                            <div className="d-flex justify-content-between align-items-center mb-1">
-                              <span className="fw-bold small">{formatPkr(amount)}</span>
+                            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                              <div className="d-flex flex-wrap align-items-center gap-2">
+                                <span className="fw-bold small">{formatPkr(amount)}</span>
+                                {o.sourceInspectionId != null && (
+                                  <span className="av-tag av-tag-aubergine" style={{ fontSize: '0.68rem' }}>
+                                    Final Job Offer · After Inspection #{o.sourceInspectionId}
+                                  </span>
+                                )}
+                              </div>
                               <span className="av-tag av-tag-aubergine">{o.status}</span>
                             </div>
+                            {o.creditInspectionFee && (
+                              <div className="p-2 rounded-2 small mb-2" style={{ backgroundColor: 'var(--av-cream-alt)', fontSize: '0.75rem' }}>
+                                <div className="d-flex justify-content-between">
+                                  <span className="text-muted">Original service price</span>
+                                  <span>{formatPkr(origAmount)}</span>
+                                </div>
+                                <div className="d-flex justify-content-between">
+                                  <span className="text-muted">Inspection fee credited</span>
+                                  <span className="text-success fw-semibold">- {formatPkr(o.inspectionCreditAmount)}</span>
+                                </div>
+                                <div className="d-flex justify-content-between fw-bold border-top pt-1 mt-1">
+                                  <span>Final amount payable</span>
+                                  <span style={{ color: 'var(--av-aubergine)' }}>{formatPkr(amount)}</span>
+                                </div>
+                              </div>
+                            )}
                             <div className="small text-muted mb-2">{formatDateTimePkt(o.proposedStartUtc)}</div>
                             {o.status === 'Pending' && (
                               <div className="d-flex flex-wrap gap-2">
@@ -1004,14 +1247,17 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                 <div className="col-6 col-md-3">
                   <div className="av-card-gradient p-3 h-100">
                     <div className="small opacity-75 mb-1">Total Spent</div>
-                    <div className="h4 fw-bold mb-0 text-white">{formatPkr(totalSpent)}</div>
+                    <div className="h4 fw-bold mb-1 text-white">{formatPkr(totalSpent)}</div>
+                    <div className="small" style={{ color: 'rgba(255,255,255,0.85)', fontSize: '0.7rem' }}>
+                      Jobs: {formatPkr(completedJobSpend)} &middot; Insp: {formatPkr(completedInspectionSpend)}
+                    </div>
                   </div>
                 </div>
                 <div className="col-6 col-md-3">
                   <div className="av-card p-3 h-100">
-                    <div className="small text-muted mb-1">Active Jobs</div>
+                    <div className="small text-muted mb-1">Inspections</div>
                     <div className="h3 fw-bold mb-0" style={{ color: 'var(--av-aubergine)' }}>
-                      {activeOrUpcomingJobs.length}
+                      {totalInspectionsCount}
                     </div>
                   </div>
                 </div>
@@ -1123,7 +1369,7 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                                 </button>
                               )
                             )}
-                            {(j.status === 'Accepted' || j.status === 'InProgress') && (
+                            {j.status === 'Accepted' && (
                               <button
                                 type="button"
                                 onClick={() => handleCancelJob(jid)}
@@ -1131,6 +1377,11 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                               >
                                 Cancel
                               </button>
+                            )}
+                            {j.status === 'InProgress' && (
+                              <span className="small text-muted" style={{ fontSize: '0.74rem' }}>
+                                In progress — cannot cancel
+                              </span>
                             )}
                           </div>
                         </div>

@@ -19,6 +19,14 @@ const EVENT_BADGE_MAP = {
   OfferRejected: { label: 'Declined', cls: 'av-badge-danger' },
   OfferWithdrawn: { label: 'Withdrawn', cls: 'av-badge-neutral' },
   NegotiationClosed: { label: 'Negotiation', cls: 'av-badge-neutral' },
+  InspectionProposed: { label: 'Inspection', cls: 'av-badge-aubergine' },
+  InspectionAccepted: { label: 'Inspection Accepted', cls: 'av-badge-success' },
+  InspectionRejected: { label: 'Inspection Declined', cls: 'av-badge-danger' },
+  InspectionCancelled: { label: 'Inspection Cancelled', cls: 'av-badge-danger' },
+  InspectionStarted: { label: 'Inspection In Progress', cls: 'av-badge-info' },
+  InspectionCompleted: { label: 'Inspection Completed', cls: 'av-badge-success' },
+  FinalOfferReceived: { label: 'Final Offer', cls: 'av-badge-aubergine' },
+  FinalOfferSubmitted: { label: 'Final Offer Sent', cls: 'av-badge-info' },
   JobCreated: { label: 'Job Booked', cls: 'av-badge-success' },
   JobCreatedAdmin: { label: 'Platform', cls: 'av-badge-neutral' },
   JobStarted: { label: 'In Progress', cls: 'av-badge-info' },
@@ -126,6 +134,9 @@ export default function NotificationsPage({ workspaceMode = null }) {
       if (isAdmin && n.eventType?.endsWith('Admin')) return '/admin';
       if (n.eventType === 'NewRequestOpportunity' || isProviderContext) return '/provider/requests';
       return '/customer/requests';
+    }
+    if (type === 'Inspection') {
+      return isProviderContext ? '/provider/jobs' : '/customer/jobs';
     }
     if (type === 'Job') {
       if (isAdmin && n.eventType?.endsWith('Admin')) return '/admin';

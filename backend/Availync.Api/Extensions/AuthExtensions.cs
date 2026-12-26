@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Azure.Core;
 using Azure.Identity;
@@ -109,6 +110,26 @@ public static class AuthExtensions
         services.Configure<SecurityStampValidatorOptions>(options =>
         {
             options.ValidationInterval = TimeSpan.FromMinutes(1);
+            options.OnRefreshingPrincipal = context =>
+            {
+                bool hadVerifiedMfa = context.CurrentPrincipal?.HasClaim(
+                    AuthConstants.AdminMfaAmrClaimType,
+                    AuthConstants.AdminMfaAmrClaimValue) == true;
+
+                if (hadVerifiedMfa &&
+                    context.NewPrincipal?.Identity is ClaimsIdentity newIdentity &&
+                    context.NewPrincipal.IsInRole("Admin") &&
+                    !newIdentity.HasClaim(
+                        AuthConstants.AdminMfaAmrClaimType,
+                        AuthConstants.AdminMfaAmrClaimValue))
+                {
+                    newIdentity.AddClaim(new Claim(
+                        AuthConstants.AdminMfaAmrClaimType,
+                        AuthConstants.AdminMfaAmrClaimValue));
+                }
+
+                return Task.CompletedTask;
+            };
         });
 
         services.Configure<MvcOptions>(options =>

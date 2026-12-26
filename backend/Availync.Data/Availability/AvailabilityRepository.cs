@@ -188,7 +188,14 @@ WHERE ps.provider_user_id = @ProviderUserId
   AND j.status IN ('Accepted', 'InProgress')
   AND ro.proposed_end_utc > @FromUtc
   AND ro.proposed_start_utc < @ToUtc
-ORDER BY ro.proposed_start_utc;";
+UNION ALL
+SELECT si.proposed_start_utc AS StartsAtUtc, si.proposed_end_utc AS EndsAtUtc
+FROM dbo.ServiceInspections si
+WHERE si.provider_user_id = @ProviderUserId
+  AND si.status IN ('Accepted', 'InProgress')
+  AND si.proposed_end_utc > @FromUtc
+  AND si.proposed_start_utc < @ToUtc
+ORDER BY StartsAtUtc;";
 
         var parameters = new { ProviderUserId = providerUserId, FromUtc = fromUtc, ToUtc = toUtc };
         var rules = await connection.QueryAsync<WeeklyRuleDto>(new CommandDefinition(rulesSql, parameters, transaction, cancellationToken: cancellationToken));

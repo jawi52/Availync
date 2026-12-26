@@ -18,6 +18,15 @@ public static class NotificationEventTypes
     public const string OfferWithdrawn = "OfferWithdrawn";
     public const string NegotiationClosed = "NegotiationClosed";
 
+    public const string InspectionProposed = "InspectionProposed";
+    public const string InspectionAccepted = "InspectionAccepted";
+    public const string InspectionRejected = "InspectionRejected";
+    public const string InspectionCancelled = "InspectionCancelled";
+    public const string InspectionStarted = "InspectionStarted";
+    public const string InspectionCompleted = "InspectionCompleted";
+    public const string FinalOfferReceived = "FinalOfferReceived";
+    public const string FinalOfferSubmitted = "FinalOfferSubmitted";
+
     public const string JobCreated = "JobCreated";
     public const string JobCreatedAdmin = "JobCreatedAdmin";
     public const string JobStarted = "JobStarted";
