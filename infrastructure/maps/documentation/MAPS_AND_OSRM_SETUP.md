@@ -31,4 +31,4 @@ Run the idempotent importer:
 ```powershell
 python infrastructure/maps/import-scripts/import_pakistan_locations.py --connection-string "Driver={ODBC Driver 17 for SQL Server};Server=(localdb)\MSSQLLocalDB;Database=availync_test;Trusted_Connection=yes;"
 ```
-The API also seeds the baseline Pakistan hierarchy automatically on startup if `Locations` is empty.
+> **Important (Production vs. Local):** Production sets `Database__EnableStartupInitialization=false` and does **NOT** auto-seed `Locations` on startup. Auto-seeding only runs in local development when startup initialization is enabled. For production or any database initialized with startup initialization disabled, run the SQL schema script (`db/schema/008_location_catalogue_snapshots_and_announcements.sql`) and the idempotent importer above explicitly.

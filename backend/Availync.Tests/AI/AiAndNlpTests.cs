@@ -480,7 +480,7 @@ public sealed class AiAndNlpTests
     }
 
     [Fact]
-    public void UsageTracker_ReconstructsTotalsFromDurableStore_AndFailsClosedWhenUnhealthy()
+    public async Task UsageTracker_ReconstructsTotalsFromDurableStore_AndFailsClosedWhenUnhealthy()
     {
         var opts = new StaticOptionsMonitor<AiOptions>(new AiOptions
         {
@@ -518,6 +518,10 @@ public sealed class AiAndNlpTests
         };
 
         var trackerAfterRestart = new AiUsageTracker(opts, NullLogger<AiUsageTracker>.Instance, store);
+        // Before async hydration completes, hard-budget enforcement fails closed without blocking
+        Assert.Throws<LlmCallException>(() => trackerAfterRestart.ReserveBudget(10, out _));
+
+        await trackerAfterRestart.EnsureHydratedAsync();
         var snap = trackerAfterRestart.GetSnapshot();
         Assert.Equal(900, snap.DailyTokensUsed);
         Assert.Equal(2500, snap.MonthlyTokensUsed);
@@ -530,6 +534,46 @@ public sealed class AiAndNlpTests
         // When durable store becomes unhealthy under HardStopOnBudgetExceeded=true, ReserveBudget fails closed
         store.IsHealthy = false;
         Assert.Throws<LlmCallException>(() => trackerAfterRestart.ReserveBudget(10, out _));
+    }
+
+    [Fact]
+    public async Task AiUsageHydrationHostedService_HydratesOnceUnderConcurrency()
+    {
+        var opts = new StaticOptionsMonitor<AiOptions>(new AiOptions
+        {
+            Budget = new AiBudgetOptions { DailyTokenBudget = 10_000, MonthlyTokenBudget = 50_000, HardStopOnBudgetExceeded = true }
+        });
+        var store = new CountingAsyncUsageStore();
+        var tracker = new AiUsageTracker(opts, NullLogger<AiUsageTracker>.Instance, store);
+        var hosted = new AiUsageHydrationHostedService(tracker, NullLogger<AiUsageHydrationHostedService>.Instance);
+
+        await Task.WhenAll(
+            hosted.StartAsync(CancellationToken.None),
+            tracker.EnsureHydratedAsync(),
+            tracker.EnsureHydratedAsync());
+
+        Assert.Equal(1, store.LoadCalls);
+        Assert.Equal(420, tracker.GetSnapshot().DailyTokensUsed);
+    }
+
+    private sealed class CountingAsyncUsageStore : IAiUsageStore
+    {
+        private int _loadCalls;
+        public int LoadCalls => Volatile.Read(ref _loadCalls);
+        public string Mode => "SqlServer";
+        public bool IsHealthy => true;
+
+        public async Task<AiPersistedPeriodTotals?> LoadCurrentPeriodTotalsAsync(DateOnly utcDay, string utcMonth, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _loadCalls);
+            await Task.Delay(25, ct);
+            return new AiPersistedPeriodTotals(
+                utcDay, utcMonth, 420, 0.05m, true, 420, 0.05m, true,
+                1, 300, 120, 0, 0, 0, 0, new Dictionary<string, long>());
+        }
+
+        public Task<bool> TryPersistDeltaAsync(string providerName, long inputTokens, long outputTokens, decimal? costUsd, bool fallbackUsed, string? accountKey, CancellationToken ct = default)
+            => Task.FromResult(true);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using Availync.Core.Contracts;
 using Availync.Core.Models;
+using Availync.Engine.Availability;
 using Availync.Engine.Indexing;
 using Availync.Engine.Ranking;
 using Availync.Engine.Spatial;
@@ -127,6 +128,62 @@ public sealed class SearchPipeline
             return new SearchHit(match, labels);
         }).ToList();
 
+        // Near-miss adjacent-window availability tier: strictly ranked AFTER all exact matches.
+        if (hits.Count < effective.TopK &&
+            effective.AvailabilityToleranceMinutes > 0 &&
+            effective.RequestedStartUtc is { } reqStart &&
+            effective.RequestedEndUtc is { } reqEnd &&
+            _availability is ITolerantAvailabilityChecker tolerant)
+        {
+            var exactIds = hits.Select(h => h.Match.ProviderId).ToHashSet();
+            var nearMissResults = FindNearMissAvailabilityCandidates(
+                snapshot, effective, reqStart, reqEnd, tolerant, exactIds);
+
+            if (nearMissResults.Count > 0)
+            {
+                var remaining = effective.TopK - hits.Count;
+                var nearMissQuery = new SearchQuery
+                {
+                    CategoryId = effective.CategoryId,
+                    RequiredSkillIds = effective.RequiredSkillIds,
+                    CustomerLatitude = effective.CustomerLatitude,
+                    CustomerLongitude = effective.CustomerLongitude,
+                    SearchRadiusKm = effective.SearchRadiusKm,
+                    RequestedStartUtc = effective.RequestedStartUtc,
+                    RequestedEndUtc = effective.RequestedEndUtc,
+                    AvailabilityToleranceMinutes = effective.AvailabilityToleranceMinutes,
+                    Budget = effective.Budget,
+                    MinRating = effective.MinRating,
+                    MinExperienceYears = effective.MinExperienceYears,
+                    TopK = remaining
+                };
+
+                var nearMissRanked = _ranker.Search(nearMissQuery, nearMissResults.Values.Select(v => v.Provider));
+                foreach (var match in nearMissRanked.Results)
+                {
+                    if (!nearMissResults.TryGetValue(match.ProviderId, out var info))
+                        continue;
+
+                    var labels = applied is null
+                        ? new List<string>()
+                        : RelaxedLabels(snapshot, original, applied, match);
+
+                    if (!string.IsNullOrEmpty(info.Tolerance.Reason))
+                        match.ScoreExplanations.Insert(0, info.Tolerance.Reason);
+
+                    if (labels.Count > 0)
+                        match.ScoreExplanations.InsertRange(0, labels);
+
+                    hits.Add(new SearchHit(
+                        match,
+                        labels,
+                        IsNearMissAvailability: true,
+                        AvailabilityOffsetMinutes: info.Tolerance.OffsetMinutes,
+                        AvailabilityNote: info.Tolerance.Reason));
+                }
+            }
+        }
+
         var independent = _computeIndependentCounts
             ? CountIndependently(snapshot, effective, stages.CategoryIds)
             : new List<IndependentCount>();
@@ -146,6 +203,43 @@ public sealed class SearchPipeline
             Suggestions = suggestions,
             AppliedOverrides = applied
         };
+    }
+
+    private Dictionary<int, (Provider Provider, AvailabilityToleranceResult Tolerance)> FindNearMissAvailabilityCandidates(
+        SearchSnapshot snapshot,
+        SearchQuery query,
+        DateTime startUtc,
+        DateTime endUtc,
+        ITolerantAvailabilityChecker tolerant,
+        HashSet<int> excludeIds)
+    {
+        var categoryIds = snapshot.ServiceIndex.GetCandidates(query.CategoryId, new HashSet<int>());
+        var ids = query.RequiredSkillIds.Count > 0
+            ? snapshot.ServiceIndex.GetCandidates(query.CategoryId, query.RequiredSkillIds)
+            : categoryIds;
+
+        var candidates = FindLocated(snapshot, query, ids)
+            .Where(p => !excludeIds.Contains(p.Id));
+
+        foreach (var constraint in _filterOrder)
+        {
+            if (constraint == SearchConstraint.Availability)
+                continue;
+            var filter = BuildFilter(constraint, query);
+            if (filter is not null)
+                candidates = candidates.Where(filter);
+        }
+
+        var matches = new Dictionary<int, (Provider Provider, AvailabilityToleranceResult Tolerance)>();
+        foreach (var provider in candidates)
+        {
+            var check = tolerant.CheckAvailabilityWithTolerance(
+                provider, startUtc, endUtc, query.AvailabilityToleranceMinutes);
+            if (check.IsNearMiss)
+                matches[provider.Id] = (provider, check);
+        }
+
+        return matches;
     }
 
     private static List<string> ValidateOverrides(SearchQuery query, SearchOverrides overrides)
@@ -206,6 +300,8 @@ public sealed class SearchPipeline
             }
         }
 
+        // Deliberately compares against raw provider.RatingAvg (not Bayesian-smoothed rating)
+        // so displayed stars, filter expectations, and relaxation messages stay consistent.
         if (applied.MinRating is not null && original.MinRating is { } originalRating
             && provider.RatingAvg < originalRating)
         {
@@ -332,7 +428,10 @@ public sealed class SearchPipeline
                 return null;
 
             case SearchConstraint.MinRating:
-
+                // Design decision: filter strictly on raw provider.RatingAvg rather than Bayesian-smoothed
+                // rating used by ScoreCalculator. An unrated provider (RatingAvg=0, ReviewCount=0) has a
+                // Bayesian prior of GlobalMeanRating (4.0) and must NOT falsely pass a MinRating >= 4.0 filter.
+                // Customers match the filter against displayed star ratings; ranking still applies Bayesian smoothing.
                 if (query.MinRating is { } minRating)
                     return provider => provider.RatingAvg >= minRating;
                 return null;

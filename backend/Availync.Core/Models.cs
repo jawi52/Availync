@@ -53,6 +53,7 @@ public class SearchQuery
     public double SearchRadiusKm { get; set; }
     public DateTime? RequestedStartUtc { get; set; }
     public DateTime? RequestedEndUtc { get; set; }
+    public int AvailabilityToleranceMinutes { get; set; } = 0;
     public decimal? Budget { get; set; }
     public double? MinRating { get; set; }
     public int? MinExperienceYears { get; set; }

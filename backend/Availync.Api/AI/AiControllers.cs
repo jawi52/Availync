@@ -248,13 +248,18 @@ public sealed class AdminAiController(
     [HttpGet("status")]
     public async Task<IActionResult> GetStatus(CancellationToken ct)
     {
+        await usageTracker.EnsureHydratedAsync(ct);
         var health = await healthService.GetStatusAsync(ct);
         var usage = usageTracker.GetSnapshot();
         return Ok(new { health, usage });
     }
 
     [HttpGet("usage")]
-    public IActionResult GetUsage() => Ok(usageTracker.GetSnapshot());
+    public async Task<IActionResult> GetUsage(CancellationToken ct)
+    {
+        await usageTracker.EnsureHydratedAsync(ct);
+        return Ok(usageTracker.GetSnapshot());
+    }
 
     [HttpPost("config")]
     public async Task<IActionResult> UpdateRoutingConfig(
@@ -266,6 +271,7 @@ public sealed class AdminAiController(
 
         try
         {
+            await usageTracker.EnsureHydratedAsync(ct);
             var current = usageTracker.GetSnapshot();
             var settings = new AiRuntimeSettings(
                 request.PreferredProvider ?? resolver.EffectivePreferredProvider,

@@ -1,4 +1,4 @@
-﻿using Availync.Benchmarks.Harness;
+using Availync.Benchmarks.Harness;
 
 namespace Availync.Benchmarks;
 
@@ -15,6 +15,11 @@ public class Program
         string outputDir = Path.Combine(rootDir, "docs", "benchmarks");
 
         var runner = new BenchmarkRunner();
+        if (args.Contains("--spatial-sweep", StringComparer.OrdinalIgnoreCase))
+        {
+            runner.RunSpatialGridSweep();
+            return;
+        }
         await runner.RunAndExportAsync(outputDir);
     }
 }

@@ -35,7 +35,11 @@ Google Cloud Console OAuth 2.0 Web Application settings (local):
 Why single container for ACA:
 - **Zero cross-origin cookie headaches:** Same-origin `availync.auth` (HttpOnly) & `availync.csrf` cookies work seamlessly under HTTPS without managing third-party cookie blockers.
 - **Cost efficiency:** Single Azure Container Apps Consumption app (~$0–$10/mo under student traffic), paired with the pre-existing external Azure SQL database.
-- **Single-replica note:** Until shared distributed counters (Redis/SQL distributed lock) are added for `SlidingWindowAiRateLimiter`, run **ACA scaling with `minReplicas: 1` (or `0`) and `maxReplicas: 1`** so per-IP/global AI rate limits & concurrent budget reservations remain consistent across requests, and enable `AI__UsageStore__Mode=SqlServer` after `010_ai_usage_ledger.sql` is applied so daily/monthly spend survives container restarts.
+- **Single-replica note:** Until shared distributed state (e.g., Redis or SQL-backed store) replaces the in-memory `SlidingWindowAiRateLimiter` and `AssistantConversationStore`, run **ACA scaling with `minReplicas: 1` (or `0`) and `maxReplicas: 1`** so per-IP/global AI rate limits, assistant conversation histories, and concurrent budget reservations remain consistent across requests, and enable `AI__UsageStore__Mode=SqlServer` after `010_ai_usage_ledger.sql` is applied so daily/monthly spend survives container restarts.
+- **Distributed state plan before scaling `maxReplicas > 1`:**
+  1. Back `IAiRateLimiter` (`SlidingWindowAiRateLimiter`) with Redis (`IDistributedCache`/Lua sliding window) or a SQL Server fixed-window table.
+  2. Back `AssistantConversationStore` with Redis TTL entries or a SQL conversation table keyed by guest/user session ID.
+  3. Keep `AI__UsageStore__Mode=SqlServer` and `Otp__StoreMode=SqlServer` (already durable).
 
 ---
 
@@ -77,14 +81,32 @@ Why single container for ACA:
 - **Liveness probe:** `GET /api/health/live` (HTTP 200 without touching SQL Server, allowing Azure SQL Serverless to auto-pause when idle).
 - **Readiness check:** `GET /api/health/db` (executes `SELECT 1`, returns 503 if SQL unavailable).
 - **CI Verification (`.github/workflows/ci.yml`):** Runs automatically on PR/push for .NET build/tests, ESLint, Vitest, Vite build, and Docker image build validation (`push: false`).
-- **Manual Deployment (`.github/workflows/deploy-azure.yml`):** Triggers **only** via `workflow_dispatch` with explicit `confirm_deploy=DEPLOY` confirmation. Azure login uses GitHub OIDC variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; no Azure client secret is required. Configure protected GitHub environment variables and a federated credential for the pre-existing Azure identity. Never executes SQL migrations or seeding.
-- **Rollback:** Re-point the Container App revision or run `az containerapp update --image ghcr.io/<owner>/availync:<previous-sha>` via GitHub Actions revision history / Azure Portal.
+- **Manual Deployment (`.github/workflows/deploy-azure-v2.yml`):** Triggers **only** via `workflow_dispatch` with explicit `confirm_deploy=DEPLOY` confirmation, targeting **`availync-prod-app-v2`** in environment **`availync-prod-wp-env`**. Azure login uses GitHub OIDC variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; no Azure client secret is required. Configure protected GitHub environment variables and a federated credential for the pre-existing Azure identity. Never executes SQL migrations or seeding.
+- **Rollback:** Re-point the Container App revision or run `az containerapp update --name availync-prod-app-v2 --image ghcr.io/<owner>/availync:<previous-sha>` via GitHub Actions revision history / Azure Portal.
 
 ---
 
-## 5. External Pre-Deployment Blockers Remaining (Owner Action Required)
+## 5. Schema Script Inventory (`000`–`015`) & External Pre-Deployment Actions
 
-1. Authorize & review SQL scripts `008`, `009`, `010`, and (if needed on a fresh DB) `011` before running them on Azure SQL (see [DATABASE_COMPATIBILITY_AND_SCRIPTS.md](DATABASE_COMPATIBILITY_AND_SCRIPTS.md)).
-2. Supply production `Authentication:Google:ClientSecret`, `AI:Gemini:ApiKey`, `AI:Groq:ApiKey`, and `Email:User`/`Email:Password` (Brevo SMTP) in Azure Container Apps secrets / Key Vault.
-3. Configure pre-existing Azure Container Apps (for example `availync-app`), GitHub OIDC variables (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) and federated credentials, and register the production `/signin-google` redirect URI in Google Cloud Console.
-4. Decide on self-hosted OSRM URL vs `HaversineFallback` for production directions.
+Before rolling out a new revision to a fresh or lagging database, review and apply the applicable forward-only scripts in order (`sqlcmd -I`):
+- `000_create_schema_scripts.sql` — `SchemaScripts` tracking table.
+- `001_identity.sql` — ASP.NET Core Identity tables (`int` keys + custom user columns).
+- `002_create_areas_and_provider_profiles.sql` — `Areas` and `ProviderProfiles`.
+- `003_create_catalogue.sql` — `ServiceCategories`, `Skills`, `CategorySkills`, `ProviderServices`, `ProviderServiceSkills`.
+- `004_create_availability_and_portfolio.sql` — `ProviderAvailabilityRules`, `ProviderAvailabilityExceptions`, `PortfolioItems`.
+- `005_create_requests_offers_jobs_reviews.sql` — `ServiceRequests`, `RequestOffers`, `Jobs`, `JobStatusHistory`, `Reviews`, `vw_ProviderStats`.
+- `006_seed_reference_data.sql` — Baseline category/skill/area reference seed.
+- `007_create_notifications_and_messaging.sql` — `Notifications`, `NotificationPreferences`, `NotificationOutbox`, `Conversations`, `Messages`, `ConversationReports`.
+- `008_location_catalogue_snapshots_and_announcements.sql` — `LocationImportBatches`, `Locations`, `LocationAlternateNames`, `JobDestinationSnapshots`, `AdminAnnouncements`, `AdminAnnouncementDeliveries`, `AdminAuditLogs`.
+- `009_user_consent_logs.sql` — `UserConsentLogs`.
+- `010_ai_usage_ledger.sql` — `AiUsageLedger`.
+- `011_controlled_role_provisioning.sql` — Controlled role provisioning (`Admin`/`Customer`/`Provider`).
+- `012_auth_otp_codes.sql` — `AuthOtpCodes`.
+- `013_admin_ai_runtime_settings.sql` — `AdminAiRuntimeSettings`.
+- `014_complete_schema005_and_tracking.sql` — Schema 005 completion/tracking guard & `TR_JobStatusHistory_AppendOnly`.
+- `015_create_service_inspections.sql` — `ServiceInspections`, `InspectionStatusHistory`, `TR_InspectionStatusHistory_AppendOnly`, `RequestOffers` credit columns, and `CK_Notifications_entity` update allowing `'Inspection'`.
+
+Remaining owner-controlled external actions:
+1. Supply production secrets (`Authentication:Google:ClientSecret`, `AI:Gemini:ApiKey`, `AI:Groq:ApiKey`, `Email:User`/`Email:Password`, `Otp:Pepper`) in Azure Key Vault (`availync-prod-kv-9262`).
+2. Verify Container App **`availync-prod-app-v2`** in **`availync-prod-wp-env`**, GitHub OIDC variables (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) and federated credentials, and register the production `/signin-google` redirect URI in Google Cloud Console.
+3. Optional: configure a managed/self-hosted OSRM endpoint in `Routing__OsrmBaseUrl` if turn-by-turn road routing is desired in production; otherwise leave empty to use the clearly labelled `HaversineFallback`.

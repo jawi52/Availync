@@ -224,7 +224,10 @@ public sealed class SearchController : ControllerBase
                     quotedPrice = hit.Match.QuotedPrice,
                     reasons = hit.Match.ScoreExplanations,
                     relaxedRequirements = hit.RelaxedRequirements,
-                    isRelaxed = hit.IsRelaxed
+                    isRelaxed = hit.IsRelaxed,
+                    isNearMissAvailability = hit.IsNearMissAvailability,
+                    availabilityOffsetMinutes = hit.AvailabilityOffsetMinutes,
+                    availabilityNote = hit.AvailabilityNote
                 };
             }),
 
