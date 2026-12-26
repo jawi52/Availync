@@ -23,6 +23,7 @@ public static class AiServiceCollectionExtensions
             services.AddSingleton<IAiUsageStore, InMemoryAiUsageStore>();
         }
         services.AddSingleton<IAiUsageTracker, AiUsageTracker>();
+        services.AddHostedService<AiUsageHydrationHostedService>();
         services.AddSingleton<IAiRateLimiter, SlidingWindowAiRateLimiter>();
         services.AddSingleton<GeminiLlmProvider>();
         services.AddSingleton<GroqLlmProvider>();

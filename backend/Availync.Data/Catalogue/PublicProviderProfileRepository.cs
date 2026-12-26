@@ -33,7 +33,9 @@ public sealed class PublicProviderProfileRepository(
             LEFT JOIN dbo.vw_ProviderStats stats
                 ON stats.provider_user_id = pp.user_id
             WHERE pp.user_id = @ProviderUserId
-              AND pp.profile_status = 'Active';
+              AND pp.profile_status = 'Active'
+              AND u.IsActive = 1
+              AND u.EmailConfirmed = 1;
             """;
 
         const string listingsSql = """

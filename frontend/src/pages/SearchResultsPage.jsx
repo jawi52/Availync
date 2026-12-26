@@ -1002,7 +1002,7 @@ export default function SearchResultsPage() {
                           </div>
                         </div>
 
-                        <div className="flex-shrink-0">
+                        <div className="flex-shrink-0 d-flex flex-wrap gap-1 justify-content-end">
                           {isTopMatch ? (
                             <span
                               className="badge rounded-pill fw-semibold px-3 py-2"
@@ -1024,6 +1024,19 @@ export default function SearchResultsPage() {
                               }}
                             >
                               Relaxed
+                            </span>
+                          ) : null}
+                          {hit.isNearMissAvailability ? (
+                            <span
+                              className="badge rounded-pill fw-semibold px-3 py-2"
+                              style={{
+                                backgroundColor: '#FFF4E5',
+                                color: '#9A5B13',
+                                border: '1px solid #F3D19E',
+                                fontSize: '0.72rem',
+                              }}
+                            >
+                              {hit.availabilityNote || 'Nearby time slot'}
                             </span>
                           ) : null}
                         </div>

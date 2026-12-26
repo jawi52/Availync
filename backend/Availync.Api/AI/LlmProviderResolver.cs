@@ -75,6 +75,7 @@ public sealed class LlmProviderResolver : ILlmProviderResolver
     public async Task<LlmChatResponse> CompleteChatAsync(LlmChatRequest request, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        await _usageTracker.EnsureHydratedAsync(ct);
         var estimatedTokens = Math.Max(16, (request.SystemPrompt.Length + request.Messages.Sum(m => m.Content.Length)) / 4 + (request.MaxOutputTokens ?? 512));
         using var budgetLease = _usageTracker.ReserveBudget(estimatedTokens, out _);
 
@@ -139,6 +140,7 @@ public sealed class LlmProviderResolver : ILlmProviderResolver
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        await _usageTracker.EnsureHydratedAsync(ct);
         var estimatedTokens = Math.Max(16, (request.SystemPrompt.Length + request.UserPrompt.Length) / 4 + (request.MaxOutputTokens ?? 384));
         using var budgetLease = _usageTracker.ReserveBudget(estimatedTokens, out _);
 

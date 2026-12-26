@@ -281,6 +281,99 @@ public sealed class AvailabilityCheckerTests
         }
     }
 
+    [Fact]
+    public void CheckAvailabilityWithTolerance_ReturnsExactMatchWhenWindowFits()
+    {
+        var provider = ProviderWithRules(new WeeklyAvailabilityRule(1, 9 * 60, 17 * 60));
+
+        var result = _checker.CheckAvailabilityWithTolerance(
+            provider, Utc(2026, 1, 5, 5, 0), Utc(2026, 1, 5, 6, 0), toleranceMinutes: 60);
+
+        Assert.True(result.IsExactMatch);
+        Assert.False(result.IsNearMiss);
+        Assert.Equal(0, result.OffsetMinutes);
+        Assert.Null(result.Reason);
+    }
+
+    [Fact]
+    public void CheckAvailabilityWithTolerance_FindsAfterAndBeforeNearMisses()
+    {
+        // Monday 09:00-17:00 PKT = 04:00-12:00 UTC
+        var provider = ProviderWithRules(new WeeklyAvailabilityRule(1, 9 * 60, 17 * 60));
+        // Block 05:00-05:30 UTC (10:00-10:30 PKT) -> request 05:00-06:00 can shift +30 min to 05:30-06:30
+        provider.BookedJobs.Add(new TimeInterval(Utc(2026, 1, 5, 5, 0), Utc(2026, 1, 5, 5, 30)));
+
+        var after = _checker.CheckAvailabilityWithTolerance(
+            provider, Utc(2026, 1, 5, 5, 0), Utc(2026, 1, 5, 6, 0), toleranceMinutes: 60, stepMinutes: 15);
+        Assert.True(after.IsNearMiss);
+        Assert.Equal(30, after.OffsetMinutes);
+        Assert.Equal("Available 30 min after requested time", after.Reason);
+        Assert.Equal(Utc(2026, 1, 5, 5, 30), after.SuggestedStartUtc);
+        Assert.Equal(Utc(2026, 1, 5, 6, 30), after.SuggestedEndUtc);
+
+        // Request starting at 04:00-05:00 PKT is 03:30-04:30 UTC -> rule starts at 04:00 UTC (+30 min)
+        var beforeProvider = ProviderWithRules(new WeeklyAvailabilityRule(1, 9 * 60, 17 * 60));
+        // Request 11:30-12:30 UTC (ends 30 min past 12:00 UTC rule end) -> shifts -30 min to 11:00-12:00
+        var before = _checker.CheckAvailabilityWithTolerance(
+            beforeProvider, Utc(2026, 1, 5, 11, 30), Utc(2026, 1, 5, 12, 30), toleranceMinutes: 60, stepMinutes: 15);
+        Assert.True(before.IsNearMiss);
+        Assert.Equal(-30, before.OffsetMinutes);
+        Assert.Equal("Available 30 min before requested time", before.Reason);
+    }
+
+    [Fact]
+    public void CheckAvailabilityWithTolerance_PrefersCloserOffsetAndPositiveOnTie()
+    {
+        var provider = ProviderWithRules(new WeeklyAvailabilityRule(1, 9 * 60, 17 * 60));
+        // Block 06:00-06:30 UTC so request 05:30-06:30 can shift -30 (05:00-06:00) OR +60 (06:30-07:30)
+        provider.BookedJobs.Add(new TimeInterval(Utc(2026, 1, 5, 6, 0), Utc(2026, 1, 5, 6, 30)));
+        var closerBefore = _checker.CheckAvailabilityWithTolerance(
+            provider, Utc(2026, 1, 5, 5, 30), Utc(2026, 1, 5, 6, 30), toleranceMinutes: 60, stepMinutes: 15);
+        Assert.True(closerBefore.IsNearMiss);
+        Assert.Equal(-30, closerBefore.OffsetMinutes);
+
+        // Symmetric tie: single 15-min block at 06:00-06:15 UTC, request 05:45-06:30 -> -45 (05:00-05:45) and +30 (06:15-07:00)
+        var tieProvider = ProviderWithRules(new WeeklyAvailabilityRule(1, 9 * 60, 17 * 60));
+        tieProvider.BookedJobs.Add(new TimeInterval(Utc(2026, 1, 5, 6, 0), Utc(2026, 1, 5, 6, 30)));
+        var tie = _checker.CheckAvailabilityWithTolerance(
+            tieProvider, Utc(2026, 1, 5, 6, 0), Utc(2026, 1, 5, 6, 30), toleranceMinutes: 60, stepMinutes: 15);
+        Assert.True(tie.IsNearMiss);
+        Assert.Equal(30, tie.OffsetMinutes); // +30 wins tie over -30
+    }
+
+    [Fact]
+    public void CheckAvailabilityWithTolerance_ReturnsUnavailableBeyondToleranceOrZeroTolerance()
+    {
+        var provider = ProviderWithRules(new WeeklyAvailabilityRule(1, 9 * 60, 17 * 60));
+        provider.BookedJobs.Add(new TimeInterval(Utc(2026, 1, 5, 4, 0), Utc(2026, 1, 5, 10, 0)));
+
+        var zero = _checker.CheckAvailabilityWithTolerance(
+            provider, Utc(2026, 1, 5, 5, 0), Utc(2026, 1, 5, 6, 0), toleranceMinutes: 0);
+        Assert.False(zero.IsUsable);
+
+        var tooFar = _checker.CheckAvailabilityWithTolerance(
+            provider, Utc(2026, 1, 5, 5, 0), Utc(2026, 1, 5, 6, 0), toleranceMinutes: 60);
+        Assert.False(tooFar.IsUsable);
+        Assert.Equal("already booked", tooFar.RejectionReason);
+    }
+
+    [Fact]
+    public void IsFullyCovered_BinarySearch_HandlesManyDisjointIntervalsAndBoundaries()
+    {
+        var provider = ProviderWithRules();
+        // 20 disjoint 30-min available windows across a day
+        for (int i = 0; i < 20; i++)
+        {
+            var start = Utc(2026, 1, 5, 0, 0).AddMinutes(i * 60);
+            provider.Exceptions.Add(new AvailabilityException(start, start.AddMinutes(30), true));
+        }
+
+        Assert.True(_checker.IsAvailable(provider, Utc(2026, 1, 5, 0, 0), Utc(2026, 1, 5, 0, 30)));
+        Assert.True(_checker.IsAvailable(provider, Utc(2026, 1, 5, 19, 0), Utc(2026, 1, 5, 19, 30)));
+        Assert.False(_checker.IsAvailable(provider, Utc(2026, 1, 5, 10, 15), Utc(2026, 1, 5, 10, 45))); // crosses gap
+        Assert.False(_checker.IsAvailable(provider, Utc(2026, 1, 5, 20, 0), Utc(2026, 1, 5, 20, 30))); // after last
+    }
+
     private static bool MinuteByMinuteOracle(Provider provider, DateTime startUtc, DateTime endUtc)
     {
         for (var instant = startUtc; instant < endUtc; instant = instant.AddMinutes(1))

@@ -270,6 +270,17 @@ jobs:
 
           curl --fail --silent --show-error "https://$REV_FQDN/api/health/live"
           echo ""
-          DB_CODE="$(curl -s -o /dev/null -w "%{http_code}" "https://$REV_FQDN/api/health/db")"
-          echo "Database health endpoint status: HTTP $DB_CODE"
+          DB_CODE="000"
+          for j in $(seq 1 6); do
+            DB_CODE="$(curl -s -o /dev/null -w "%{http_code}" "https://$REV_FQDN/api/health/db")"
+            echo "Database health check attempt $j: HTTP $DB_CODE"
+            if [ "$DB_CODE" = "200" ]; then
+              break
+            fi
+            sleep 5
+          done
+          if [ "$DB_CODE" != "200" ]; then
+            echo "::error::Database health endpoint failed after retries (last HTTP $DB_CODE)"
+            exit 1
+          fi
           az containerapp ingress traffic show --name "$ACA_NAME" --resource-group "$ACA_RG" -o table
