@@ -91,9 +91,9 @@ public sealed class AvailyncSystemContextProvider
 
             try
             {
-                var unreadNotifs = await _notifications.GetUnreadCountAsync(userId, ct);
+                var unreadNotifs = await _notifications.GetUnreadCountAsync(userId, role: null, ct: ct);
                 var requests = await _marketplace.GetCustomerRequestsAsync(userId, 1, 5, ct);
-                var jobs = await _marketplace.GetMyJobsAsync(userId, null, 1, 5, ct);
+                var jobs = await _marketplace.GetMyJobsAsync(userId, null, 1, 5, role: null, ct: ct);
                 sb.AppendLine($"- Unread notifications: {unreadNotifs}");
                 sb.AppendLine($"- Customer requests count: {requests.TotalCount}");
                 foreach (var r in requests.Items.Take(3))

@@ -3,7 +3,7 @@ using Availync.Core.Models;
 
 namespace Availync.Engine.Availability;
 
-public sealed class AvailabilityChecker : IAvailabilityChecker
+public sealed class AvailabilityChecker : ITolerantAvailabilityChecker
 {
     private static readonly TimeSpan PakistanUtcOffset = TimeSpan.FromHours(5);
 
@@ -40,6 +40,82 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
             return AvailabilityCheckResult.Rejected("already booked");
 
         return AvailabilityCheckResult.Available;
+    }
+
+    public AvailabilityToleranceResult CheckAvailabilityWithTolerance(
+        Provider provider,
+        DateTime requestedStartUtc,
+        DateTime requestedEndUtc,
+        int toleranceMinutes,
+        int stepMinutes = 15)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentNullException.ThrowIfNull(provider.WeeklyRules);
+        ArgumentNullException.ThrowIfNull(provider.Exceptions);
+        ArgumentNullException.ThrowIfNull(provider.BookedJobs);
+        if (toleranceMinutes < 0)
+            throw new ArgumentOutOfRangeException(nameof(toleranceMinutes), "Tolerance minutes must be non-negative.");
+        if (stepMinutes <= 0)
+            throw new ArgumentOutOfRangeException(nameof(stepMinutes), "Step minutes must be positive.");
+
+        var exact = CheckAvailability(provider, requestedStartUtc, requestedEndUtc);
+        if (exact.IsAvailable)
+            return AvailabilityToleranceResult.ExactMatch;
+
+        if (toleranceMinutes == 0)
+            return AvailabilityToleranceResult.Unavailable(exact.RejectionReason ?? "unavailable");
+
+        var request = CreateUtcInterval(
+            requestedStartUtc, requestedEndUtc, nameof(requestedStartUtc), nameof(requestedEndUtc));
+
+        var expanded = new TimeInterval(
+            request.Start.AddMinutes(-toleranceMinutes),
+            request.End.AddMinutes(toleranceMinutes));
+
+        var weeklyAndExtra = BuildPositiveAvailability(provider, expanded);
+        var blocked = BuildBlockedIntervals(provider, expanded);
+        var effective = SubtractIntervals(weeklyAndExtra, blocked);
+        var booked = BuildBookedIntervals(provider);
+        var free = SubtractIntervals(effective, booked);
+
+        var candidateOffsets = new List<int>();
+        for (int delta = stepMinutes; delta <= toleranceMinutes; delta += stepMinutes)
+        {
+            candidateOffsets.Add(delta);
+            candidateOffsets.Add(-delta);
+        }
+
+        if (toleranceMinutes % stepMinutes != 0)
+        {
+            candidateOffsets.Add(toleranceMinutes);
+            candidateOffsets.Add(-toleranceMinutes);
+        }
+
+        foreach (int offset in candidateOffsets)
+        {
+            var shifted = new TimeInterval(
+                request.Start.AddMinutes(offset),
+                request.End.AddMinutes(offset));
+
+            if (IsFullyCovered(shifted, free))
+            {
+                return AvailabilityToleranceResult.NearMiss(
+                    offset,
+                    shifted.Start,
+                    shifted.End,
+                    FormatOffsetReason(offset));
+            }
+        }
+
+        return AvailabilityToleranceResult.Unavailable(exact.RejectionReason ?? "unavailable");
+    }
+
+    private static string FormatOffsetReason(int offsetMinutes)
+    {
+        int abs = Math.Abs(offsetMinutes);
+        return offsetMinutes > 0
+            ? $"Available {abs} min after requested time"
+            : $"Available {abs} min before requested time";
     }
 
     public IReadOnlyList<TimeInterval> GetEffectiveAvailabilityIntervals(
@@ -274,17 +350,29 @@ public sealed class AvailabilityChecker : IAvailabilityChecker
 
     private static bool IsFullyCovered(TimeInterval request, List<TimeInterval> effective)
     {
+        if (effective.Count == 0)
+            return false;
 
-        foreach (var interval in effective)
+        // Binary search over sorted, merged, disjoint intervals for the largest index
+        // whose Start <= request.Start — O(log m).
+        int lo = 0;
+        int hi = effective.Count - 1;
+        int candidate = -1;
+
+        while (lo <= hi)
         {
-            if (interval.Start > request.Start)
-                return false;
-            if (interval.Start <= request.Start && interval.End >= request.End)
-                return true;
-            if (interval.End > request.Start)
-                return false;
+            int mid = lo + ((hi - lo) / 2);
+            if (effective[mid].Start <= request.Start)
+            {
+                candidate = mid;
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
         }
 
-        return false;
+        return candidate >= 0 && effective[candidate].End >= request.End;
     }
 }

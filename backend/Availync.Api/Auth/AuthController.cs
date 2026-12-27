@@ -25,7 +25,9 @@ public sealed class AuthController(
     OtpService? otpService = null,
     IAvailyncEmailService? emailService = null,
     ILogger<AuthController>? logger = null,
-    IOtpStore? otpStore = null) : ControllerBase
+    IOtpStore? otpStore = null,
+    IBackgroundEmailQueue? backgroundEmailQueue = null,
+    ISqlConnectionFactory? sqlConnectionFactory = null) : ControllerBase
 {
     [HttpGet("google/start")]
     [AllowAnonymous]
@@ -38,13 +40,13 @@ public sealed class AuthController(
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "google_auth_not_configured" });
 
         var allowedOrigins = GetAllowedOrigins();
-        if (string.IsNullOrWhiteSpace(returnOrigin) || !allowedOrigins.Contains(returnOrigin, StringComparer.OrdinalIgnoreCase))
+        if (!TryNormalizeAllowedOrigin(returnOrigin, allowedOrigins, out var normalizedOrigin))
             return BadRequest(new { error = "invalid_return_origin", message = "This application address is not allowed to receive the sign-in response." });
 
-        var properties = new AuthenticationProperties { RedirectUri = Url.ActionLink(nameof(GoogleCallback)) };
+        var properties = signInManager.ConfigureExternalAuthenticationProperties(GoogleDefaults.AuthenticationScheme, Url.ActionLink(nameof(GoogleCallback)));
         properties.Items["availync:terms-accepted"] = acceptTerms ? "true" : "false";
         properties.Items["availync:terms-version"] = NormalizeTermsVersion(termsVersion);
-        properties.Items["availync:return-origin"] = returnOrigin;
+        properties.Items["availync:return-origin"] = normalizedOrigin;
         return Challenge(properties, GoogleDefaults.AuthenticationScheme);
     }
 
@@ -59,16 +61,13 @@ public sealed class AuthController(
 
         var returnOrigin = request.ReturnOrigin;
         var allowedOrigins = GetAllowedOrigins();
-        if (string.IsNullOrWhiteSpace(returnOrigin) || !allowedOrigins.Contains(returnOrigin, StringComparer.OrdinalIgnoreCase))
+        if (!TryNormalizeAllowedOrigin(returnOrigin, allowedOrigins, out var normalizedOrigin))
             return BadRequest(new { error = "invalid_return_origin", message = "This application address is not allowed to receive the sign-in response." });
 
-        var properties = new AuthenticationProperties
-        {
-            RedirectUri = Url.ActionLink(nameof(GoogleCallback))
-        };
+        var properties = signInManager.ConfigureExternalAuthenticationProperties(GoogleDefaults.AuthenticationScheme, Url.ActionLink(nameof(GoogleCallback)));
         properties.Items["availync:terms-accepted"] = "true";
         properties.Items["availync:terms-version"] = NormalizeTermsVersion(request.TermsVersion);
-        properties.Items["availync:return-origin"] = returnOrigin;
+        properties.Items["availync:return-origin"] = normalizedOrigin;
         return Challenge(properties, GoogleDefaults.AuthenticationScheme);
     }
 
@@ -87,7 +86,9 @@ public sealed class AuthController(
         if (string.IsNullOrWhiteSpace(configuredFrontend) && environment.IsDevelopment())
             configuredFrontend = "http://localhost:5173";
         var allowedReturnOrigins = GetAllowedOrigins();
-        if (configuredFrontend is not null && !allowedReturnOrigins.Contains(configuredFrontend, StringComparer.OrdinalIgnoreCase))
+        if (configuredFrontend is not null && TryNormalizeAllowedOrigin(configuredFrontend, allowedReturnOrigins, out var normalizedFrontend))
+            configuredFrontend = normalizedFrontend;
+        else
             configuredFrontend = null;
         if (!Uri.TryCreate(configuredFrontend, UriKind.Absolute, out var frontendUri) ||
             (frontendUri.Scheme != Uri.UriSchemeHttps && frontendUri.Scheme != Uri.UriSchemeHttp) ||
@@ -119,6 +120,12 @@ public sealed class AuthController(
                 return Redirect($"{frontend}/auth/callback?status=account_unavailable");
             }
 
+            if (await users.IsLockedOutAsync(linkedUser))
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=account_locked");
+            }
+
             if (await users.IsInRoleAsync(linkedUser, "Admin"))
             {
                 await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
@@ -147,7 +154,7 @@ public sealed class AuthController(
             await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
             if (!string.IsNullOrWhiteSpace(linkedUser.Email))
             {
-                await SendEmailSafeAsync(
+                await QueueOrSendEmailSafeAsync(
                     linkedUser.Email,
                     AvailyncEmailTemplates.BuildSecurityAlertEmail(
                         linkedUser.DisplayName,
@@ -177,12 +184,83 @@ public sealed class AuthController(
             return Redirect($"{frontend}/auth/callback?status=google_email_not_verified");
         }
 
-        // Prevent unauthenticated account takeover via email matching on existing accounts.
+        // Securely link verified authoritative Google identity to an existing CONFIRMED, active, non-locked, non-Admin account.
+        // Unverified accounts remain blocked from silent auto-linking to prevent pre-hijacking.
         var existingEmailUser = await users.FindByEmailAsync(email);
         if (existingEmailUser is not null)
         {
+            if (!existingEmailUser.IsActive)
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=account_unavailable");
+            }
+
+            if (await users.IsLockedOutAsync(existingEmailUser))
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=account_locked");
+            }
+
+            if (await users.IsInRoleAsync(existingEmailUser, "Admin"))
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=admin_portal_required");
+            }
+
+            if (!existingEmailUser.EmailConfirmed)
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                return Redirect($"{frontend}/auth/callback?status=account_exists_link_required");
+            }
+
+            if (existingEmailUser.TermsAcceptedAtUtc is null)
+            {
+                if (!oauthTermsAccepted)
+                {
+                    await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                    return Redirect($"{frontend}/auth/callback?status=terms_required");
+                }
+                existingEmailUser.TermsAcceptedAtUtc = DateTime.UtcNow;
+                var termsUpdate = await users.UpdateAsync(existingEmailUser);
+                if (!termsUpdate.Succeeded)
+                {
+                    await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                    return Redirect($"{frontend}/auth/callback?status=account_update_failed");
+                }
+                if (auditService is not null)
+                    await auditService.RecordTermsAcceptanceAsync(existingEmailUser.Id, termsVersion, "GoogleOAuth", HttpContext.RequestAborted);
+            }
+
+            var existingLogins = await users.GetLoginsAsync(existingEmailUser);
+            bool alreadyHasSameLogin = existingLogins.Any(l =>
+                string.Equals(l.LoginProvider, info.LoginProvider, StringComparison.Ordinal) &&
+                string.Equals(l.ProviderKey, info.ProviderKey, StringComparison.Ordinal));
+            if (!alreadyHasSameLogin)
+            {
+                var linkResult = await users.AddLoginAsync(
+                    existingEmailUser,
+                    new UserLoginInfo(info.LoginProvider, info.ProviderKey, info.ProviderDisplayName));
+                if (!linkResult.Succeeded)
+                {
+                    await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                    return Redirect($"{frontend}/auth/callback?status=account_link_failed");
+                }
+            }
+
+            await signInManager.SignInAsync(existingEmailUser, isPersistent: true);
             await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-            return Redirect($"{frontend}/auth/callback?status=account_exists_link_required");
+            if (!string.IsNullOrWhiteSpace(existingEmailUser.Email))
+            {
+                await QueueOrSendEmailSafeAsync(
+                    existingEmailUser.Email,
+                    AvailyncEmailTemplates.BuildSecurityAlertEmail(
+                        existingEmailUser.DisplayName,
+                        "Google sign-in linked",
+                        $"Your verified Google account was used to sign in to Availync on {DateTimeOffset.UtcNow:yyyy-MM-dd HH:mm 'UTC'}.",
+                        $"{frontend}/account/security"),
+                    HttpContext.RequestAborted);
+            }
+            return Redirect($"{frontend}/auth/callback?status=success");
         }
 
         if (!oauthTermsAccepted)
@@ -238,7 +316,7 @@ public sealed class AuthController(
 
         await signInManager.SignInAsync(user, isPersistent: true);
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-        await SendEmailSafeAsync(
+        await QueueOrSendEmailSafeAsync(
             email,
             AvailyncEmailTemplates.BuildWelcomeEmail(user.DisplayName, frontend),
             HttpContext.RequestAborted);
@@ -252,6 +330,15 @@ public sealed class AuthController(
     {
         var tokens = antiforgery.GetAndStoreTokens(HttpContext);
         return Ok(new { requestToken = tokens.RequestToken, headerName = tokens.HeaderName });
+    }
+
+    [HttpGet("session")]
+    [AllowAnonymous]
+    [DisableRateLimiting]
+    public async Task<IActionResult> Session()
+    {
+        var payload = await BuildCurrentUserPayloadAsync();
+        return Ok(new { authenticated = payload is not null, user = payload });
     }
 
     [HttpGet("me")]
@@ -272,16 +359,39 @@ public sealed class AuthController(
             return Unauthorized(new { error = "admin_mfa_required", message = "Administrator sessions require MFA verification." });
         }
 
-        bool hasProviderProfile = await profiles.HasProviderProfileAsync(userId);
+        return Ok(await BuildUserPayloadAsync(user, roles));
+    }
+
+    private async Task<object?> BuildCurrentUserPayloadAsync()
+    {
+        if (User.Identity?.IsAuthenticated != true)
+            return null;
+        var id = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!int.TryParse(id, out int userId))
+            return null;
+        var user = await users.FindByIdAsync(userId.ToString());
+        if (user is null || !user.IsActive || !user.EmailConfirmed)
+            return null;
+        var roles = await users.GetRolesAsync(user);
+        bool isAdmin = roles.Any(r => r.Equals("Admin", StringComparison.OrdinalIgnoreCase));
+        bool mfaVerified = User.HasClaim(AuthConstants.AdminMfaAmrClaimType, AuthConstants.AdminMfaAmrClaimValue);
+        if (isAdmin && !mfaVerified)
+            return null;
+        return await BuildUserPayloadAsync(user, roles);
+    }
+
+    private async Task<object> BuildUserPayloadAsync(ApplicationUser user, IList<string> roles)
+    {
+        bool hasProviderProfile = await profiles.HasProviderProfileAsync(user.Id);
         bool hasPassword = await users.HasPasswordAsync(user);
         bool twoFactorEnabled = await users.GetTwoFactorEnabledAsync(user);
         string? acceptedVersion = auditService is not null
-            ? await auditService.GetLatestTermsVersionAsync(userId, HttpContext.RequestAborted)
+            ? await auditService.GetLatestTermsVersionAsync(user.Id, HttpContext.RequestAborted)
             : null;
         bool requiresTermsAcceptance = user.TermsAcceptedAtUtc is null ||
             (acceptedVersion is not null && !string.Equals(acceptedVersion, AuthConstants.CurrentTermsVersion, StringComparison.Ordinal));
 
-        return Ok(new
+        return new
         {
             id = user.Id,
             displayName = user.DisplayName,
@@ -294,7 +404,7 @@ public sealed class AuthController(
             acceptedTermsVersion = acceptedVersion,
             currentTermsVersion = AuthConstants.CurrentTermsVersion,
             requiresTermsAcceptance
-        });
+        };
     }
 
     [HttpPost("logout")]
@@ -324,7 +434,18 @@ public sealed class AuthController(
         var email = request.Email.Trim();
         var existingUser = await users.FindByEmailAsync(email);
         if (existingUser is not null)
+        {
+            if (existingUser.IsActive && !existingUser.EmailConfirmed)
+            {
+                return Conflict(new
+                {
+                    error = "email_verification_required",
+                    message = "An unverified account with this email already exists. Enter your 6-digit verification code or request a new code.",
+                    email = existingUser.Email
+                });
+            }
             return Conflict(new { error = "An account with this email already exists." });
+        }
 
         bool requireEmailOtp = configuration.GetValue<bool>("Authentication:RequireVerifiedEmailOtpOnRegister")
             && otpService is not null
@@ -373,9 +494,12 @@ public sealed class AuthController(
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !HttpContext.RequestAborted.IsCancellationRequested)
             {
-                logger?.LogError(ex, "Registration OTP issuance failed for UserId={UserId}. Account remains unverified for safe resend.", user.Id);
+                logger?.LogError(ex, "Registration OTP issuance failed for UserId={UserId}. Cleaning up unverified user.", user.Id);
+                await CleanupPendingUserDataAsync(user.Id, CancellationToken.None);
+                try { await users.DeleteAsync(user); }
+                catch (Exception deleteEx) { logger?.LogWarning(deleteEx, "Cleanup delete failed for unverified UserId={UserId}.", user.Id); }
                 return StatusCode(StatusCodes.Status503ServiceUnavailable,
-                    new { error = "Could not initialize email verification. Registration was not completed." });
+                    new { error = "Could not initialize email verification. Please try again in a moment." });
             }
 
             if (otpOutcome.Issued && !string.IsNullOrWhiteSpace(otpOutcome.Code))
@@ -394,9 +518,12 @@ public sealed class AuthController(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !HttpContext.RequestAborted.IsCancellationRequested)
                 {
-                    logger?.LogWarning(ex, "Registration verification email could not be delivered for UserId={UserId}. Account remains unverified for safe resend.", user.Id);
+                    logger?.LogWarning(ex, "Registration verification email could not be delivered for UserId={UserId}. Cleaning up unverified user.", user.Id);
+                    await CleanupPendingUserDataAsync(user.Id, CancellationToken.None);
+                    try { await users.DeleteAsync(user); }
+                    catch (Exception deleteEx) { logger?.LogWarning(deleteEx, "Cleanup delete failed for unverified UserId={UserId}.", user.Id); }
                     return StatusCode(StatusCodes.Status503ServiceUnavailable,
-                        new { error = "Could not send verification email. Registration was not completed." });
+                        new { error = "Could not send verification email right now. Please try again shortly." });
                 }
             }
 
@@ -413,7 +540,7 @@ public sealed class AuthController(
         }
 
         await signInManager.SignInAsync(user, isPersistent: false);
-        await SendEmailSafeAsync(
+        await QueueOrSendEmailSafeAsync(
             email,
             AvailyncEmailTemplates.BuildWelcomeEmail(user.DisplayName, ResolveFrontendBaseUrl()),
             HttpContext.RequestAborted);
@@ -440,6 +567,17 @@ public sealed class AuthController(
         if (user is null || !user.IsActive)
             return Unauthorized(new { error = "Invalid email or password." });
 
+        if (await users.IsLockedOutAsync(user))
+            return Unauthorized(new { error = "Account temporarily locked. Try again later." });
+
+        if (!await users.CheckPasswordAsync(user, request.Password))
+        {
+            await users.AccessFailedAsync(user);
+            return Unauthorized(new { error = "Invalid email or password." });
+        }
+
+        await users.ResetAccessFailedCountAsync(user);
+
         if (!user.EmailConfirmed)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
@@ -454,22 +592,15 @@ public sealed class AuthController(
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
                 error = "admin_portal_required",
-                message = "Administrator accounts must sign in through the dedicated Admin Portal (/admin/login) with MFA."
+                message = "Administrator accounts must sign in through the dedicated Admin Portal with MFA."
             });
         }
 
-        var result = await signInManager.PasswordSignInAsync(
-            user,
-            request.Password,
-            isPersistent: request.RememberMe,
-            lockoutOnFailure: true);
-
-        if (!result.Succeeded)
-            return Unauthorized(new { error = result.IsLockedOut ? "Account temporarily locked. Try again later." : "Invalid email or password." });
+        await signInManager.SignInAsync(user, isPersistent: request.RememberMe);
 
         if (configuration.GetValue("Email:SendLoginAlerts", true) && !string.IsNullOrWhiteSpace(user.Email))
         {
-            await SendEmailSafeAsync(
+            await QueueOrSendEmailSafeAsync(
                 user.Email,
                 AvailyncEmailTemplates.BuildSecurityAlertEmail(
                     user.DisplayName,
@@ -504,10 +635,10 @@ public sealed class AuthController(
             return BadRequest(new { error = string.Join(" ", addResult.Errors.Select(e => e.Description)) });
 
         await users.UpdateSecurityStampAsync(user);
-        await signInManager.RefreshSignInAsync(user);
+        await RefreshSignInPreservingVerifiedMfaAsync(user);
         if (!string.IsNullOrWhiteSpace(user.Email))
         {
-            await SendEmailSafeAsync(
+            await QueueOrSendEmailSafeAsync(
                 user.Email,
                 AvailyncEmailTemplates.BuildPasswordChangedEmail(
                     user.DisplayName,
@@ -599,8 +730,17 @@ public sealed class AuthController(
         if (!update.Succeeded)
             return StatusCode(StatusCodes.Status500InternalServerError, new { error = "Could not complete email verification." });
 
+        if (await users.IsInRoleAsync(user, "Admin"))
+        {
+            return Ok(new
+            {
+                message = "Email verified. Administrator accounts must sign in through the dedicated Admin Portal with MFA.",
+                adminPortalRequired = true
+            });
+        }
+
         await signInManager.SignInAsync(user, isPersistent: false);
-        await SendEmailSafeAsync(
+        await QueueOrSendEmailSafeAsync(
             email,
             AvailyncEmailTemplates.BuildWelcomeEmail(user.DisplayName, ResolveFrontendBaseUrl()),
             HttpContext.RequestAborted);
@@ -700,6 +840,18 @@ public sealed class AuthController(
         if (user is null || !user.IsActive)
             return Unauthorized(new { error = "Invalid or expired sign-in code." });
 
+        if (await users.IsLockedOutAsync(user))
+            return Unauthorized(new { error = "Account temporarily locked. Try again later." });
+
+        var outcome = await VerifyOtpAsync(user.Id, email, OtpPurpose.PasswordlessLogin, request.Code, HttpContext.RequestAborted);
+        if (!outcome.Succeeded)
+        {
+            await users.AccessFailedAsync(user);
+            return Unauthorized(new { error = outcome.Message ?? "Invalid or expired sign-in code." });
+        }
+
+        await users.ResetAccessFailedCountAsync(user);
+
         if (!user.EmailConfirmed)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
@@ -714,26 +866,15 @@ public sealed class AuthController(
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
                 error = "admin_portal_required",
-                message = "Administrator accounts must sign in through the dedicated Admin Portal (/admin/login) with MFA."
+                message = "Administrator accounts must sign in through the dedicated Admin Portal with MFA."
             });
         }
 
-        if (await users.IsLockedOutAsync(user))
-            return Unauthorized(new { error = "Account temporarily locked. Try again later." });
-
-        var outcome = await VerifyOtpAsync(user.Id, email, OtpPurpose.PasswordlessLogin, request.Code, HttpContext.RequestAborted);
-        if (!outcome.Succeeded)
-        {
-            await users.AccessFailedAsync(user);
-            return Unauthorized(new { error = outcome.Message ?? "Invalid or expired sign-in code." });
-        }
-
-        await users.ResetAccessFailedCountAsync(user);
         await signInManager.SignInAsync(user, isPersistent: request.RememberMe);
 
         if (configuration.GetValue("Email:SendLoginAlerts", true) && !string.IsNullOrWhiteSpace(user.Email))
         {
-            await SendEmailSafeAsync(
+            await QueueOrSendEmailSafeAsync(
                 user.Email,
                 AvailyncEmailTemplates.BuildSecurityAlertEmail(
                     user.DisplayName,
@@ -744,6 +885,47 @@ public sealed class AuthController(
         }
 
         return Ok(new { message = "Signed in successfully." });
+    }
+
+    [HttpPost("email/change-reauth")]
+    [Authorize(Policy = AuthPolicies.VerifiedActiveUser)]
+    public async Task<IActionResult> RequestEmailChangeReauth()
+    {
+        if (otpService is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "OTP service is unavailable." });
+
+        var id = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!int.TryParse(id, out int userId)) return Unauthorized();
+        var user = await users.FindByIdAsync(userId.ToString());
+        if (user is null || !user.IsActive || !user.EmailConfirmed || string.IsNullOrWhiteSpace(user.Email))
+            return Unauthorized();
+
+        var outcome = await IssueOtpAsync(user.Id, user.Email, OtpPurpose.EmailChangeReauth, HttpContext.RequestAborted);
+        if (!outcome.Issued && outcome.CooldownRemainingSeconds > 0)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                error = $"Please wait {outcome.CooldownRemainingSeconds} seconds before requesting another security code.",
+                cooldownRemainingSeconds = outcome.CooldownRemainingSeconds
+            });
+        }
+
+        if (outcome.Issued && !string.IsNullOrWhiteSpace(outcome.Code))
+        {
+            await SendEmailSafeAsync(
+                user.Email,
+                AvailyncEmailTemplates.BuildEmailChangeReauthOtpEmail(
+                    user.DisplayName,
+                    outcome.Code,
+                    outcome.ExpiryMinutes),
+                HttpContext.RequestAborted);
+        }
+
+        return Ok(new
+        {
+            message = "Security verification code sent to your current email address.",
+            expiresInMinutes = outcome.ExpiryMinutes
+        });
     }
 
     [HttpPost("email/change-request")]
@@ -766,6 +948,34 @@ public sealed class AuthController(
                 !await users.CheckPasswordAsync(user, request.CurrentPassword))
             {
                 return Unauthorized(new { error = "Current password is incorrect." });
+            }
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(user.Email) || string.IsNullOrWhiteSpace(request.CurrentEmailCode))
+            {
+                return Unauthorized(new
+                {
+                    error = "reauth_required",
+                    message = "Please verify your current email address with a one-time security code before changing your email."
+                });
+            }
+
+            var reauthOutcome = await VerifyOtpAsync(
+                user.Id,
+                user.Email,
+                OtpPurpose.EmailChangeReauth,
+                request.CurrentEmailCode,
+                HttpContext.RequestAborted);
+            if (!reauthOutcome.Succeeded)
+            {
+                if (string.Equals(reauthOutcome.ErrorCode, "otp_attempts_exceeded", StringComparison.Ordinal))
+                    return StatusCode(StatusCodes.Status429TooManyRequests, new { error = reauthOutcome.Message });
+                return Unauthorized(new
+                {
+                    error = "reauth_failed",
+                    message = reauthOutcome.Message ?? "Invalid or expired security verification code."
+                });
             }
         }
 
@@ -845,7 +1055,7 @@ public sealed class AuthController(
             return BadRequest(new { error = string.Join(" ", update.Errors.Select(e => e.Description)) });
 
         await users.UpdateSecurityStampAsync(user);
-        await signInManager.RefreshSignInAsync(user);
+        await RefreshSignInPreservingVerifiedMfaAsync(user);
 
         if (!string.IsNullOrWhiteSpace(oldEmail))
         {
@@ -860,6 +1070,52 @@ public sealed class AuthController(
         }
 
         return Ok(new { message = "Email address updated successfully.", email = newEmail });
+    }
+
+    private async Task RefreshSignInPreservingVerifiedMfaAsync(ApplicationUser user)
+    {
+        bool hadVerifiedMfa = User.HasClaim(AuthConstants.AdminMfaAmrClaimType, AuthConstants.AdminMfaAmrClaimValue);
+        if (!hadVerifiedMfa)
+        {
+            await signInManager.RefreshSignInAsync(user);
+            return;
+        }
+
+        var principal = await signInManager.CreateUserPrincipalAsync(user);
+        if (principal.Identity is ClaimsIdentity identity &&
+            !identity.HasClaim(AuthConstants.AdminMfaAmrClaimType, AuthConstants.AdminMfaAmrClaimValue))
+        {
+            identity.AddClaim(new Claim(AuthConstants.AdminMfaAmrClaimType, AuthConstants.AdminMfaAmrClaimValue));
+        }
+
+        await HttpContext.SignInAsync(IdentityConstants.ApplicationScheme, principal);
+    }
+
+    private async Task CleanupPendingUserDataAsync(int userId, CancellationToken ct)
+    {
+        if (sqlConnectionFactory is null)
+            return;
+        try
+        {
+            await using var conn = sqlConnectionFactory.Create();
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                IF OBJECT_ID(N'dbo.AuthOtpCodes', N'U') IS NOT NULL
+                    DELETE FROM dbo.AuthOtpCodes WHERE user_id = @UserId;
+                IF OBJECT_ID(N'dbo.UserConsentLogs', N'U') IS NOT NULL
+                    DELETE FROM dbo.UserConsentLogs WHERE user_id = @UserId;
+                """;
+            var param = cmd.CreateParameter();
+            param.ParameterName = "@UserId";
+            param.Value = userId;
+            cmd.Parameters.Add(param);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Could not clean up dependent rows for pending UserId={UserId}.", userId);
+        }
     }
 
     private Task<OtpIssueOutcome> IssueOtpAsync(int userId, string email, OtpPurpose purpose, CancellationToken ct)
@@ -880,6 +1136,15 @@ public sealed class AuthController(
         if (!string.IsNullOrWhiteSpace(configured))
             return configured.TrimEnd('/');
         return environment.IsDevelopment() ? "http://localhost:5173" : "https://availync.app";
+    }
+
+    private Task QueueOrSendEmailSafeAsync(string recipientEmail, EmailContent content, CancellationToken cancellationToken)
+    {
+        if (emailService is null || !emailService.IsDeliveryEnabled || string.IsNullOrWhiteSpace(recipientEmail))
+            return Task.CompletedTask;
+        if (backgroundEmailQueue is not null && backgroundEmailQueue.TryEnqueue(recipientEmail, content))
+            return Task.CompletedTask;
+        return SendEmailSafeAsync(recipientEmail, content, cancellationToken);
     }
 
     private async Task SendEmailSafeAsync(string recipientEmail, EmailContent content, CancellationToken cancellationToken)
@@ -915,6 +1180,46 @@ public sealed class AuthController(
         configuration.GetSection("Frontend:AllowedOrigins").Get<string[]>()
         ?? (environment.IsDevelopment() ? new[] { "http://localhost:5173" } : Array.Empty<string>());
 
+    private bool TryNormalizeAllowedOrigin(string? rawOrigin, IReadOnlyList<string> allowedOrigins, out string normalizedOrigin)
+    {
+        normalizedOrigin = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawOrigin))
+            return false;
+
+        var trimmed = rawOrigin.Trim().TrimEnd('/');
+        var exact = allowedOrigins.FirstOrDefault(o =>
+            string.Equals(o.Trim().TrimEnd('/'), trimmed, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null)
+        {
+            normalizedOrigin = exact.Trim().TrimEnd('/');
+            return true;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            return false;
+        if (!string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.Equals(uri.GetLeftPart(UriPartial.Authority), trimmed, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (uri.Scheme != Uri.UriSchemeHttps && !(environment.IsDevelopment() && uri.Scheme == Uri.UriSchemeHttp))
+            return false;
+
+        if (uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) && uri.Host.Length > 4)
+        {
+            var apexHost = uri.Host[4..];
+            var portPart = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
+            var apexOrigin = $"{uri.Scheme}://{apexHost}{portPart}";
+            var allowedApex = allowedOrigins.FirstOrDefault(o =>
+                string.Equals(o.Trim().TrimEnd('/'), apexOrigin, StringComparison.OrdinalIgnoreCase));
+            if (allowedApex is not null)
+            {
+                normalizedOrigin = allowedApex.Trim().TrimEnd('/');
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static string NormalizeTermsVersion(string? version) =>
         string.Equals(version?.Trim(), AuthConstants.CurrentTermsVersion, StringComparison.Ordinal)
             ? AuthConstants.CurrentTermsVersion
@@ -937,6 +1242,8 @@ public sealed class AuthController(
     public sealed record EmailOtpRequest(string Email);
     public sealed record VerifyEmailOtpRequest(string Email, string Code);
     public sealed record VerifyLoginOtpRequest(string Email, string Code, bool RememberMe = false);
-    public sealed record RequestEmailChangeRequest(string NewEmail, string? CurrentPassword = null);
+    public sealed record RequestEmailChangeRequest(string NewEmail, string? CurrentPassword = null, string? CurrentEmailCode = null);
     public sealed record ConfirmEmailChangeRequest(string NewEmail, string Code);
 }
+
+// Implements customer and provider auth, session probing, Google OAuth, OTP verification, email-change re-authentication, and MFA-preserving sign-in refresh.

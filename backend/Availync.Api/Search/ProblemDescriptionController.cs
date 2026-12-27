@@ -1,6 +1,8 @@
+using Availync.Api.Extensions;
 using Availync.Data.Catalogue;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Availync.Api.Search;
 
@@ -8,6 +10,7 @@ namespace Availync.Api.Search;
 [IgnoreAntiforgeryToken]
 [Route("api/search/describe")]
 [AllowAnonymous]
+[EnableRateLimiting(AuthExtensions.PublicSearchRateLimitPolicy)]
 public sealed class ProblemDescriptionController(
     ICatalogueNameRepository catalogue) : ControllerBase
 {
@@ -34,18 +37,7 @@ public sealed class ProblemDescriptionController(
         }
 
         var categories = await catalogue.GetActiveCategoriesAsync(cancellationToken);
-        var skillTasks = categories.Select(async category => new
-        {
-            category.Id,
-            Skills = await catalogue.GetActiveSkillsForCategoryAsync(
-                category.Id,
-                cancellationToken)
-        });
-
-        var categorySkills = await Task.WhenAll(skillTasks);
-        var skillsByCategory = categorySkills.ToDictionary(
-            item => item.Id,
-            item => item.Skills);
+        var skillsByCategory = await catalogue.GetActiveSkillsByCategoryAsync(cancellationToken);
 
         var suggestions = ProblemDescriptionMatcher.Suggest(
             description,
@@ -63,3 +55,5 @@ public sealed class ProblemDescriptionController(
 }
 
 public sealed record DescribeProblemRequest(string Description);
+
+// Suggests matching service categories from a problem description using a single batched catalogue skill query.

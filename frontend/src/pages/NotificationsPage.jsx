@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useRealtime } from '../context/RealtimeContext.jsx';
@@ -19,6 +19,14 @@ const EVENT_BADGE_MAP = {
   OfferRejected: { label: 'Declined', cls: 'av-badge-danger' },
   OfferWithdrawn: { label: 'Withdrawn', cls: 'av-badge-neutral' },
   NegotiationClosed: { label: 'Negotiation', cls: 'av-badge-neutral' },
+  InspectionProposed: { label: 'Inspection', cls: 'av-badge-aubergine' },
+  InspectionAccepted: { label: 'Inspection Accepted', cls: 'av-badge-success' },
+  InspectionRejected: { label: 'Inspection Declined', cls: 'av-badge-danger' },
+  InspectionCancelled: { label: 'Inspection Cancelled', cls: 'av-badge-danger' },
+  InspectionStarted: { label: 'Inspection In Progress', cls: 'av-badge-info' },
+  InspectionCompleted: { label: 'Inspection Completed', cls: 'av-badge-success' },
+  FinalOfferReceived: { label: 'Final Offer', cls: 'av-badge-aubergine' },
+  FinalOfferSubmitted: { label: 'Final Offer Sent', cls: 'av-badge-info' },
   JobCreated: { label: 'Job Booked', cls: 'av-badge-success' },
   JobCreatedAdmin: { label: 'Platform', cls: 'av-badge-neutral' },
   JobStarted: { label: 'In Progress', cls: 'av-badge-info' },
@@ -35,10 +43,23 @@ const EVENT_BADGE_MAP = {
   NewMessage: { label: 'Message', cls: 'av-badge-aubergine' },
 };
 
-export default function NotificationsPage() {
+export default function NotificationsPage({ workspaceMode = null }) {
   const { isAdmin, hasProviderProfile, activeMode } = useAuth();
   const { subscribeNotifications, refreshUnreadCounts, setUnreadNotifications } = useRealtime();
   const navigate = useNavigate();
+  const location = useLocation();
+  const resolvedMode =
+    workspaceMode ||
+    (location.pathname.startsWith('/provider/notifications')
+      ? 'provider'
+      : location.pathname.startsWith('/customer/notifications')
+        ? 'customer'
+        : hasProviderProfile && activeMode === 'provider'
+          ? 'provider'
+          : 'customer');
+  const messagesBasePath =
+    resolvedMode === 'provider' ? '/provider/messages' : '/customer/messages';
+  const apiRole = isAdmin ? '' : resolvedMode;
 
   const [items, setItems] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -51,18 +72,30 @@ export default function NotificationsPage() {
   const pageSize = 20;
 
   const loadNotifications = useCallback(
-    async (targetPage = page, append = false) => {
+    async (targetPage = 1, append = false) => {
       setLoading(true);
       setError(null);
+      if (!append) {
+        setItems([]);
+      }
       try {
         const res = await notificationsApi.getNotifications({
           unreadOnly: unreadOnly ? true : null,
           eventType: eventTypeFilter,
           page: targetPage,
           pageSize,
+          role: apiRole,
         });
-        const nextItems = res?.items || [];
-        setItems((prev) => (append ? [...prev, ...nextItems] : nextItems));
+        const rawItems = res?.items || [];
+        const nextItems = apiRole
+          ? rawItems.filter((n) => !n.audience || n.audience === apiRole || n.audience === 'account')
+          : rawItems;
+        setItems((prev) => {
+          if (!append) return nextItems;
+          const seen = new Set(prev.map((n) => n.notificationId));
+          const uniqueNext = nextItems.filter((n) => !seen.has(n.notificationId));
+          return [...prev, ...uniqueNext];
+        });
         setTotalCount(Number(res?.totalCount || 0));
       } catch (err) {
         setError(err);
@@ -70,7 +103,7 @@ export default function NotificationsPage() {
         setLoading(false);
       }
     },
-    [unreadOnly, eventTypeFilter, page]
+    [unreadOnly, eventTypeFilter, apiRole]
   );
 
   useEffect(() => {
@@ -78,32 +111,32 @@ export default function NotificationsPage() {
       loadNotifications(1, false);
     }, 0);
     return () => clearTimeout(id);
-  }, [unreadOnly, eventTypeFilter, loadNotifications]);
+  }, [loadNotifications]);
 
   useEffect(() => {
     return subscribeNotifications((incoming) => {
       if (!incoming) return;
       if (eventTypeFilter && incoming.eventType !== eventTypeFilter) return;
-      setItems((prev) => {
-        if (prev.some((n) => n.notificationId === incoming.notificationId)) return prev;
-        return [incoming, ...prev];
-      });
-      setTotalCount((prev) => prev + 1);
+      // Re-fetch from backend so role-scoped audience filtering stays authoritative.
+      loadNotifications(1, false);
     });
-  }, [subscribeNotifications, eventTypeFilter]);
+  }, [subscribeNotifications, eventTypeFilter, loadNotifications]);
 
   const resolveDestination = (n) => {
     const type = n.relatedEntityType;
     const id = n.relatedEntityId;
-    const isProviderContext = hasProviderProfile && activeMode === 'provider';
+    const isProviderContext = resolvedMode === 'provider' && hasProviderProfile;
 
     if (type === 'Conversation' && id) {
-      return `/messages/${id}`;
+      return `${messagesBasePath}/${id}`;
     }
     if (type === 'ServiceRequest' || type === 'RequestOffer') {
       if (isAdmin && n.eventType?.endsWith('Admin')) return '/admin';
       if (n.eventType === 'NewRequestOpportunity' || isProviderContext) return '/provider/requests';
       return '/customer/requests';
+    }
+    if (type === 'Inspection') {
+      return isProviderContext ? '/provider/jobs' : '/customer/jobs';
     }
     if (type === 'Job') {
       if (isAdmin && n.eventType?.endsWith('Admin')) return '/admin';
@@ -161,6 +194,7 @@ export default function NotificationsPage() {
 
   const handleDelete = async (e, id) => {
     e.stopPropagation();
+    setError(null);
     setBusyId(id);
     try {
       await notificationsApi.deleteNotification(id);
@@ -177,11 +211,35 @@ export default function NotificationsPage() {
   const handleMarkAllRead = async () => {
     setError(null);
     try {
-      await notificationsApi.markAllAsRead();
+      await notificationsApi.markAllAsRead(apiRole);
       setItems((prev) => prev.map((n) => ({ ...n, isRead: true, readAtUtc: n.readAtUtc || new Date().toISOString() })));
       setUnreadNotifications(0);
     } catch (err) {
       setError(err);
+    }
+  };
+
+  const handleClearAll = async () => {
+    if (items.length === 0 && totalCount === 0) return;
+    const label = apiRole === 'provider' ? 'provider' : apiRole === 'customer' ? 'customer' : '';
+    const confirmed = window.confirm(
+      `Clear all ${label ? `${label} ` : ''}notifications? This permanently deletes notifications in this view.`
+    );
+    if (!confirmed) return;
+
+    setError(null);
+    setBusyId('clear-all');
+    try {
+      await notificationsApi.clearAll(apiRole);
+      setItems([]);
+      setTotalCount(0);
+      setPage(1);
+      setUnreadNotifications(0);
+      await refreshUnreadCounts();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -198,14 +256,25 @@ export default function NotificationsPage() {
             Real-time updates for your requests, offers, jobs, messages, and account activity.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleMarkAllRead}
-          className="av-btn av-btn-outline av-btn-press btn-sm px-3 py-2"
-          disabled={items.every((i) => i.isRead)}
-        >
-          Mark all as read
-        </button>
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <button
+            type="button"
+            onClick={handleMarkAllRead}
+            className="av-btn av-btn-outline av-btn-press btn-sm px-3 py-2"
+            disabled={items.length === 0 || items.every((i) => i.isRead)}
+          >
+            Mark all as read
+          </button>
+          <button
+            type="button"
+            onClick={handleClearAll}
+            className="av-btn av-btn-outline av-btn-press btn-sm px-3 py-2"
+            style={{ color: 'var(--av-danger)', borderColor: 'rgba(180, 35, 24, 0.35)' }}
+            disabled={(items.length === 0 && totalCount === 0) || busyId === 'clear-all'}
+          >
+            {busyId === 'clear-all' ? 'Clearing...' : 'Clear all'}
+          </button>
+        </div>
       </div>
 
       <div className="av-card p-3 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
@@ -243,15 +312,25 @@ export default function NotificationsPage() {
           aria-label="Filter notifications by event type"
         >
           <option value="">All event types</option>
-          <option value="NewRequestOpportunity">New request opportunities</option>
-          <option value="OfferReceived">New offers</option>
+          {(apiRole === 'provider' || !apiRole) && (
+            <option value="NewRequestOpportunity">New request opportunities</option>
+          )}
+          {(apiRole === 'customer' || !apiRole) && (
+            <option value="OfferReceived">New offers</option>
+          )}
           <option value="CounterOfferReceived">Counter-offers</option>
           <option value="OfferAccepted">Accepted offers</option>
-          <option value="JobStarted">Job started</option>
+          {(apiRole === 'customer' || !apiRole) && (
+            <option value="JobStarted">Job started</option>
+          )}
           <option value="JobCompleted">Job completed</option>
           <option value="NewMessage">New messages</option>
-          <option value="ReviewReceived">Reviews</option>
-          <option value="ConversationReported">Moderation reports</option>
+          {(apiRole === 'provider' || !apiRole) && (
+            <option value="ReviewReceived">Reviews</option>
+          )}
+          {!apiRole && (
+            <option value="ConversationReported">Moderation reports</option>
+          )}
         </select>
       </div>
 

@@ -65,6 +65,7 @@ public interface IAiBudgetReservation : IDisposable
 
 public interface IAiUsageTracker
 {
+    Task EnsureHydratedAsync(CancellationToken ct = default);
     IAiBudgetReservation ReserveBudget(int estimatedTokens, out string? warningMessage);
     void CheckBudgetOrThrow(out string? warningMessage);
     Task RecordSuccessAsync(string providerName, int inputTokens, int outputTokens, bool fallbackUsed, string? accountKey = null, CancellationToken ct = default);
@@ -78,6 +79,23 @@ public interface IAiUsageTracker
         int? warningThresholdPercent,
         bool? hardStopOnBudgetExceeded);
     AiUsageSnapshot GetSnapshot();
+}
+
+/// <summary>
+/// Hydrates durable AI usage totals from IAiUsageStore asynchronously during host startup
+/// so request threads never block on sync-over-async SQL I/O.
+/// </summary>
+public sealed class AiUsageHydrationHostedService(
+    IAiUsageTracker usageTracker,
+    ILogger<AiUsageHydrationHostedService> logger) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await usageTracker.EnsureHydratedAsync(cancellationToken);
+        logger.LogInformation("AI usage tracker hydration completed.");
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 public interface IAiUsageStore
@@ -125,9 +143,9 @@ public sealed class SqlAiUsageStore(
                 COALESCE(SUM(CASE WHEN utc_day = @UtcDay THEN input_tokens + output_tokens ELSE 0 END), 0) AS DailyTokens,
                 COALESCE(SUM(estimated_cost_usd), 0) AS MonthlyCostUsd,
                 COALESCE(SUM(CASE WHEN utc_day = @UtcDay THEN estimated_cost_usd ELSE 0 END), 0) AS DailyCostUsd,
-                COALESCE(SUM(CASE WHEN estimated_cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS MissingMonthlyCostCount,
-                COALESCE(SUM(CASE WHEN utc_day = @UtcDay AND estimated_cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS MissingDailyCostCount,
-                COALESCE(SUM(CASE WHEN fallback_used = 1 THEN 1 ELSE 0 END), 0) AS Fallbacks
+                CAST(COALESCE(SUM(CASE WHEN estimated_cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS BIGINT) AS MissingMonthlyCostCount,
+                CAST(COALESCE(SUM(CASE WHEN utc_day = @UtcDay AND estimated_cost_usd IS NULL THEN 1 ELSE 0 END), 0) AS BIGINT) AS MissingDailyCostCount,
+                CAST(COALESCE(SUM(CASE WHEN fallback_used = 1 THEN 1 ELSE 0 END), 0) AS BIGINT) AS Fallbacks
             FROM dbo.AiUsageLedger
             WHERE utc_month = @UtcMonth
             GROUP BY provider_name;
@@ -258,6 +276,7 @@ public sealed class AiUsageTracker : IAiUsageTracker
     private readonly IAiUsageStore _store;
     private readonly ILogger<AiUsageTracker> _logger;
     private readonly object _sync = new();
+    private readonly SemaphoreSlim _hydrationLock = new(1, 1);
 
     private volatile bool _hydrated;
     private DateOnly _currentDay = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -290,6 +309,8 @@ public sealed class AiUsageTracker : IAiUsageTracker
         _options = options;
         _logger = logger;
         _store = store ?? new InMemoryAiUsageStore();
+        if (_store is InMemoryAiUsageStore)
+            _hydrated = true;
     }
 
     public void UpdateRuntimeBudget(
@@ -324,17 +345,18 @@ public sealed class AiUsageTracker : IAiUsageTracker
 
     public IAiBudgetReservation ReserveBudget(int estimatedTokens, out string? warningMessage)
     {
-        EnsureHydrated();
         warningMessage = null;
         var safeEstimate = Math.Max(1, estimatedTokens);
         var opts = _options.CurrentValue;
         var budget = EffectiveBudgetLocked(opts);
         var estimatedCostUsd = EstimateConservativeReservationCost(safeEstimate, opts);
 
-        if (budget.HardStopOnBudgetExceeded && !_store.IsHealthy)
+        if (budget.HardStopOnBudgetExceeded && (!_store.IsHealthy || !_hydrated))
         {
             throw new LlmCallException("Budget", LlmFailureKind.BudgetExceeded,
-                "AI usage persistence is unavailable while hard budget enforcement is active.");
+                !_hydrated
+                    ? "AI usage persistence has not finished hydrating yet."
+                    : "AI usage persistence is unavailable while hard budget enforcement is active.");
         }
 
         lock (_sync)
@@ -353,13 +375,14 @@ public sealed class AiUsageTracker : IAiUsageTracker
 
     public void CheckBudgetOrThrow(out string? warningMessage)
     {
-        EnsureHydrated();
         warningMessage = null;
         var budget = EffectiveBudgetLocked(_options.CurrentValue);
-        if (budget.HardStopOnBudgetExceeded && !_store.IsHealthy)
+        if (budget.HardStopOnBudgetExceeded && (!_store.IsHealthy || !_hydrated))
         {
             throw new LlmCallException("Budget", LlmFailureKind.BudgetExceeded,
-                "AI usage persistence is unavailable while hard budget enforcement is active.");
+                !_hydrated
+                    ? "AI usage persistence has not finished hydrating yet."
+                    : "AI usage persistence is unavailable while hard budget enforcement is active.");
         }
 
         lock (_sync)
@@ -383,45 +406,59 @@ public sealed class AiUsageTracker : IAiUsageTracker
         };
     }
 
-    private void EnsureHydrated()
+    public async Task EnsureHydratedAsync(CancellationToken ct = default)
     {
-        if (_hydrated) return;
-
-        // Avoid blocking on SQL when InMemory store is active
-        if (_store is InMemoryAiUsageStore)
-        {
-            _hydrated = true;
+        if (_hydrated)
             return;
-        }
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var month = DateTime.UtcNow.ToString("yyyy-MM");
-        var totals = Task.Run(() => _store.LoadCurrentPeriodTotalsAsync(today, month)).GetAwaiter().GetResult();
-
-        lock (_sync)
+        await _hydrationLock.WaitAsync(ct);
+        try
         {
-            if (_hydrated) return;
-            if (totals is not null)
+            if (_hydrated)
+                return;
+
+            if (_store is InMemoryAiUsageStore)
             {
-                _currentDay = totals.UtcDay;
-                _currentMonth = totals.UtcMonth;
-                _dailyTokens = totals.DailyTokens;
-                _monthlyTokens = totals.MonthlyTokens;
-                _dailyCostUsd = totals.DailyCostUsd;
-                _monthlyCostUsd = totals.MonthlyCostUsd;
-                _dailyCostAvailable = totals.DailyCostAllKnown;
-                _monthlyCostAvailable = totals.MonthlyCostAllKnown;
-                _geminiReq = totals.GeminiRequests;
-                _geminiIn = totals.GeminiInputTokens;
-                _geminiOut = totals.GeminiOutputTokens;
-                _groqReq = totals.GroqRequests;
-                _groqIn = totals.GroqInputTokens;
-                _groqOut = totals.GroqOutputTokens;
-                _fallbacks = totals.TotalFallbacks;
-                foreach (var kv in totals.AccountTokens)
-                    _perAccountTokens.AddOrUpdate(kv.Key, kv.Value, (_, cur) => Math.Max(cur, kv.Value));
+                _hydrated = true;
+                return;
             }
-            _hydrated = true;
+
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var month = DateTime.UtcNow.ToString("yyyy-MM");
+            var totals = await _store.LoadCurrentPeriodTotalsAsync(today, month, ct);
+
+            lock (_sync)
+            {
+                if (_hydrated)
+                    return;
+
+                if (totals is not null)
+                {
+                    _currentDay = totals.UtcDay;
+                    _currentMonth = totals.UtcMonth;
+                    _dailyTokens = totals.DailyTokens;
+                    _monthlyTokens = totals.MonthlyTokens;
+                    _dailyCostUsd = totals.DailyCostUsd;
+                    _monthlyCostUsd = totals.MonthlyCostUsd;
+                    _dailyCostAvailable = totals.DailyCostAllKnown;
+                    _monthlyCostAvailable = totals.MonthlyCostAllKnown;
+                    _geminiReq = totals.GeminiRequests;
+                    _geminiIn = totals.GeminiInputTokens;
+                    _geminiOut = totals.GeminiOutputTokens;
+                    _groqReq = totals.GroqRequests;
+                    _groqIn = totals.GroqInputTokens;
+                    _groqOut = totals.GroqOutputTokens;
+                    _fallbacks = totals.TotalFallbacks;
+                    foreach (var kv in totals.AccountTokens)
+                        _perAccountTokens.AddOrUpdate(kv.Key, kv.Value, (_, cur) => Math.Max(cur, kv.Value));
+                }
+
+                _hydrated = true;
+            }
+        }
+        finally
+        {
+            _hydrationLock.Release();
         }
     }
 
@@ -479,7 +516,7 @@ public sealed class AiUsageTracker : IAiUsageTracker
 
     public async Task RecordSuccessAsync(string providerName, int inputTokens, int outputTokens, bool fallbackUsed, string? accountKey = null, CancellationToken ct = default)
     {
-        EnsureHydrated();
+        await EnsureHydratedAsync(ct);
         var opts = _options.CurrentValue;
         var safeIn = Math.Max(0, inputTokens);
         var safeOut = Math.Max(0, outputTokens);
@@ -552,7 +589,6 @@ public sealed class AiUsageTracker : IAiUsageTracker
 
     public AiUsageSnapshot GetSnapshot()
     {
-        EnsureHydrated();
         var opts = _options.CurrentValue;
         lock (_sync)
         {
@@ -566,7 +602,20 @@ public sealed class AiUsageTracker : IAiUsageTracker
             bool stopped = false;
             string? msg = null;
 
-            if (budget.HardStopOnBudgetExceeded && !_store.IsHealthy)
+            if (!_hydrated && _store is not InMemoryAiUsageStore)
+            {
+                if (budget.HardStopOnBudgetExceeded)
+                {
+                    stopped = true;
+                    msg = "AI usage persistence has not finished hydrating yet.";
+                }
+                else
+                {
+                    warn = true;
+                    msg = "AI usage persistence has not finished hydrating yet.";
+                }
+            }
+            else if (budget.HardStopOnBudgetExceeded && !_store.IsHealthy)
             {
                 stopped = true;
                 msg = "SQL AI usage store is unavailable while hard budget stop is enabled.";

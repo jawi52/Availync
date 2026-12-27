@@ -16,4 +16,4 @@ Disallow: /verify-email
 Disallow: /auth/
 Disallow: /search?
 
-Sitemap: https://availync.com/sitemap.xml
+Sitemap: https://availync.app/sitemap.xml

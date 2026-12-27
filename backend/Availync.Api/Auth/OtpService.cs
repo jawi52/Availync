@@ -9,7 +9,8 @@ public enum OtpPurpose
     EmailVerification,
     PasswordlessLogin,
     PasswordReset,
-    EmailChange
+    EmailChange,
+    EmailChangeReauth
 }
 
 public sealed record OtpIssueOutcome(
@@ -225,3 +226,5 @@ public sealed class OtpService
     private static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
     private static string BuildKey(string normEmail, OtpPurpose purpose) => $"{(int)purpose}:{normEmail}";
 }
+
+// Generates and verifies salted HMAC-SHA256 one-time codes scoped by user, email, and purpose.

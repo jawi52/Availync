@@ -17,10 +17,13 @@ export default function CookieConsentBanner() {
       role="dialog"
       aria-label="Cookie preferences"
       className="position-fixed bottom-0 start-0 end-0 p-3"
-      style={{ zIndex: 1080 }}
+      style={{ zIndex: 1080, pointerEvents: 'none' }}
     >
       <div className="container" style={{ maxWidth: 920 }}>
-        <div className="av-card p-3 p-md-4 shadow-lg" style={{ borderColor: 'var(--av-border-strong)' }}>
+        <div
+          className="av-card p-3 p-md-4 shadow-lg"
+          style={{ borderColor: 'var(--av-border-strong)', pointerEvents: 'auto' }}
+        >
           <div className="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
             <div>
               <strong className="d-block mb-1">Cookie preferences</strong>

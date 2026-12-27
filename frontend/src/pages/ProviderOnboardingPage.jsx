@@ -5,6 +5,7 @@ import { ErrorBanner } from '../components/StateBanner.jsx';
 import LocationSelector from '../components/LocationSelector.jsx';
 import {
   findAreaCoordinates,
+  findNearestCityArea,
   inferCityAndAreaFromProfile,
   resolveBackendAreaId,
 } from '../data/pakistanLocations.js';
@@ -32,6 +33,7 @@ export default function ProviderOnboardingPage() {
   const [locationMode, setLocationMode] = useState('area');
   const [selectedCity, setSelectedCity] = useState('');
   const [selectedArea, setSelectedArea] = useState('');
+  const [selectedAreaCoords, setSelectedAreaCoords] = useState(null);
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [addressText, setAddressText] = useState('');
@@ -52,12 +54,15 @@ export default function ProviderOnboardingPage() {
 
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState(null);
+  const [refDataLoaded, setRefDataLoaded] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [validationError, setValidationError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState(null);
 
   const skillRequestRef = useRef(0);
+  const hydratedRef = useRef(false);
+  const profileHydratedRef = useRef(false);
 
   const loadReferenceData = () => {
     setLoadError(null);
@@ -70,6 +75,9 @@ export default function ProviderOnboardingPage() {
       })
       .catch((err) => {
         setLoadError(err);
+      })
+      .finally(() => {
+        setRefDataLoaded(true);
       });
   };
 
@@ -81,7 +89,9 @@ export default function ProviderOnboardingPage() {
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || profileHydratedRef.current) return;
+    if (!refDataLoaded) return;
+    profileHydratedRef.current = true;
     providersApi
       .getMyProfile()
       .then((prof) => {
@@ -91,6 +101,8 @@ export default function ProviderOnboardingPage() {
           setLocationMode('area');
           setSelectedCity(inferred.city);
           setSelectedArea(inferred.area);
+          const inferredCoords = findAreaCoordinates(inferred.city, inferred.area);
+          if (inferredCoords) setSelectedAreaCoords(inferredCoords);
         } else if (prof.latitude != null && prof.longitude != null) {
           setLocationMode('coords');
           setLatitude(String(prof.latitude));
@@ -106,37 +118,41 @@ export default function ProviderOnboardingPage() {
           setLoadError(err);
         }
       });
+  }, [isAuthenticated, refDataLoaded, areas]);
+
+  useEffect(() => {
+    if (!isAuthenticated || hydratedRef.current) return;
+    hydratedRef.current = true;
 
     providersApi.getMyListings()
       .then((listings) => {
         if (!Array.isArray(listings) || listings.length === 0) return;
         const listing = listings[0];
         if (listing.categoryId) {
+          const savedCategoryId = String(listing.categoryId);
           setSkills([]);
           setSkillsError(null);
           setSkillsLoading(true);
-          setCategoryId(String(listing.categoryId));
+          setCategoryId(savedCategoryId);
+          if (Array.isArray(listing.skills)) {
+            const savedSkillIds = listing.skills.map((skill) => Number(skill.id)).filter((id) => id > 0);
+            catalogueApi.getCategorySkills(savedCategoryId)
+              .then((categorySkills) => {
+                const validIds = new Set((Array.isArray(categorySkills) ? categorySkills : []).map((skill) => skill.id));
+                setSelectedSkillIds(savedSkillIds.filter((id) => validIds.has(id)));
+              })
+              .catch(() => setSelectedSkillIds([]));
+          }
         }
         if (listing.title) setListingTitle(listing.title);
         if (listing.description) setListingDescription(listing.description);
         if (listing.priceModel) setPriceModel(listing.priceModel);
         if (listing.priceAmount != null) setBasePrice(String(listing.priceAmount));
-        if (Array.isArray(listing.skills)) {
-          const savedCategoryId = listing.categoryId;
-          const savedSkillIds = listing.skills.map((skill) => Number(skill.id)).filter((id) => id > 0);
-          catalogueApi.getCategorySkills(savedCategoryId)
-            .then((categorySkills) => {
-              if (String(categoryId) && String(savedCategoryId) !== String(categoryId)) return;
-              const validIds = new Set((Array.isArray(categorySkills) ? categorySkills : []).map((skill) => skill.id));
-              setSelectedSkillIds(savedSkillIds.filter((id) => validIds.has(id)));
-            })
-            .catch(() => setSelectedSkillIds([]));
-        }
       })
       .catch((err) => {
         if (err?.status !== 404) setLoadError(err);
       });
-  }, [isAuthenticated, areas, categoryId]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     const requestId = ++skillRequestRef.current;
@@ -172,9 +188,16 @@ export default function ProviderOnboardingPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const nearest = findNearestCityArea(lat, lng);
+        if (nearest) {
+          setSelectedCity(nearest.city);
+          setSelectedArea(nearest.area);
+        }
         setLocationMode('coords');
-        setLatitude(pos.coords.latitude.toFixed(6));
-        setLongitude(pos.coords.longitude.toFixed(6));
+        setLatitude(lat.toFixed(6));
+        setLongitude(lng.toFixed(6));
         setValidationError(null);
       },
       () => setValidationError('Could not retrieve GPS coordinates. Please select an area or enter coordinates.')
@@ -265,7 +288,11 @@ export default function ProviderOnboardingPage() {
       const backendAreaId =
         locationMode === 'area' ? resolveBackendAreaId(selectedCity, selectedArea, areas) : null;
       const areaCoords =
-        locationMode === 'area' ? findAreaCoordinates(selectedCity, selectedArea) : null;
+        locationMode === 'area'
+          ? (selectedAreaCoords && selectedAreaCoords.latitude != null && selectedAreaCoords.longitude != null
+              ? selectedAreaCoords
+              : findAreaCoordinates(selectedCity, selectedArea))
+          : null;
 
       const profilePayload = {
         bio: bio.trim() || null,
@@ -434,7 +461,7 @@ export default function ProviderOnboardingPage() {
               Status: <strong>{submitResult.profileStatus || 'Saved'}</strong>. You can now manage your
               availability, listings, and incoming requests from your Provider Dashboard.
             </p>
-            <div className="d-flex justify-content-center gap-3">
+            <div className="d-flex flex-wrap justify-content-center gap-3">
               <Link to="/provider/dashboard" className="av-btn av-btn-aubergine av-btn-press">
                 Open Provider Dashboard
               </Link>
@@ -478,6 +505,15 @@ export default function ProviderOnboardingPage() {
                         setLocationMode('area');
                         setSelectedCity(loc.city);
                         setSelectedArea(loc.area);
+                        setSelectedAreaCoords(
+                          loc.latitude != null && loc.longitude != null
+                            ? {
+                                latitude: Number(loc.latitude),
+                                longitude: Number(loc.longitude),
+                                label: loc.label || `${loc.area}, ${loc.city}`,
+                              }
+                            : null
+                        );
                       }}
                     />
 

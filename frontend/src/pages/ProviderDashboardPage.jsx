@@ -18,6 +18,33 @@ function ArrowUpRightIcon({ size = 14 }) {
   );
 }
 
+function getDefaultPktDateAndTimes(startHour = 10, durationHours = 1) {
+  const nowPkt = new Date(Date.now() + 5 * 60 * 60 * 1000);
+  const target = new Date(nowPkt.getTime() + 24 * 60 * 60 * 1000);
+  while (target.getUTCDay() === 0 || target.getUTCDay() === 6) {
+    target.setUTCDate(target.getUTCDate() + 1);
+  }
+  const yyyy = target.getUTCFullYear();
+  const mm = String(target.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(target.getUTCDate()).padStart(2, '0');
+  const startStr = `${String(startHour).padStart(2, '0')}:00`;
+  const endStr = `${String(Math.min(23, startHour + durationHours)).padStart(2, '0')}:00`;
+  return { date: `${yyyy}-${mm}-${dd}`, startTime: startStr, endTime: endStr };
+}
+
+function pktDateTimeToUtcIso(dateStr, timeStr) {
+  const dt = new Date(`${dateStr}T${timeStr}:00+05:00`);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toISOString();
+}
+
+function inspectionStatusTagClass(status) {
+  if (status === 'Completed' || status === 'Accepted') return 'av-tag-success';
+  if (status === 'InProgress' || status === 'Pending') return 'av-tag-amber';
+  if (status === 'Cancelled' || status === 'Rejected') return 'av-tag-danger';
+  return 'av-tag-aubergine';
+}
+
 export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const { user } = useAuth();
   const [summary, setSummary] = useState(null);
@@ -25,6 +52,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const [rules, setRules] = useState([]);
   const [inbox, setInbox] = useState([]);
   const [jobs, setJobs] = useState([]);
+  const [inspections, setInspections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
@@ -35,6 +63,27 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const [offerPrice, setOfferPrice] = useState('');
   const [offerNotes, setOfferNotes] = useState('');
   const [offerSubmitting, setOfferSubmitting] = useState(false);
+
+  const [inspReqId, setInspReqId] = useState(null);
+  const [inspFee, setInspFee] = useState('');
+  const [inspDate, setInspDate] = useState(() => getDefaultPktDateAndTimes(10, 1).date);
+  const [inspStartTime, setInspStartTime] = useState('10:00');
+  const [inspEndTime, setInspEndTime] = useState('11:00');
+  const [inspScope, setInspScope] = useState('');
+  const [inspSubmitting, setInspSubmitting] = useState(false);
+
+  const [finalOfferInsp, setFinalOfferInsp] = useState(null);
+  const [finalOriginalPrice, setFinalOriginalPrice] = useState('');
+  const [finalCreditFee, setFinalCreditFee] = useState(false);
+  const [finalDate, setFinalDate] = useState(() => getDefaultPktDateAndTimes(11, 2).date);
+  const [finalStartTime, setFinalStartTime] = useState('11:00');
+  const [finalEndTime, setFinalEndTime] = useState('13:00');
+  const [finalScope, setFinalScope] = useState('');
+  const [finalSubmitting, setFinalSubmitting] = useState(false);
+
+  const [cancelInspId, setCancelInspId] = useState(null);
+  const [cancelInspReason, setCancelInspReason] = useState('');
+  const [busyInspId, setBusyInspId] = useState(null);
 
   const [negotiationDetail, setNegotiationDetail] = useState(null);
   const [counterOfferId, setCounterOfferId] = useState(null);
@@ -49,9 +98,17 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const [directionsLoadingId, setDirectionsLoadingId] = useState(null);
   const [jobFilter, setJobFilter] = useState('all');
 
+  const currentUserId = user?.id != null ? Number(user.id) : null;
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setSummary(null);
+    setProfile(null);
+    setRules([]);
+    setInbox([]);
+    setJobs([]);
+    setInspections([]);
     try {
       const prof = await providersApi.getMyProfile().catch((err) => {
         if (err?.status === 404) return null;
@@ -62,12 +119,25 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
       const draft = !prof || prof.profileStatus !== 'Active';
       setIsDraftMode(draft);
 
-      const [ruleList, jobList] = await Promise.all([
+      const [ruleList, jobList, inspList] = await Promise.all([
         prof ? availabilityApi.getRules() : Promise.resolve([]),
-        marketplaceApi.getMyJobs(1, 50),
+        marketplaceApi.getMyJobs(1, 50, '', 'provider'),
+        marketplaceApi.getMyInspections(1, 50, '', 'provider'),
       ]);
       setRules(Array.isArray(ruleList) ? ruleList : []);
-      setJobs(jobList?.items || []);
+      const rawJobs = jobList?.items || [];
+      const providerOnlyJobs =
+        currentUserId == null
+          ? rawJobs
+          : rawJobs.filter((j) => Number(j.providerUserId) === currentUserId);
+      setJobs(providerOnlyJobs);
+
+      const rawInsp = inspList?.items || [];
+      const providerOnlyInsp =
+        currentUserId == null
+          ? rawInsp
+          : rawInsp.filter((si) => Number(si.providerUserId) === currentUserId);
+      setInspections(providerOnlyInsp);
 
       if (!draft) {
         const [dash, reqInbox] = await Promise.all([
@@ -85,7 +155,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -125,6 +195,133 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
       setActionError(err);
     } finally {
       setOfferSubmitting(false);
+    }
+  };
+
+  const openProposeInspection = (reqObj) => {
+    const rid = reqObj.requestId || reqObj.id;
+    const defaults = getDefaultPktDateAndTimes(10, 1);
+    setOfferReqId(null);
+    setFinalOfferInsp(null);
+    setInspReqId(rid);
+    setInspFee('');
+    setInspDate(defaults.date);
+    setInspStartTime(defaults.startTime);
+    setInspEndTime(defaults.endTime);
+    setInspScope(`On-site diagnostic inspection for: ${reqObj.description || 'customer request'}`);
+    setActionError(null);
+  };
+
+  const handleProposeInspection = async (e) => {
+    e.preventDefault();
+    if (!inspReqId) return;
+    setActionError(null);
+    setActionSuccess('');
+    const startUtc = pktDateTimeToUtcIso(inspDate, inspStartTime);
+    const endUtc = pktDateTimeToUtcIso(inspDate, inspEndTime);
+    if (!startUtc || !endUtc || endUtc <= startUtc) {
+      setActionError(new Error('Please choose a valid inspection date and time window where end time is after start time.'));
+      return;
+    }
+    setInspSubmitting(true);
+    try {
+      await marketplaceApi.proposeInspection(inspReqId, {
+        feeAmount: Number(inspFee),
+        proposedStartUtc: startUtc,
+        proposedEndUtc: endUtc,
+        scopeDescription: inspScope.trim(),
+      });
+      setInspReqId(null);
+      setInspFee('');
+      setInspScope('');
+      setActionSuccess('Paid inspection proposal sent to the customer.');
+      await loadData();
+    } catch (err) {
+      setActionError(err);
+    } finally {
+      setInspSubmitting(false);
+    }
+  };
+
+  const openFinalOfferForm = (inspObj) => {
+    const defaults = getDefaultPktDateAndTimes(11, 2);
+    setOfferReqId(null);
+    setInspReqId(null);
+    setFinalOfferInsp(inspObj);
+    setFinalOriginalPrice('');
+    setFinalCreditFee(false);
+    setFinalDate(defaults.date);
+    setFinalStartTime(defaults.startTime);
+    setFinalEndTime(defaults.endTime);
+    setFinalScope(`Final service scope after Inspection #${inspObj.inspectionId}`);
+    setActionError(null);
+  };
+
+  const handleSendFinalOffer = async (e) => {
+    e.preventDefault();
+    if (!finalOfferInsp) return;
+    setActionError(null);
+    setActionSuccess('');
+    const orig = Number(finalOriginalPrice);
+    const fee = Number(finalOfferInsp.feeAmount) || 0;
+    if (!Number.isFinite(orig) || orig <= 0) {
+      setActionError(new Error('Enter a valid original service price greater than zero.'));
+      return;
+    }
+    if (finalCreditFee && orig <= fee) {
+      setActionError(new Error(`Original service price must exceed the inspection fee paid (${formatPkr(fee)}) when applying credit.`));
+      return;
+    }
+    const startUtc = pktDateTimeToUtcIso(finalDate, finalStartTime);
+    const endUtc = pktDateTimeToUtcIso(finalDate, finalEndTime);
+    if (!startUtc || !endUtc || endUtc <= startUtc) {
+      setActionError(new Error('Please choose a valid final job date and time window where end time is after start time.'));
+      return;
+    }
+    setFinalSubmitting(true);
+    try {
+      await marketplaceApi.sendFinalOfferFromInspection(finalOfferInsp.inspectionId, {
+        originalServicePrice: orig,
+        creditInspectionFee: finalCreditFee,
+        proposedStartUtc: startUtc,
+        proposedEndUtc: endUtc,
+        scopeDescription: finalScope.trim(),
+      });
+      setFinalOfferInsp(null);
+      setFinalOriginalPrice('');
+      setFinalCreditFee(false);
+      setFinalScope('');
+      setActionSuccess('Final job offer sent to the customer.');
+      await loadData();
+    } catch (err) {
+      setActionError(err);
+    } finally {
+      setFinalSubmitting(false);
+    }
+  };
+
+  const handleInspectionAction = async (inspectionId, action, reasonText = '') => {
+    setActionError(null);
+    setActionSuccess('');
+    setBusyInspId(inspectionId);
+    try {
+      if (action === 'start') {
+        await marketplaceApi.startInspection(inspectionId);
+        setActionSuccess(`Inspection #${inspectionId} started.`);
+      } else if (action === 'complete') {
+        await marketplaceApi.completeInspection(inspectionId);
+        setActionSuccess(`Inspection #${inspectionId} completed. You can now send the final job offer.`);
+      } else if (action === 'cancel') {
+        await marketplaceApi.cancelInspection(inspectionId, reasonText.trim() || 'Cancelled by provider');
+        setCancelInspId(null);
+        setCancelInspReason('');
+        setActionSuccess(`Inspection #${inspectionId} cancelled.`);
+      }
+      await loadData();
+    } catch (err) {
+      setActionError(err);
+    } finally {
+      setBusyInspId(null);
     }
   };
 
@@ -250,7 +447,24 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const completedCount = summary?.completedJobs ?? completedJobs.length;
   const activeCount = activeJobs.length;
   const openReqCount = summary?.openRequests ?? inbox.filter((r) => r.status === 'Open').length;
-  const grossEarnings = summary?.completedJobValuePkr ?? completedJobs.reduce((acc, j) => acc + (Number(j.agreedPrice) || 0), 0);
+
+  const completedInspections = useMemo(() => inspections.filter((si) => si.status === 'Completed'), [inspections]);
+  const activeInspections = useMemo(
+    () => inspections.filter((si) => si.status === 'Pending' || si.status === 'Accepted' || si.status === 'InProgress'),
+    [inspections]
+  );
+  const totalInspectionsCount = summary?.totalInspections ?? inspections.length;
+  const completedInspCount = summary?.completedInspections ?? completedInspections.length;
+  const activeInspCount = activeInspections.length;
+
+  const completedJobValue = summary?.completedJobValuePkr ?? completedJobs.reduce((acc, j) => acc + (Number(j.agreedPrice) || 0), 0);
+  const completedInspValue = summary?.completedInspectionValuePkr ?? completedInspections.reduce((acc, si) => acc + (Number(si.feeAmount) || 0), 0);
+  const totalEarnings = summary?.totalEarningsPkr ?? (completedJobValue + completedInspValue);
+
+  const finalOrigNum = Number(finalOriginalPrice) || 0;
+  const finalFeePaidNum = finalOfferInsp ? Number(finalOfferInsp.feeAmount) || 0 : 0;
+  const finalCreditNum = finalCreditFee ? finalFeePaidNum : 0;
+  const finalPayableNum = Math.max(0, finalOrigNum - finalCreditNum);
 
   const totalPipeline = Math.max(1, completedCount + activeCount + openReqCount);
   const completionPct = Math.round((completedCount / totalPipeline) * 100);
@@ -258,6 +472,158 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const arcLen = 219.91;
   const completedArc = (completionPct / 100) * arcLen;
   const activeArc = (activePct / 100) * arcLen;
+
+  const renderInspectionsSection = () => (
+    <div className="av-card p-4 mb-4">
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div>
+          <h2 className="h6 fw-bold mb-0">Inspections</h2>
+          <p className="small text-muted mb-0" style={{ fontSize: '0.76rem' }}>
+            Paid inspection visits tracked separately from regular jobs.
+          </p>
+        </div>
+        <span className="av-tag av-tag-cream" style={{ fontSize: '0.72rem' }}>
+          {inspections.length} total
+        </span>
+      </div>
+
+      {inspections.length === 0 ? (
+        <p className="small text-muted mb-0">No inspections proposed yet. Use &ldquo;Propose Inspection&rdquo; on an open request when a site visit is needed.</p>
+      ) : (
+        <div className="d-flex flex-column gap-2" style={{ maxHeight: 380, overflowY: 'auto' }}>
+          {inspections.map((si) => {
+            const sid = si.inspectionId;
+            const canCancel = si.status === 'Pending' || si.status === 'Accepted';
+            return (
+              <div
+                key={sid}
+                className="d-flex flex-wrap align-items-start justify-content-between gap-3 p-3 rounded-3 border"
+                style={{ borderColor: 'var(--av-border)' }}
+              >
+                <div className="d-flex align-items-start gap-3 min-w-0">
+                  <div className="av-avatar flex-shrink-0" style={{ width: 38, height: 38, fontSize: '0.8rem' }}>
+                    {getInitials(si.customerName || 'CU')}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="fw-bold small text-dark">
+                      Inspection #{sid} &middot; Request #{si.requestId} &middot; {si.categoryName}
+                    </div>
+                    <div className="small text-muted">
+                      {si.customerName} &middot; <strong className="text-dark">{formatPkr(si.feeAmount)}</strong> &middot; {formatDateTimePkt(si.proposedStartUtc)}
+                    </div>
+                    <div className="small text-muted mt-1" style={{ wordBreak: 'break-word' }}>
+                      {si.scopeDescription}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="d-flex align-items-center gap-2 flex-wrap">
+                  <span className={`av-tag ${inspectionStatusTagClass(si.status)}`}>
+                    {si.status}
+                  </span>
+                  {si.conversationId && si.conversationStatus !== 'Cleared' && (
+                    <Link
+                      to={`/provider/messages/${si.conversationId}`}
+                      className="av-btn av-btn-outline py-1 px-2"
+                      style={{ fontSize: '0.78rem' }}
+                    >
+                      Message
+                    </Link>
+                  )}
+                  {si.status === 'Accepted' && (
+                    <button
+                      type="button"
+                      disabled={busyInspId === sid}
+                      onClick={() => handleInspectionAction(sid, 'start')}
+                      className="av-btn av-btn-aubergine btn-sm py-1 px-2"
+                      style={{ fontSize: '0.78rem' }}
+                    >
+                      {busyInspId === sid ? 'Working...' : 'Start'}
+                    </button>
+                  )}
+                  {si.status === 'InProgress' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busyInspId === sid}
+                        onClick={() => handleInspectionAction(sid, 'complete')}
+                        className="av-btn av-btn-coral btn-sm py-1 px-2"
+                        style={{ fontSize: '0.78rem' }}
+                      >
+                        {busyInspId === sid ? 'Working...' : 'Complete'}
+                      </button>
+                      <span className="small text-muted" style={{ fontSize: '0.74rem' }}>
+                        In progress — cannot cancel
+                      </span>
+                    </>
+                  )}
+                  {canCancel && (
+                    <button
+                      type="button"
+                      disabled={busyInspId === sid}
+                      onClick={() => {
+                        setCancelInspId(sid);
+                        setCancelInspReason('');
+                      }}
+                      className="av-btn av-btn-outline btn-sm py-1 px-2 text-danger"
+                      style={{ fontSize: '0.78rem' }}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {si.status === 'Completed' && !si.hasLiveFinalOffer && (
+                    <button
+                      type="button"
+                      onClick={() => openFinalOfferForm(si)}
+                      className="av-btn av-btn-aubergine av-btn-press btn-sm py-1 px-3"
+                      style={{ fontSize: '0.78rem' }}
+                    >
+                      Send Final Job Offer
+                    </button>
+                  )}
+                  {si.status === 'Completed' && si.hasLiveFinalOffer && (
+                    <span className="av-tag av-tag-aubergine" style={{ fontSize: '0.72rem' }}>
+                      Final offer sent
+                    </span>
+                  )}
+                </div>
+
+                {cancelInspId === sid && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleInspectionAction(sid, 'cancel', cancelInspReason);
+                    }}
+                    className="w-100 d-flex flex-wrap gap-2 mt-2 pt-2 border-top"
+                  >
+                    <input
+                      type="text"
+                      required
+                      maxLength={300}
+                      className="av-input av-input-rounded flex-grow-1"
+                      placeholder="Reason for cancelling inspection..."
+                      value={cancelInspReason}
+                      onChange={(e) => setCancelInspReason(e.target.value)}
+                    />
+                    <button type="submit" disabled={busyInspId === sid} className="av-btn av-btn-coral btn-sm">
+                      Confirm cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCancelInspId(null)}
+                      className="av-btn av-btn-ghost btn-sm"
+                    >
+                      Dismiss
+                    </button>
+                  </form>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="av-page-enter">
@@ -324,7 +690,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                   <div className="av-card-gradient p-4 h-100 d-flex flex-column justify-content-between">
                     <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
                       <span className="small fw-semibold" style={{ color: 'rgba(255,255,255,0.9)' }}>
-                        Completed Value
+                        Total Earnings
                       </span>
                       <Link
                         to="/provider/jobs"
@@ -335,11 +701,11 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                         <ArrowUpRightIcon />
                       </Link>
                     </div>
-                    <div className="fw-bold mb-2 text-white text-nowrap" style={{ fontSize: 'clamp(1.3rem, 2vw, 1.8rem)', lineHeight: 1.15 }}>
-                      {formatPkr(grossEarnings)}
+                    <div className="fw-bold mb-2 text-white text-nowrap" style={{ fontSize: 'clamp(1.25rem, 1.9vw, 1.7rem)', lineHeight: 1.15 }}>
+                      {formatPkr(totalEarnings)}
                     </div>
-                    <div className="small" style={{ color: 'rgba(255,255,255,0.82)', fontSize: '0.75rem' }}>
-                      gross agreed offers
+                    <div className="small" style={{ color: 'rgba(255,255,255,0.86)', fontSize: '0.73rem', lineHeight: 1.35 }}>
+                      Jobs: {formatPkr(completedJobValue)} &middot; Inspections: {formatPkr(completedInspValue)}
                     </div>
                   </div>
                 </div>
@@ -361,7 +727,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                       {totalJobsCount}
                     </div>
                     <div className="small text-muted" style={{ fontSize: '0.75rem' }}>
-                      {activeCount} active right now
+                      {completedCount} completed &middot; {activeCount} active
                     </div>
                   </div>
                 </div>
@@ -369,21 +735,21 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                 <div className="col-6 col-lg-3">
                   <div className="av-card p-4 h-100 d-flex flex-column justify-content-between">
                     <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
-                      <span className="small fw-semibold text-dark">Completed</span>
+                      <span className="small fw-semibold text-dark">Inspections</span>
                       <Link
                         to="/provider/jobs"
                         className="av-kpi-arrow border text-dark text-decoration-none"
                         style={{ borderColor: 'var(--av-border)' }}
-                        aria-label="View completed jobs"
+                        aria-label="View inspections"
                       >
                         <ArrowUpRightIcon />
                       </Link>
                     </div>
                     <div className="h2 fw-bold mb-2" style={{ color: 'var(--av-aubergine)' }}>
-                      {completedCount}
+                      {totalInspectionsCount}
                     </div>
                     <div className="small text-muted" style={{ fontSize: '0.75rem' }}>
-                      finished services
+                      {completedInspCount} completed &middot; {activeInspCount} active
                     </div>
                   </div>
                 </div>
@@ -486,14 +852,46 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                                   {r.status}
                                 </span>
                               </div>
-                              {r.status === 'Open' && (
+                              {r.status === 'Open' && !r.activeInspectionId && !r.completedInspectionId && !r.activeOfferId && (
+                                <div className="d-flex flex-wrap gap-3 mt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openProposeInspection(r)}
+                                    className="btn btn-link p-0 small fw-semibold text-decoration-none"
+                                    style={{ color: 'var(--av-aubergine)', fontSize: '0.76rem' }}
+                                  >
+                                    Propose Inspection &rarr;
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInspReqId(null);
+                                      setFinalOfferInsp(null);
+                                      setOfferReqId(rid);
+                                    }}
+                                    className="btn btn-link p-0 small fw-semibold text-decoration-none"
+                                    style={{ color: 'var(--av-dark)', fontSize: '0.76rem' }}
+                                  >
+                                    Send Job Offer &rarr;
+                                  </button>
+                                </div>
+                              )}
+                              {r.activeInspectionId && (
+                                <div className="small text-muted mt-1" style={{ fontSize: '0.74rem' }}>
+                                  Inspection #{r.activeInspectionId} ({r.activeInspectionStatus})
+                                </div>
+                              )}
+                              {r.completedInspectionId && !r.activeOfferId && (
                                 <button
                                   type="button"
-                                  onClick={() => setOfferReqId(rid)}
+                                  onClick={() => {
+                                    const inspObj = inspections.find((si) => si.inspectionId === r.completedInspectionId);
+                                    if (inspObj) openFinalOfferForm(inspObj);
+                                  }}
                                   className="btn btn-link p-0 small fw-semibold text-decoration-none mt-1"
                                   style={{ color: 'var(--av-aubergine)', fontSize: '0.76rem' }}
                                 >
-                                  Send offer &rarr;
+                                  Send Final Job Offer &rarr;
                                 </button>
                               )}
                             </div>
@@ -579,15 +977,50 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                             </div>
                             <span className="av-tag av-tag-amber">{r.status}</span>
                           </div>
-                          <div className="d-flex flex-wrap gap-2 mt-2">
-                            {r.status === 'Open' && (
-                              <button
-                                type="button"
-                                onClick={() => setOfferReqId(rid)}
-                                className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                              >
-                                Send offer
-                              </button>
+                          <div className="d-flex flex-wrap gap-2 mt-2 align-items-center">
+                            {r.status === 'Open' && !r.activeInspectionId && !r.completedInspectionId && !r.activeOfferId && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openProposeInspection(r)}
+                                  className="av-btn av-btn-outline av-btn-press btn-sm"
+                                >
+                                  Propose Inspection
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInspReqId(null);
+                                    setFinalOfferInsp(null);
+                                    setOfferReqId(rid);
+                                  }}
+                                  className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                                >
+                                  Send Job Offer
+                                </button>
+                              </>
+                            )}
+                            {r.activeInspectionId && (
+                              <span className={`av-tag ${inspectionStatusTagClass(r.activeInspectionStatus)}`}>
+                                Inspection #{r.activeInspectionId} &middot; {r.activeInspectionStatus}
+                              </span>
+                            )}
+                            {r.completedInspectionId && !r.activeOfferId && (
+                              <>
+                                <span className="av-tag av-tag-success">
+                                  Inspection #{r.completedInspectionId} Completed
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const inspObj = inspections.find((si) => si.inspectionId === r.completedInspectionId);
+                                    if (inspObj) openFinalOfferForm(inspObj);
+                                  }}
+                                  className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                                >
+                                  Send Final Job Offer
+                                </button>
+                              </>
                             )}
                             {(r.status === 'Negotiating' || r.activeOfferId) && (
                               <button
@@ -600,7 +1033,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                             )}
                             {r.conversationId && r.conversationStatus !== 'Cleared' && (
                               <Link
-                                to={`/messages/${r.conversationId}`}
+                                to={`/provider/messages/${r.conversationId}`}
                                 className="av-btn av-btn-outline btn-sm"
                               >
                                 Message customer
@@ -617,6 +1050,216 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                 )}
               </div>
             </>
+          )}
+
+          {inspReqId && (
+            <div className="av-card p-4 mb-4 border" style={{ borderColor: 'var(--av-aubergine)' }}>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <h2 className="h6 fw-bold mb-0">Propose paid inspection for Request #{inspReqId}</h2>
+                <span className="av-tag av-tag-amber" style={{ fontSize: '0.72rem' }}>
+                  Paid inspection visit — not the final service quotation
+                </span>
+              </div>
+              <p className="small text-muted mb-3">
+                Once the customer accepts and you complete the inspection, you can send a linked Final Job Offer with an optional fee credit.
+              </p>
+              <form onSubmit={handleProposeInspection} className="row g-3 align-items-end">
+                <div className="col-6 col-md-3">
+                  <label htmlFor="insp-fee" className="form-label small fw-semibold">Inspection fee (PKR)</label>
+                  <input
+                    id="insp-fee"
+                    type="number"
+                    required
+                    min="1"
+                    step="any"
+                    className="av-input av-input-rounded"
+                    value={inspFee}
+                    onChange={(e) => setInspFee(e.target.value)}
+                    placeholder="e.g. 1000"
+                  />
+                </div>
+                <div className="col-6 col-md-3">
+                  <label htmlFor="insp-date" className="form-label small fw-semibold">Visit date (PKT)</label>
+                  <input
+                    id="insp-date"
+                    type="date"
+                    required
+                    className="av-input av-input-rounded"
+                    value={inspDate}
+                    onChange={(e) => setInspDate(e.target.value)}
+                  />
+                </div>
+                <div className="col-6 col-md-3">
+                  <label htmlFor="insp-start" className="form-label small fw-semibold">Start time</label>
+                  <input
+                    id="insp-start"
+                    type="time"
+                    required
+                    className="av-input av-input-rounded"
+                    value={inspStartTime}
+                    onChange={(e) => setInspStartTime(e.target.value)}
+                  />
+                </div>
+                <div className="col-6 col-md-3">
+                  <label htmlFor="insp-end" className="form-label small fw-semibold">End time</label>
+                  <input
+                    id="insp-end"
+                    type="time"
+                    required
+                    className="av-input av-input-rounded"
+                    value={inspEndTime}
+                    onChange={(e) => setInspEndTime(e.target.value)}
+                  />
+                </div>
+                <div className="col-12 col-md-8">
+                  <label htmlFor="insp-scope" className="form-label small fw-semibold">Inspection scope</label>
+                  <input
+                    id="insp-scope"
+                    type="text"
+                    required
+                    maxLength={1000}
+                    className="av-input av-input-rounded"
+                    placeholder="Diagnose issue on-site and prepare an accurate quotation..."
+                    value={inspScope}
+                    onChange={(e) => setInspScope(e.target.value)}
+                  />
+                </div>
+                <div className="col-12 col-md-4 d-flex gap-2">
+                  <button type="submit" disabled={inspSubmitting} className="av-btn av-btn-aubergine av-btn-press btn-sm">
+                    {inspSubmitting ? 'Sending...' : 'Send inspection proposal'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInspReqId(null)}
+                    className="av-btn av-btn-ghost btn-sm"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {finalOfferInsp && (
+            <div className="av-card p-4 mb-4 border" style={{ borderColor: 'var(--av-aubergine)' }}>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <h2 className="h6 fw-bold mb-0">
+                  Send Final Job Offer &middot; After Inspection #{finalOfferInsp.inspectionId} (Request #{finalOfferInsp.requestId})
+                </h2>
+                <span className="av-tag av-tag-success" style={{ fontSize: '0.72rem' }}>
+                  Inspection fee paid: {formatPkr(finalOfferInsp.feeAmount)}
+                </span>
+              </div>
+              <form onSubmit={handleSendFinalOffer} className="row g-3 align-items-end">
+                <div className="col-6 col-md-3">
+                  <label htmlFor="final-orig-price" className="form-label small fw-semibold">Original service price (PKR)</label>
+                  <input
+                    id="final-orig-price"
+                    type="number"
+                    required
+                    min="1"
+                    step="any"
+                    className="av-input av-input-rounded"
+                    placeholder="e.g. 5000"
+                    value={finalOriginalPrice}
+                    onChange={(e) => setFinalOriginalPrice(e.target.value)}
+                  />
+                </div>
+                <div className="col-6 col-md-3">
+                  <label htmlFor="final-date" className="form-label small fw-semibold">Job date (PKT)</label>
+                  <input
+                    id="final-date"
+                    type="date"
+                    required
+                    className="av-input av-input-rounded"
+                    value={finalDate}
+                    onChange={(e) => setFinalDate(e.target.value)}
+                  />
+                </div>
+                <div className="col-6 col-md-3">
+                  <label htmlFor="final-start" className="form-label small fw-semibold">Start time</label>
+                  <input
+                    id="final-start"
+                    type="time"
+                    required
+                    className="av-input av-input-rounded"
+                    value={finalStartTime}
+                    onChange={(e) => setFinalStartTime(e.target.value)}
+                  />
+                </div>
+                <div className="col-6 col-md-3">
+                  <label htmlFor="final-end" className="form-label small fw-semibold">End time</label>
+                  <input
+                    id="final-end"
+                    type="time"
+                    required
+                    className="av-input av-input-rounded"
+                    value={finalEndTime}
+                    onChange={(e) => setFinalEndTime(e.target.value)}
+                  />
+                </div>
+                <div className="col-12">
+                  <label htmlFor="final-scope" className="form-label small fw-semibold">Final job scope</label>
+                  <input
+                    id="final-scope"
+                    type="text"
+                    required
+                    maxLength={1000}
+                    className="av-input av-input-rounded"
+                    value={finalScope}
+                    onChange={(e) => setFinalScope(e.target.value)}
+                  />
+                </div>
+                <div className="col-12">
+                  <div className="form-check">
+                    <input
+                      id="credit-insp-fee"
+                      type="checkbox"
+                      className="form-check-input"
+                      checked={finalCreditFee}
+                      onChange={(e) => setFinalCreditFee(e.target.checked)}
+                    />
+                    <label htmlFor="credit-insp-fee" className="form-check-label small fw-semibold">
+                      Credit inspection fee toward final job price
+                    </label>
+                  </div>
+                </div>
+                <div className="col-12 col-md-8">
+                  <div className="p-3 rounded-3 border small" style={{ borderColor: 'var(--av-border)', backgroundColor: 'var(--av-cream-alt)' }}>
+                    <div className="d-flex justify-content-between mb-1">
+                      <span className="text-muted">Original service price</span>
+                      <span className="fw-semibold">{formatPkr(finalOrigNum)}</span>
+                    </div>
+                    <div className="d-flex justify-content-between mb-1">
+                      <span className="text-muted">Inspection fee paid</span>
+                      <span>{formatPkr(finalFeePaidNum)}</span>
+                    </div>
+                    <div className="d-flex justify-content-between mb-1">
+                      <span className="text-muted">Credit applied</span>
+                      <span className={finalCreditFee ? 'text-success fw-semibold' : ''}>
+                        {finalCreditFee ? `- ${formatPkr(finalCreditNum)}` : formatPkr(0)}
+                      </span>
+                    </div>
+                    <div className="d-flex justify-content-between pt-1 border-top fw-bold">
+                      <span>Final amount payable (job offer)</span>
+                      <span style={{ color: 'var(--av-aubergine)' }}>{formatPkr(finalPayableNum)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="col-12 col-md-4 d-flex gap-2 align-items-end">
+                  <button type="submit" disabled={finalSubmitting} className="av-btn av-btn-coral av-btn-press btn-sm">
+                    {finalSubmitting ? 'Sending...' : 'Send Final Job Offer'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFinalOfferInsp(null)}
+                    className="av-btn av-btn-ghost btn-sm"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
           {offerReqId && (
@@ -682,9 +1325,19 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                     <div key={oid} className="p-3 rounded-3 border" style={{ borderColor: 'var(--av-border)' }}>
                       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div>
-                          <div className="fw-bold small">
-                            {formatPkr(o.priceAmount)} · {o.offeredByName || (isMine ? 'You' : 'Customer')}
+                          <div className="fw-bold small d-flex flex-wrap align-items-center gap-2">
+                            <span>{formatPkr(o.priceAmount)} · {o.offeredByName || (isMine ? 'You' : 'Customer')}</span>
+                            {o.sourceInspectionId != null && (
+                              <span className="av-tag av-tag-aubergine" style={{ fontSize: '0.68rem' }}>
+                                Final Job Offer · After Inspection #{o.sourceInspectionId}
+                              </span>
+                            )}
                           </div>
+                          {o.creditInspectionFee && (
+                            <div className="small text-success mt-1" style={{ fontSize: '0.74rem' }}>
+                              Original: {formatPkr(o.originalServicePrice ?? (Number(o.priceAmount) + Number(o.inspectionCreditAmount || 0)))} &middot; Credit: -{formatPkr(o.inspectionCreditAmount)} &middot; Payable: {formatPkr(o.priceAmount)}
+                            </div>
+                          )}
                           <div className="small text-muted">
                             {formatDateTimePkt(o.proposedStartUtc)} · {o.scopeDescription}
                           </div>
@@ -781,6 +1434,8 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
             </div>
           )}
 
+          {renderInspectionsSection()}
+
           <div className="row g-3">
             <div className={initialTab === 'overview' ? 'col-lg-8' : 'col-12'}>
               <div className="av-card p-4 h-100">
@@ -848,7 +1503,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                             </span>
                             {j.conversationId && j.conversationStatus !== 'Cleared' && (
                               <Link
-                                to={`/messages/${j.conversationId}`}
+                                to={`/provider/messages/${j.conversationId}`}
                                 className="av-btn av-btn-outline py-1 px-2"
                                 style={{ fontSize: '0.78rem' }}
                               >

@@ -65,9 +65,9 @@ public sealed class SqlOtpStore : IOtpStore
             ORDER BY issued_at_utc DESC;
             """, new { Email = normalizedEmail, Purpose = purpose.ToString() }, tx, cancellationToken: ct));
 
-        if (existing is not null && existing.ExpiresAtUtc > now)
+        if (existing is not null && ToUtcOffset(existing.ExpiresAtUtc) > now)
         {
-            var elapsed = (now - existing.IssuedAtUtc).TotalSeconds;
+            var elapsed = (now - ToUtcOffset(existing.IssuedAtUtc)).TotalSeconds;
             if (elapsed < _cooldownSeconds)
             {
                 await tx.CommitAsync(ct);
@@ -134,7 +134,7 @@ public sealed class SqlOtpStore : IOtpStore
             return new OtpVerifyOutcome(false, "otp_invalid_or_expired", "Verification code is invalid or expired.");
         }
 
-        if (record.ExpiresAtUtc <= now)
+        if (ToUtcOffset(record.ExpiresAtUtc) <= now)
         {
             await conn.ExecuteAsync(new CommandDefinition("UPDATE dbo.AuthOtpCodes SET is_consumed=1 WHERE otp_id=@Id;",
                 new { record.OtpId }, tx, cancellationToken: ct));
@@ -180,6 +180,30 @@ public sealed class SqlOtpStore : IOtpStore
         return new OtpVerifyOutcome(true);
     }
 
+    public async Task<int> PurgeExpiredAndConsumedAsync(CancellationToken ct = default)
+    {
+        const int batchSize = 500;
+        const int maxBatches = 20;
+        int totalDeleted = 0;
+
+        await using var conn = _connectionFactory.Create();
+        await conn.OpenAsync(ct);
+
+        for (int batch = 0; batch < maxBatches; batch++)
+        {
+            int deleted = await conn.ExecuteAsync(new CommandDefinition("""
+                DELETE TOP (@BatchSize)
+                FROM dbo.AuthOtpCodes
+                WHERE is_consumed = 1 OR expires_at_utc < SYSUTCDATETIME();
+                """, new { BatchSize = batchSize }, cancellationToken: ct));
+            totalDeleted += deleted;
+            if (deleted < batchSize)
+                break;
+        }
+
+        return totalDeleted;
+    }
+
     private byte[] ComputeHash(int userId, string normalizedEmail, OtpPurpose purpose, byte[] salt, string code)
     {
         var payload = System.Text.Encoding.UTF8.GetBytes($"{(int)purpose}|{userId}|{normalizedEmail}|{code}");
@@ -188,6 +212,9 @@ public sealed class SqlOtpStore : IOtpStore
         payload.CopyTo(combined, salt.Length);
         return HMACSHA256.HashData(_pepper, combined);
     }
+
+    private static DateTimeOffset ToUtcOffset(DateTime value) =>
+        new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
 
     private sealed class OtpRow
     {
@@ -199,7 +226,48 @@ public sealed class SqlOtpStore : IOtpStore
         public string HashBase64 { get; init; } = "";
         public int FailedAttempts { get; init; }
         public bool IsConsumed { get; init; }
-        public DateTimeOffset IssuedAtUtc { get; init; }
-        public DateTimeOffset ExpiresAtUtc { get; init; }
+        public DateTime IssuedAtUtc { get; init; }
+        public DateTime ExpiresAtUtc { get; init; }
     }
 }
+
+public sealed class OtpCleanupHostedService(
+    SqlOtpStore sqlOtpStore,
+    ILogger<OtpCleanupHostedService> logger) : BackgroundService
+{
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(30);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+            await RunCleanupPassAsync(stoppingToken);
+
+            using var timer = new PeriodicTimer(Interval);
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                await RunCleanupPassAsync(stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task RunCleanupPassAsync(CancellationToken ct)
+    {
+        try
+        {
+            int removed = await sqlOtpStore.PurgeExpiredAndConsumedAsync(ct);
+            if (removed > 0)
+                logger.LogInformation("Purged {Count} expired or consumed OTP records.", removed);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Periodic OTP cleanup pass failed.");
+        }
+    }
+}
+
+// Defines in-memory and SQL Server OTP persistence plus periodic cleanup of expired and consumed records.

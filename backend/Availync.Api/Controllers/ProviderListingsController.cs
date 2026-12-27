@@ -10,7 +10,7 @@ namespace Availync.Api.Controllers;
 
 [ApiController]
 [Route("api/provider/listings")]
-[Authorize(Policy = AuthPolicies.VerifiedActiveUser)]
+[Authorize(Policy = AuthPolicies.ProviderOnboarding)]
 public sealed class ProviderListingsController(
     ICurrentUser currentUser,
     IProviderListingRepository repository,
@@ -227,3 +227,5 @@ public sealed class ProviderListingsController(
             request.SkillIds);
     }
 }
+
+// Exposes CRUD endpoints for provider service listings under onboarding authorization and search-index refreshes.

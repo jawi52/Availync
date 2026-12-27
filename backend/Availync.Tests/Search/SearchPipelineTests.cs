@@ -288,4 +288,58 @@ public class SearchPipelineTests
         Assert.Throws<ArgumentNullException>(() => new SearchPipeline(null!, new RankingEngine()));
         Assert.Throws<ArgumentNullException>(() => new SearchPipeline(fake, null!));
     }
+
+    [Fact]
+    public void MinRating_UsesRawRating_ExcludesUnratedProviderWithHigherBayesianPrior()
+    {
+        var unrated = P(1, rating: 0.0, reviews: 0, jobs: 0);
+        var rated = P(2, rating: 4.6, reviews: 10, jobs: 10);
+        var snapshot = BuildSnapshot(unrated, rated);
+        var pipeline = new SearchPipeline(new FakeAvailability(), new RankingEngine());
+
+        var query = Query();
+        query.MinRating = 3.5;
+
+        var outcome = pipeline.Search(snapshot, query);
+
+        Assert.Equal(new[] { 2 }, HitIds(outcome));
+    }
+
+    [Fact]
+    public void AvailabilityTolerance_RanksExactMatchesStrictlyAheadOfHigherRatedNearMiss()
+    {
+        // Monday 09:00-17:00 PKT = 04:00-12:00 UTC
+        var exact = P(1, rating: 3.5, reviews: 5, jobs: 2);
+        exact.WeeklyRules.Add(new WeeklyAvailabilityRule(1, 9 * 60, 17 * 60));
+
+        var nearMiss = P(2, rating: 5.0, reviews: 50, jobs: 50);
+        nearMiss.WeeklyRules.Add(new WeeklyAvailabilityRule(1, 9 * 60, 17 * 60));
+        // Booked 05:00-05:30 UTC -> available 30 min after 05:00-06:00 request
+        nearMiss.BookedJobs.Add(new TimeInterval(
+            new DateTime(2026, 1, 5, 5, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 1, 5, 5, 30, 0, DateTimeKind.Utc)));
+
+        var snapshot = BuildSnapshot(exact, nearMiss);
+        var pipeline = new SearchPipeline(new Availync.Engine.Availability.AvailabilityChecker(), new RankingEngine());
+
+        var queryZeroTol = Query();
+        queryZeroTol.RequestedStartUtc = new DateTime(2026, 1, 5, 5, 0, 0, DateTimeKind.Utc);
+        queryZeroTol.RequestedEndUtc = new DateTime(2026, 1, 5, 6, 0, 0, DateTimeKind.Utc);
+        queryZeroTol.AvailabilityToleranceMinutes = 0;
+
+        var strictOutcome = pipeline.Search(snapshot, queryZeroTol);
+        Assert.Equal(new[] { 1 }, HitIds(strictOutcome));
+
+        var queryWithTol = Query();
+        queryWithTol.RequestedStartUtc = new DateTime(2026, 1, 5, 5, 0, 0, DateTimeKind.Utc);
+        queryWithTol.RequestedEndUtc = new DateTime(2026, 1, 5, 6, 0, 0, DateTimeKind.Utc);
+        queryWithTol.AvailabilityToleranceMinutes = 60;
+
+        var tolOutcome = pipeline.Search(snapshot, queryWithTol);
+        Assert.Equal(new[] { 1, 2 }, HitIds(tolOutcome)); // exact ALWAYS first
+        Assert.False(tolOutcome.Hits[0].IsNearMissAvailability);
+        Assert.True(tolOutcome.Hits[1].IsNearMissAvailability);
+        Assert.Equal(30, tolOutcome.Hits[1].AvailabilityOffsetMinutes);
+        Assert.Equal("Available 30 min after requested time", tolOutcome.Hits[1].AvailabilityNote);
+    }
 }

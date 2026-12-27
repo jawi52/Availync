@@ -85,6 +85,39 @@ public class NotificationsAndMessagingSecurityAndUnitTests
         Assert.IsType<NotFoundObjectResult>(await controller.Delete(999));
     }
 
+    [Fact]
+    public async Task NotificationsController_ClearAll_SupportsEmptyAndRoleScopedClears_AndRejectsInvalidRole()
+    {
+        var repo = new RecordingNotificationRepo { DeleteAllReturnValue = 0 };
+        var controller = new NotificationsController(repo, new StubCurrentUser(55));
+
+        var emptyRes = Assert.IsType<OkObjectResult>(await controller.ClearAll(null));
+        Assert.Contains("0", emptyRes.Value?.ToString() ?? string.Empty);
+        Assert.Null(repo.LastDeleteAllRole);
+
+        repo.DeleteAllReturnValue = 3;
+        var custRes = Assert.IsType<OkObjectResult>(await controller.ClearAll("customer"));
+        Assert.Contains("3", custRes.Value?.ToString() ?? string.Empty);
+        Assert.Equal("customer", repo.LastDeleteAllRole);
+
+        var provRes = Assert.IsType<OkObjectResult>(await controller.ClearAll("provider"));
+        Assert.Contains("3", provRes.Value?.ToString() ?? string.Empty);
+        Assert.Equal("provider", repo.LastDeleteAllRole);
+
+        Assert.IsType<BadRequestObjectResult>(await controller.ClearAll("admin"));
+    }
+
+    [Fact]
+    public async Task NotificationsController_PropagatesDatabaseExceptions_OnDeleteAndClearAll()
+    {
+        var controller = new NotificationsController(
+            new ThrowingNotificationRepo(),
+            new StubCurrentUser(55));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.Delete(1));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ClearAll(null));
+    }
+
     private sealed class StubCurrentUser(int userId) : ICurrentUser
     {
         public int? UserId => userId;
@@ -99,12 +132,12 @@ public class NotificationsAndMessagingSecurityAndUnitTests
         public Task<int> EnsureConversationInTransactionAsync(Microsoft.Data.SqlClient.SqlConnection c, Microsoft.Data.SqlClient.SqlTransaction t, int r, int cu, int pu, CancellationToken ct = default) => Task.FromResult(1);
         public Task LinkConversationToJobInTransactionAsync(Microsoft.Data.SqlClient.SqlConnection c, Microsoft.Data.SqlClient.SqlTransaction t, int r, int j, int cu, int pu, CancellationToken ct = default) => Task.CompletedTask;
         public Task<ClearedConversationInfo?> ClearConversationForCompletedJobInTransactionAsync(Microsoft.Data.SqlClient.SqlConnection c, Microsoft.Data.SqlClient.SqlTransaction t, int j, int r, CancellationToken ct = default) => Task.FromResult<ClearedConversationInfo?>(null);
-        public Task<PagedResult<ConversationDto>> GetConversationsAsync(int userId, int page = 1, int pageSize = 20, CancellationToken ct = default) => Task.FromResult(new PagedResult<ConversationDto>(Array.Empty<ConversationDto>(), 0, 1, 20));
+        public Task<PagedResult<ConversationDto>> GetConversationsAsync(int userId, int page = 1, int pageSize = 20, string? role = null, CancellationToken ct = default) => Task.FromResult(new PagedResult<ConversationDto>(Array.Empty<ConversationDto>(), 0, 1, 20));
         public Task<ConversationDto?> GetConversationByIdAsync(int conversationId, int userId, CancellationToken ct = default) => Task.FromResult<ConversationDto?>(null);
         public Task<PagedResult<MessageDto>> GetMessagesAsync(int conversationId, int userId, int page = 1, int pageSize = 50, CancellationToken ct = default) => throw new ConversationClearedException("Cleared");
         public Task<SendMessageResult> SendMessageAsync(int conversationId, int senderUserId, string content, CancellationToken ct = default) => throw new ConversationClearedException("Cleared");
         public Task<MarkReadResult> MarkConversationReadAsync(int conversationId, int userId, CancellationToken ct = default) => throw new ConversationClearedException("Cleared");
-        public Task<int> GetTotalUnreadMessageCountAsync(int userId, CancellationToken ct = default) => Task.FromResult(0);
+        public Task<int> GetTotalUnreadMessageCountAsync(int userId, string? role = null, CancellationToken ct = default) => Task.FromResult(0);
         public Task<bool> IsParticipantAsync(int conversationId, int userId, CancellationToken ct = default) => Task.FromResult(true);
         public Task<ConversationReportResult> ReportConversationAsync(int conversationId, int reportingUserId, string reason, CancellationToken ct = default) => throw new NotImplementedException();
     }
@@ -115,16 +148,61 @@ public class NotificationsAndMessagingSecurityAndUnitTests
         public Task<int?> CreateAsync(CreateNotificationCommand cmd, CancellationToken ct = default) => Task.FromResult<int?>(null);
         public Task<IReadOnlyList<int>> GetAdminUserIdsAsync(Microsoft.Data.SqlClient.SqlConnection c, Microsoft.Data.SqlClient.SqlTransaction? t = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<int>>(Array.Empty<int>());
         public Task<IReadOnlyList<int>> GetAdminUserIdsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<int>>(Array.Empty<int>());
-        public Task<PagedResult<NotificationDto>> GetNotificationsAsync(int userId, bool? unreadOnly = null, string? eventType = null, int page = 1, int pageSize = 20, CancellationToken ct = default) => Task.FromResult(new PagedResult<NotificationDto>(Array.Empty<NotificationDto>(), 0, 1, 20));
-        public Task<int> GetUnreadCountAsync(int userId, CancellationToken ct = default) => Task.FromResult(0);
+        public Task<PagedResult<NotificationDto>> GetNotificationsAsync(int userId, bool? unreadOnly = null, string? eventType = null, int page = 1, int pageSize = 20, string? role = null, CancellationToken ct = default) => Task.FromResult(new PagedResult<NotificationDto>(Array.Empty<NotificationDto>(), 0, 1, 20));
+        public Task<int> GetUnreadCountAsync(int userId, string? role = null, CancellationToken ct = default) => Task.FromResult(0);
         public Task<bool> MarkAsReadAsync(int notificationId, int userId, CancellationToken ct = default) => Task.FromResult(false);
-        public Task<int> MarkAllAsReadAsync(int userId, CancellationToken ct = default) => Task.FromResult(0);
+        public Task<int> MarkAllAsReadAsync(int userId, string? role = null, CancellationToken ct = default) => Task.FromResult(0);
         public Task<bool> DeleteAsync(int notificationId, int userId, CancellationToken ct = default) => Task.FromResult(false);
+        public Task<int> DeleteAllAsync(int userId, string? role = null, CancellationToken ct = default) => Task.FromResult(0);
         public Task<NotificationPreferencesDto> GetPreferencesAsync(int userId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<NotificationPreferencesDto> UpdatePreferencesAsync(int userId, UpdateNotificationPreferencesCommand command, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<OutboxDispatchItem>> ClaimPendingOutboxBatchAsync(int batchSize = 50, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<OutboxDispatchItem>>(Array.Empty<OutboxDispatchItem>());
         public Task MarkOutboxDeliveredAsync(long outboxId, CancellationToken ct = default) => Task.CompletedTask;
         public Task MarkOutboxRetryOrFailedAsync(long outboxId, int currentRetryCount, int maxRetries, string error, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class RecordingNotificationRepo : INotificationRepository
+    {
+        public string? LastDeleteAllRole { get; private set; }
+        public int DeleteAllReturnValue { get; set; }
+        public Task<int?> CreateInTransactionAsync(Microsoft.Data.SqlClient.SqlConnection c, Microsoft.Data.SqlClient.SqlTransaction t, CreateNotificationCommand cmd, CancellationToken ct = default) => Task.FromResult<int?>(null);
+        public Task<int?> CreateAsync(CreateNotificationCommand cmd, CancellationToken ct = default) => Task.FromResult<int?>(null);
+        public Task<IReadOnlyList<int>> GetAdminUserIdsAsync(Microsoft.Data.SqlClient.SqlConnection c, Microsoft.Data.SqlClient.SqlTransaction? t = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<int>>(Array.Empty<int>());
+        public Task<IReadOnlyList<int>> GetAdminUserIdsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<int>>(Array.Empty<int>());
+        public Task<PagedResult<NotificationDto>> GetNotificationsAsync(int userId, bool? unreadOnly = null, string? eventType = null, int page = 1, int pageSize = 20, string? role = null, CancellationToken ct = default) => Task.FromResult(new PagedResult<NotificationDto>(Array.Empty<NotificationDto>(), 0, 1, 20));
+        public Task<int> GetUnreadCountAsync(int userId, string? role = null, CancellationToken ct = default) => Task.FromResult(0);
+        public Task<bool> MarkAsReadAsync(int notificationId, int userId, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<int> MarkAllAsReadAsync(int userId, string? role = null, CancellationToken ct = default) => Task.FromResult(0);
+        public Task<bool> DeleteAsync(int notificationId, int userId, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<int> DeleteAllAsync(int userId, string? role = null, CancellationToken ct = default)
+        {
+            LastDeleteAllRole = role;
+            return Task.FromResult(DeleteAllReturnValue);
+        }
+        public Task<NotificationPreferencesDto> GetPreferencesAsync(int userId, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<NotificationPreferencesDto> UpdatePreferencesAsync(int userId, UpdateNotificationPreferencesCommand command, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<OutboxDispatchItem>> ClaimPendingOutboxBatchAsync(int batchSize = 50, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<OutboxDispatchItem>>(Array.Empty<OutboxDispatchItem>());
+        public Task MarkOutboxDeliveredAsync(long outboxId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task MarkOutboxRetryOrFailedAsync(long outboxId, int currentRetryCount, int maxRetries, string error, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class ThrowingNotificationRepo : INotificationRepository
+    {
+        public Task<int?> CreateInTransactionAsync(Microsoft.Data.SqlClient.SqlConnection c, Microsoft.Data.SqlClient.SqlTransaction t, CreateNotificationCommand cmd, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<int?> CreateAsync(CreateNotificationCommand cmd, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<IReadOnlyList<int>> GetAdminUserIdsAsync(Microsoft.Data.SqlClient.SqlConnection c, Microsoft.Data.SqlClient.SqlTransaction? t = null, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<IReadOnlyList<int>> GetAdminUserIdsAsync(CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<PagedResult<NotificationDto>> GetNotificationsAsync(int userId, bool? unreadOnly = null, string? eventType = null, int page = 1, int pageSize = 20, string? role = null, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<int> GetUnreadCountAsync(int userId, string? role = null, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<bool> MarkAsReadAsync(int notificationId, int userId, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<int> MarkAllAsReadAsync(int userId, string? role = null, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<bool> DeleteAsync(int notificationId, int userId, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<int> DeleteAllAsync(int userId, string? role = null, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<NotificationPreferencesDto> GetPreferencesAsync(int userId, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<NotificationPreferencesDto> UpdatePreferencesAsync(int userId, UpdateNotificationPreferencesCommand command, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task<IReadOnlyList<OutboxDispatchItem>> ClaimPendingOutboxBatchAsync(int batchSize = 50, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task MarkOutboxDeliveredAsync(long outboxId, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
+        public Task MarkOutboxRetryOrFailedAsync(long outboxId, int currentRetryCount, int maxRetries, string error, CancellationToken ct = default) => throw new InvalidOperationException("DB error");
     }
 
     private sealed class NoOpHubContext<THub> : IHubContext<THub> where THub : Hub

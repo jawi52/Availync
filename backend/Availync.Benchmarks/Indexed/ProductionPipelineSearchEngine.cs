@@ -1,6 +1,6 @@
-using Availync.Benchmarks.Baseline;
 using Availync.Core.Contracts;
 using Availync.Core.Models;
+using Availync.Engine.Availability;
 using Availync.Engine.Indexing;
 using Availync.Engine.Ranking;
 using Availync.Engine.Search;
@@ -13,13 +13,14 @@ public sealed class ProductionPipelineSearchEngine : IRankingEngine
     private readonly SearchPipeline _pipeline;
     private SearchSnapshot? _snapshot;
     private readonly ProviderServiceIndex _serviceIndex = new();
-    private readonly UniformSpatialGrid _spatialGrid = new();
+    private readonly UniformSpatialGrid _spatialGrid;
     private readonly Dictionary<int, Provider> _providers = new();
 
-    public ProductionPipelineSearchEngine()
+    public ProductionPipelineSearchEngine(double cellSizeDegrees = UniformSpatialGrid.DefaultCellSizeDegrees)
     {
+        _spatialGrid = new UniformSpatialGrid(cellSizeDegrees);
         _pipeline = new SearchPipeline(
-            new PipelineBenchmarkAvailabilityChecker(),
+            new AvailabilityChecker(),
             new RankingEngine(),
             new SearchPipelineOptions { ComputeIndependentCounts = false });
     }
@@ -53,13 +54,5 @@ public sealed class ProductionPipelineSearchEngine : IRankingEngine
 
         var outcome = _pipeline.Search(_snapshot, query);
         return outcome.ToSearchResponse();
-    }
-
-    private sealed class PipelineBenchmarkAvailabilityChecker : IAvailabilityChecker
-    {
-        public bool IsAvailable(Provider provider, DateTime requestedStartUtc, DateTime requestedEndUtc)
-        {
-            return NaiveBaselineSearch.IsProviderAvailable(provider, requestedStartUtc, requestedEndUtc);
-        }
     }
 }

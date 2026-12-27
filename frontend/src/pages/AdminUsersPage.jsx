@@ -6,6 +6,9 @@ import { adminApi } from '../services/adminApi.js';
 export default function AdminUsersPage() {
   const { user: currentUser } = useAuth();
   const [users, setUsers] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -13,25 +16,26 @@ export default function AdminUsersPage() {
   const [pendingConfirm, setPendingConfirm] = useState(null);
   const [busyId, setBusyId] = useState(null);
 
-  const loadUsers = useCallback(async (q = search) => {
+  const loadUsers = useCallback(async (q = search, targetPage = page) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await adminApi.getUsers({ page: 1, pageSize: 50, search: q.trim() });
+      const res = await adminApi.getUsers({ page: targetPage, pageSize, search: q.trim() });
       setUsers(res?.items || []);
+      setTotalCount(res?.totalCount ?? (res?.items?.length || 0));
     } catch (err) {
       setError(err);
     } finally {
       setLoading(false);
     }
-  }, [search]);
+  }, [search, page]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      loadUsers(search);
+      loadUsers(search, page);
     }, 220);
     return () => clearTimeout(timer);
-  }, [search, loadUsers]);
+  }, [search, page, loadUsers]);
 
   const executeConfirmedAction = async () => {
     if (!pendingConfirm) return;
@@ -49,7 +53,7 @@ export default function AdminUsersPage() {
         setSuccessMsg(`${assign ? 'Assigned' : 'Removed'} ${role} role for user #${target.id}.`);
       }
       setPendingConfirm(null);
-      await loadUsers(search);
+      await loadUsers(search, page);
     } catch (err) {
       setError(err);
     } finally {
@@ -64,7 +68,7 @@ export default function AdminUsersPage() {
         <p className="text-muted small mb-0">Activate, deactivate, or manage user roles (all actions are audited).</p>
       </div>
 
-      <ErrorBanner error={error} onRetry={() => loadUsers(search)} />
+      <ErrorBanner error={error} onRetry={() => loadUsers(search, page)} />
       {successMsg && (
         <div className="alert alert-success py-2 small" role="status">
           {successMsg}
@@ -106,7 +110,10 @@ export default function AdminUsersPage() {
             className="av-input av-input-pill"
             placeholder="Search users"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             aria-label="Search users"
           />
         </div>
@@ -175,7 +182,35 @@ export default function AdminUsersPage() {
             </table>
           </div>
         )}
+
+        {totalCount > 0 && (
+          <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 mt-3 border-top small" style={{ borderColor: 'var(--av-border)' }}>
+            <span className="text-muted">
+              Page {page} of {Math.max(1, Math.ceil(totalCount / pageSize))} &middot; {totalCount} total users
+            </span>
+            <div className="d-flex gap-2">
+              <button
+                type="button"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="av-btn av-btn-outline btn-sm py-1 px-3"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={page >= Math.ceil(totalCount / pageSize) || loading}
+                onClick={() => setPage((p) => p + 1)}
+                className="av-btn av-btn-outline btn-sm py-1 px-3"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
+// Provides paginated admin user search, confirmation prompts, activation toggles, and role management.

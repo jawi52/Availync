@@ -4,6 +4,7 @@ public enum PricingModel { Fixed, Starting, Hourly, Quote }
 public enum BudgetStatus { WithinBudget, PotentiallyWithinBudget, QuoteRequired, OverBudget }
 public enum JobStatus { Accepted, InProgress, Completed, Cancelled }
 public enum RequestStatus { Open, Negotiating, Accepted, Cancelled }
+public enum InspectionStatus { Pending, Accepted, InProgress, Completed, Cancelled, Rejected }
 
 public record TimeInterval(DateTime Start, DateTime End)
 {
@@ -52,6 +53,7 @@ public class SearchQuery
     public double SearchRadiusKm { get; set; }
     public DateTime? RequestedStartUtc { get; set; }
     public DateTime? RequestedEndUtc { get; set; }
+    public int AvailabilityToleranceMinutes { get; set; } = 0;
     public decimal? Budget { get; set; }
     public double? MinRating { get; set; }
     public int? MinExperienceYears { get; set; }

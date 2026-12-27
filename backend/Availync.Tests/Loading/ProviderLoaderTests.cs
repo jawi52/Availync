@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 namespace Availync.Tests.Loading;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public class ProviderLoaderTests : IAsyncLifetime
 {
     private readonly string _connectionString;
@@ -217,3 +218,5 @@ public class ProviderLoaderTests : IAsyncLifetime
         await conn.ExecuteAsync(cleanupSql, new { PId = TestProviderUserId, CId = TestCustomerUserId, DId = TestDraftProviderUserId });
     }
 }
+
+// Integration-tests search-snapshot loading of active providers, listings, schedules, and busy intervals.

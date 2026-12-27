@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 namespace Availync.Tests.AvailabilityApi;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public sealed class AvailabilityRepositoryIntegrationTests : IAsyncLifetime
 {
     private const int ProviderId = 779901;
@@ -106,3 +107,5 @@ VALUES (@Id, 'R3 test', 1, 'Lahore', 31.5204, 74.3587, 10, 1, 'Active');", new {
                 new CreateAvailabilityExceptionCommand(start, start.AddHours(1), true, "Missing provider test")));
     }
 }
+
+// Integration-tests provider availability rules and exceptions against SQL Server LocalDB.

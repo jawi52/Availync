@@ -6,7 +6,7 @@ import { useRealtime } from '../context/RealtimeContext.jsx';
 import { getInitials } from '../utils/formatters.js';
 
 export default function Navbar() {
-  const { user, isAuthenticated, isAdmin, hasProviderProfile, logout } = useAuth();
+  const { user, isAuthenticated, isAdmin, hasProviderProfile, activeMode, logout } = useAuth();
   const { unreadNotifications, unreadMessages } = useRealtime();
   const navigate = useNavigate();
   const location = useLocation();
@@ -19,7 +19,20 @@ export default function Navbar() {
     navigate('/');
   };
 
-  const dashboardHref = isAdmin ? '/admin' : hasProviderProfile ? '/provider/dashboard' : '/customer/dashboard';
+  const dashboardHref = isAdmin
+    ? '/admin'
+    : hasProviderProfile && activeMode === 'provider'
+      ? '/provider/dashboard'
+      : '/customer/dashboard';
+  const notificationsHref = isAdmin
+    ? '/notifications'
+    : hasProviderProfile && activeMode === 'provider'
+      ? '/provider/notifications'
+      : '/customer/notifications';
+  const messagesHref =
+    hasProviderProfile && activeMode === 'provider'
+      ? '/provider/messages'
+      : '/customer/messages';
   const navClass = ({ isActive }) => `av-nav-link${isActive ? ' active' : ''}`;
 
   const primaryLinks = (
@@ -62,7 +75,7 @@ export default function Navbar() {
                 Dashboard
               </NavLink>
               <Link
-                to="/notifications"
+                to={notificationsHref}
                 className="position-relative d-inline-flex align-items-center justify-content-center p-1 text-decoration-none"
                 style={{ color: 'var(--av-dark)' }}
                 aria-label={`Notifications (${unreadNotifications} unread)`}
@@ -83,7 +96,7 @@ export default function Navbar() {
               </Link>
               {!isAdmin && (
                 <Link
-                  to="/messages"
+                  to={messagesHref}
                   className="position-relative d-inline-flex align-items-center justify-content-center p-1 text-decoration-none"
                   style={{ color: 'var(--av-dark)' }}
                   aria-label={`Messages (${unreadMessages} unread)`}
@@ -130,7 +143,7 @@ export default function Navbar() {
         <div className="d-flex d-lg-none align-items-center gap-2">
           {isAuthenticated && (
             <Link
-              to="/notifications"
+              to={notificationsHref}
               className="position-relative d-inline-flex align-items-center justify-content-center p-2 text-decoration-none"
               style={{ color: 'var(--av-dark)' }}
               aria-label={`Notifications (${unreadNotifications} unread)`}
@@ -184,7 +197,7 @@ export default function Navbar() {
                   Dashboard
                 </NavLink>
                 {!isAdmin && (
-                  <NavLink to="/messages" className={navClass}>
+                  <NavLink to={messagesHref} className={navClass}>
                     Messages {unreadMessages > 0 ? `(${unreadMessages})` : ''}
                   </NavLink>
                 )}

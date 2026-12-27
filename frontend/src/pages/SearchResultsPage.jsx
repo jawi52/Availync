@@ -3,11 +3,73 @@ import { Link, useSearchParams } from 'react-router-dom';
 import AvailyncMap from '../components/AvailyncMap.jsx';
 import StarRating from '../components/StarRating.jsx';
 import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
-import { findAreaCoordinates, getAreasForCity, getCities } from '../data/pakistanLocations.js';
+import { findAreaCoordinates, findNearestCityArea } from '../data/pakistanLocations.js';
+import { usePakistanLocations } from '../utils/usePakistanLocations.js';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { aiApi } from '../services/aiApi.js';
 import { searchApi } from '../services/searchApi.js';
 import { getInitials, formatPkr } from '../utils/formatters.js';
+
+const SEARCH_CATEGORY_ALIASES = [
+  { tokens: ['ac', 'aircon', 'air conditioner', 'appliance', 'fridge', 'refrigerator', 'cooling'], match: 'ac' },
+  { tokens: ['electric', 'bijli', 'wiring', 'wire', 'switch', 'socket'], match: 'electric' },
+  { tokens: ['plumb', 'pipe', 'leak', 'tap', 'nal', 'geyser', 'drain'], match: 'plumb' },
+  { tokens: ['carpent', 'wood', 'furniture', 'door', 'cabinet'], match: 'carpent' },
+  { tokens: ['mechanic', 'car', 'auto', 'bike', 'engine', 'gari'], match: 'mechanic' },
+  { tokens: ['computer', 'laptop', 'pc', 'wifi', 'router', 'printer'], match: 'computer' },
+  { tokens: ['tutor', 'tuition', 'teacher', 'math', 'physics'], match: 'tutor' },
+  { tokens: ['design', 'logo', 'graphic', 'ui', 'ux'], match: 'design' },
+  { tokens: ['tile', 'marble', 'floor', 'grout'], match: 'tile' },
+  { tokens: ['paint', 'wall', 'rang', 'putty'], match: 'paint' },
+];
+
+function matchCategoryByQuery(catArr, rawQuery) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q || !Array.isArray(catArr) || catArr.length === 0) return null;
+
+  // 1. Exact case-insensitive match
+  const exact = catArr.find((c) => c.name.toLowerCase() === q);
+  if (exact) return exact;
+
+  // 2. Substring match
+  const substr = catArr.find(
+    (c) => c.name.toLowerCase().includes(q) || q.includes(c.name.toLowerCase())
+  );
+  if (substr) return substr;
+
+  // 3. Deterministic keyword alias match
+  const alias = SEARCH_CATEGORY_ALIASES.find((entry) =>
+    entry.tokens.some((tok) =>
+      new RegExp(`(^|[^a-z0-9])${tok}([^a-z0-9]|$)`).test(q) ||
+      (tok.length >= 4 && q.includes(tok))
+    )
+  );
+  if (alias) {
+    return catArr.find((c) => c.name.toLowerCase().includes(alias.match)) || null;
+  }
+
+  return null;
+}
+
+function parseAmPmClarification(question) {
+  const m = String(question || '').match(/Did you mean (\d{1,2}):(\d{2})\s*AM or (\d{1,2}):(\d{2})\s*PM\?/i);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 1 || h > 12 || min < 0 || min > 59) return null;
+  const amHr = h === 12 ? 0 : h;
+  const pmHr = h === 12 ? 12 : h + 12;
+  const pad = (n) => String(n).padStart(2, '0');
+  return [
+    { label: `${h}:${pad(min)} AM`, time24: `${pad(amHr)}:${pad(min)}` },
+    { label: `${h}:${pad(min)} PM`, time24: `${pad(pmHr)}:${pad(min)}` },
+  ];
+}
+
+function getTodayPktDateString() {
+  const now = new Date(Date.now() + 5 * 60 * 60 * 1000);
+  return now.toISOString().slice(0, 10);
+}
 
 export default function SearchResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -42,10 +104,10 @@ export default function SearchResultsPage() {
   const [nlqInput, setNlqInput] = useState(() => searchParams.get('nlq') || '');
   const [nlqLoading, setNlqLoading] = useState(false);
   const [nlqMeta, setNlqMeta] = useState(null);
+  const [categoryQueryNotice, setCategoryQueryNotice] = useState('');
   const skipNextAutoSearchRef = useRef(false);
 
-  const cities = useMemo(() => getCities(), []);
-  const cityAreas = useMemo(() => getAreasForCity(selectedCity), [selectedCity]);
+  const { cities, areas: cityAreas } = usePakistanLocations(selectedCity, selectedArea);
 
   useEffect(() => {
     const q = searchParams.get('q');
@@ -58,8 +120,24 @@ export default function SearchResultsPage() {
         setCategoryId((prev) => {
           if (prev) return prev;
           if (q && catArr.length > 0) {
-            const match = catArr.find((c) => c.name.toLowerCase() === q.trim().toLowerCase());
-            if (match) return match.id;
+            const trimmedQ = q.trim();
+            const looksLikeSentence =
+              trimmedQ.split(/\s+/).length > 3 ||
+              /\d|\b(chahiye|chahye|kharab|bje|baje|bajay|tomorrow|today|kal|aaj|under|near)\b/i.test(trimmedQ);
+            if (looksLikeSentence) {
+              setCategoryQueryNotice(
+                `"${trimmedQ}" looks like a full description. Use the AI Natural Language search box above to understand descriptions, times, and Roman Urdu.`
+              );
+              return '';
+            }
+            const match = matchCategoryByQuery(catArr, q);
+            if (match) {
+              setCategoryQueryNotice('');
+              return match.id;
+            }
+            setCategoryQueryNotice(
+              `"${trimmedQ}" didn't match a service category. Choose a category below or use the AI Natural Language search box above.`
+            );
           }
           return '';
         });
@@ -75,14 +153,33 @@ export default function SearchResultsPage() {
       .catch(() => setSkills([]));
   }, [categoryId]);
 
-  const activeLocation = useMemo(() => {
-    if (customCoords) return customCoords;
+  const resolvedLocationFields = (() => {
+    if (customCoords) {
+      return { lat: customCoords.lat, lng: customCoords.lng, label: customCoords.label };
+    }
+    const mergedArea = cityAreas.find((a) => a.name.toLowerCase() === selectedArea.trim().toLowerCase());
+    if (mergedArea && mergedArea.latitude != null && mergedArea.longitude != null) {
+      return {
+        lat: Number(mergedArea.latitude),
+        lng: Number(mergedArea.longitude),
+        label: `${mergedArea.name}, ${selectedCity}`,
+      };
+    }
     const coords = findAreaCoordinates(selectedCity, selectedArea);
     if (coords) {
       return { lat: coords.latitude, lng: coords.longitude, label: coords.label };
     }
     return null;
-  }, [customCoords, selectedCity, selectedArea]);
+  })();
+
+  const activeLat = resolvedLocationFields?.lat ?? null;
+  const activeLng = resolvedLocationFields?.lng ?? null;
+  const activeLabel = resolvedLocationFields?.label ?? null;
+
+  const activeLocation = useMemo(() => {
+    if (activeLat == null || activeLng == null) return null;
+    return { lat: activeLat, lng: activeLng, label: activeLabel };
+  }, [activeLat, activeLng, activeLabel]);
 
   const buildQueryPayload = useCallback(() => {
     if (!categoryId || !activeLocation) return null;
@@ -237,11 +334,19 @@ export default function SearchResultsPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const nearest = findNearestCityArea(lat, lng);
+        if (nearest) {
+          setSelectedCity(nearest.city);
+          setSelectedArea(nearest.area);
+        }
         setCustomCoords({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          label: 'Your current location',
+          lat,
+          lng,
+          label: nearest ? nearest.label : 'Your current location',
         });
+        setError(null);
       },
       () => setError('Unable to access your GPS location. Please choose an area instead.')
     );
@@ -297,12 +402,16 @@ export default function SearchResultsPage() {
         });
 
         const ext = res?.extracted;
+        const clarificationChoices = ext?.needsClarification
+          ? parseAmPmClarification(ext.clarificationQuestion)
+          : null;
         setNlqMeta({
           resolutionMode: res?.resolutionMode,
           providerUsed: res?.providerUsed,
           fallbackUsed: res?.fallbackUsed,
           needsClarification: ext?.needsClarification,
           clarificationQuestion: ext?.clarificationQuestion,
+          clarificationChoices,
           extractedSummary: ext
             ? [
                 ext.categoryName,
@@ -315,8 +424,10 @@ export default function SearchResultsPage() {
             : '',
         });
 
-        if (ext && !ext.needsClarification) {
-          if (res?.searchExecuted && res?.searchResponse) {
+        // Apply all extracted non-null filters even when time needs AM/PM clarification,
+        // so the user only needs to tap AM or PM to complete the search.
+        if (ext) {
+          if (!ext.needsClarification && res?.searchExecuted && res?.searchResponse) {
             skipNextAutoSearchRef.current = true;
             setSearchOutcome(res.searchResponse);
           }
@@ -326,7 +437,7 @@ export default function SearchResultsPage() {
           if (ext.areaName) setSelectedArea(ext.areaName);
           if (ext.latitude && ext.longitude && !ext.areaName) {
             setCustomCoords({ lat: ext.latitude, lng: ext.longitude, label: ext.locationText || ext.cityName || 'Selected location' });
-          } else {
+          } else if (ext.areaName) {
             setCustomCoords(null);
           }
           if (ext.budget?.maximum) setBudget(String(ext.budget.maximum));
@@ -398,9 +509,40 @@ export default function SearchResultsPage() {
         {nlqMeta && (
           <div className="mt-2 px-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
             {nlqMeta.needsClarification ? (
-              <span className="text-warning-emphasis fw-semibold">
-                Clarification needed: {nlqMeta.clarificationQuestion}
-              </span>
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                <span className="text-warning-emphasis fw-semibold">
+                  Clarification needed: {nlqMeta.clarificationQuestion}
+                </span>
+                {Array.isArray(nlqMeta.clarificationChoices) && nlqMeta.clarificationChoices.length > 0 && (
+                  <div className="d-inline-flex gap-1" role="group" aria-label="Choose AM or PM">
+                    {nlqMeta.clarificationChoices.map((choice) => (
+                      <button
+                        key={choice.time24}
+                        type="button"
+                        onClick={() => {
+                          setWhenDate((prev) => prev || getTodayPktDateString());
+                          setWhenTime(choice.time24);
+                          setNlqMeta((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  needsClarification: false,
+                                  clarificationQuestion: null,
+                                  clarificationChoices: null,
+                                  extractedSummary: [prev.extractedSummary, choice.label].filter(Boolean).join(' · '),
+                                }
+                              : prev
+                          );
+                        }}
+                        className="av-btn av-btn-outline btn-sm py-0 px-2"
+                        style={{ fontSize: '0.76rem' }}
+                      >
+                        {choice.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             ) : (
               <span className="text-muted">
                 Parsed: <strong className="text-dark">{nlqMeta.extractedSummary || 'Matched query'}</strong>
@@ -414,6 +556,12 @@ export default function SearchResultsPage() {
           </div>
         )}
       </form>
+
+      {categoryQueryNotice && (
+        <div className="alert alert-info py-2 px-3 small mb-3" role="status">
+          {categoryQueryNotice}
+        </div>
+      )}
 
       <div>
         {/* Modern Compact Filter Bar (No visible labels, self-explanatory fields) */}
@@ -547,7 +695,7 @@ export default function SearchResultsPage() {
                     className="av-card p-3 position-absolute end-0"
                     style={{
                       top: 'calc(100% + 10px)',
-                      width: 'min(440px, 90vw)',
+                      width: 'min(440px, calc(100vw - 2rem))',
                       zIndex: 1050,
                       boxShadow: 'var(--av-shadow-lg)',
                       border: '1px solid var(--av-border-strong)',
@@ -598,7 +746,7 @@ export default function SearchResultsPage() {
 
           <div className="mt-2 pt-2 border-top" style={{ borderColor: 'var(--av-border)' }}>
             <div className="row g-2 align-items-center">
-              <div className="col-6 col-sm-3 col-lg-2">
+              <div className="col-12 col-sm-6 col-lg-4 col-xl-2">
                 <label htmlFor="filter-budget" className="visually-hidden">
                   Max budget (PKR)
                 </label>
@@ -608,7 +756,7 @@ export default function SearchResultsPage() {
                   min="0"
                   step="500"
                   placeholder="Max budget (PKR)"
-                  className="av-input"
+                  className="av-input av-input-compact"
                   style={{ height: 42, fontSize: '0.88rem' }}
                   value={budget}
                   onChange={(e) => setBudget(e.target.value)}
@@ -617,13 +765,13 @@ export default function SearchResultsPage() {
                 />
               </div>
 
-              <div className="col-6 col-sm-3 col-lg-2">
+              <div className="col-12 col-sm-6 col-lg-4 col-xl-2">
                 <label htmlFor="filter-rating" className="visually-hidden">
                   Min rating
                 </label>
                 <select
                   id="filter-rating"
-                  className="form-select av-select"
+                  className="form-select av-select av-select-compact"
                   style={{ height: 42, fontSize: '0.88rem' }}
                   aria-label="Minimum rating"
                   title="Minimum rating"
@@ -637,13 +785,13 @@ export default function SearchResultsPage() {
                 </select>
               </div>
 
-              <div className="col-4 col-sm-2 col-lg-2">
+              <div className="col-12 col-sm-6 col-lg-4 col-xl-2">
                 <label htmlFor="filter-radius" className="visually-hidden">
                   Search radius
                 </label>
                 <select
                   id="filter-radius"
-                  className="form-select av-select"
+                  className="form-select av-select av-select-compact"
                   style={{ height: 42, fontSize: '0.88rem' }}
                   aria-label="Search radius"
                   title="Search radius"
@@ -657,7 +805,7 @@ export default function SearchResultsPage() {
                 </select>
               </div>
 
-              <div className="col-8 col-sm-4 col-lg-6">
+              <div className="col-12 col-sm-6 col-lg-12 col-xl-6">
                 <div className="row g-2">
                   <div className="col-6">
                     <label htmlFor="filter-date" className="visually-hidden">
@@ -673,7 +821,7 @@ export default function SearchResultsPage() {
                       onBlur={(e) => {
                         if (!e.target.value) e.target.type = 'text';
                       }}
-                      className="av-input"
+                      className="av-input av-input-compact"
                       style={{ height: 42, fontSize: '0.88rem' }}
                       value={whenDate}
                       onChange={(e) => setWhenDate(e.target.value)}
@@ -695,7 +843,7 @@ export default function SearchResultsPage() {
                       onBlur={(e) => {
                         if (!e.target.value) e.target.type = 'text';
                       }}
-                      className="av-input"
+                      className="av-input av-input-compact"
                       style={{ height: 42, fontSize: '0.88rem' }}
                       value={whenTime}
                       onChange={(e) => setWhenTime(e.target.value)}
@@ -797,14 +945,16 @@ export default function SearchResultsPage() {
           <ErrorBanner error={error} onRetry={runSearch} />
 
           {!loading && !error && (!categoryId || !activeLocation) && (
-            <div className="av-card p-4 p-md-5 text-center mb-4">
-              <h2 className="h5 fw-bold mb-2">Select your service and location</h2>
-              <p className="text-muted small mb-3">
-                Choose a service category, city, and area above — or click anywhere on the map to pin your location.
-              </p>
-              <Link to="/request/new" className="av-btn av-btn-aubergine av-btn-press">
-                Start guided request &rarr;
-              </Link>
+            <div className="av-card p-3 p-sm-4 p-md-5 text-center mb-4">
+              <div className="mx-auto" style={{ maxWidth: 520 }}>
+                <h2 className="h5 fw-bold mb-2">Select your service and location</h2>
+                <p className="text-muted small mb-3 text-break">
+                  Choose a service category, city, and area above — or click anywhere on the map to pin your location.
+                </p>
+                <Link to="/request/new" className="av-btn av-btn-aubergine av-btn-press av-btn-wrap">
+                  Start guided request &rarr;
+                </Link>
+              </div>
             </div>
           )}
 
@@ -854,7 +1004,7 @@ export default function SearchResultsPage() {
                           </div>
                         </div>
 
-                        <div className="flex-shrink-0">
+                        <div className="flex-shrink-0 d-flex flex-wrap gap-1 justify-content-end">
                           {isTopMatch ? (
                             <span
                               className="badge rounded-pill fw-semibold px-3 py-2"
@@ -876,6 +1026,19 @@ export default function SearchResultsPage() {
                               }}
                             >
                               Relaxed
+                            </span>
+                          ) : null}
+                          {hit.isNearMissAvailability ? (
+                            <span
+                              className="badge rounded-pill fw-semibold px-3 py-2"
+                              style={{
+                                backgroundColor: '#FFF4E5',
+                                color: '#9A5B13',
+                                border: '1px solid #F3D19E',
+                                fontSize: '0.72rem',
+                              }}
+                            >
+                              {hit.availabilityNote || 'Nearby time slot'}
                             </span>
                           ) : null}
                         </div>
@@ -1018,101 +1181,105 @@ export default function SearchResultsPage() {
       )}
 
       {!loading && !error && Boolean(categoryId && activeLocation) && searchOutcome && results.length === 0 && (
-        <div className="av-card p-4">
-          <h2 className="h6 fw-bold mb-2">Why no providers matched</h2>
+        <div className="av-card p-3 p-sm-4 p-md-5 text-center text-sm-start overflow-hidden" data-testid="search-empty-state">
+          <div className="mx-auto mx-sm-0" style={{ maxWidth: 720 }}>
+            <h2 className="h5 fw-bold mb-2">Why no providers matched</h2>
 
-          <div
-            className="p-3 rounded-3 small mb-3 fw-medium"
-            style={{ backgroundColor: 'var(--av-cream-alt)', color: 'var(--av-dark)' }}
-          >
-            {searchOutcome?.diagnosis?.explanation ||
-              searchOutcome?.diagnosis?.summary ||
-              'No providers matched all of your current filters.'}
-          </div>
+            <div
+              className="p-3 rounded-3 small mb-3 fw-medium text-break"
+              style={{ backgroundColor: 'var(--av-cream-alt)', color: 'var(--av-dark)', lineHeight: 1.5 }}
+            >
+              {searchOutcome?.diagnosis?.explanation ||
+                searchOutcome?.diagnosis?.summary ||
+                'No providers matched all of your current filters.'}
+            </div>
 
-          {(() => {
-            const constraintNames = (searchOutcome?.diagnosis?.limitingConstraints || []).map((c) => {
-              const map = ['Category', 'Skills', 'Location', 'Availability', 'MinRating', 'MinExperience', 'Budget'];
-              return typeof c === 'number' ? map[c] : c;
-            });
-            const suggestions = searchOutcome?.relaxationSuggestions || [];
-            const hasSkillsFix = constraintNames.includes('Skills') && selectedSkillIds.length > 0;
-            const hasBudgetFix = constraintNames.includes('Budget') && budget && !suggestions.some((s) => s.overrides?.budget != null);
-            const hasRatingFix = constraintNames.includes('MinRating') && minRating && !suggestions.some((s) => s.overrides?.minRating != null);
-            const hasTimeFix = constraintNames.includes('Availability') && whenDate && whenTime && !suggestions.some((s) => s.kind === 'TimeWindow' || s.kind === 3);
-            const hasRadiusFix = constraintNames.includes('Location') && Number(radiusKm) < 30 && !suggestions.some((s) => s.overrides?.searchRadiusKm != null);
+            {(() => {
+              const constraintNames = (searchOutcome?.diagnosis?.limitingConstraints || []).map((c) => {
+                const map = ['Category', 'Skills', 'Location', 'Availability', 'MinRating', 'MinExperience', 'Budget'];
+                return typeof c === 'number' ? map[c] : c;
+              });
+              const suggestions = searchOutcome?.relaxationSuggestions || [];
+              const hasSkillsFix = constraintNames.includes('Skills') && selectedSkillIds.length > 0;
+              const hasBudgetFix = constraintNames.includes('Budget') && budget && !suggestions.some((s) => s.overrides?.budget != null);
+              const hasRatingFix = constraintNames.includes('MinRating') && minRating && !suggestions.some((s) => s.overrides?.minRating != null);
+              const hasTimeFix = constraintNames.includes('Availability') && whenDate && whenTime && !suggestions.some((s) => s.kind === 'TimeWindow' || s.kind === 3);
+              const hasRadiusFix = constraintNames.includes('Location') && Number(radiusKm) < 30 && !suggestions.some((s) => s.overrides?.searchRadiusKm != null);
 
-            if (suggestions.length === 0 && !hasSkillsFix && !hasBudgetFix && !hasRatingFix && !hasTimeFix && !hasRadiusFix) {
+              if (suggestions.length === 0 && !hasSkillsFix && !hasBudgetFix && !hasRatingFix && !hasTimeFix && !hasRadiusFix) {
+                return (
+                  <div className="d-grid d-sm-flex gap-2">
+                    <button type="button" onClick={handleReset} className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3">
+                      Reset all filters
+                    </button>
+                  </div>
+                );
+              }
+
               return (
-                <button type="button" onClick={handleReset} className="av-btn av-btn-aubergine av-btn-press btn-sm">
-                  Reset all filters
-                </button>
-              );
-            }
-
-            return (
-              <div>
-                <div className="small text-muted mb-2">Click an option below to apply that change:</div>
-                <div className="d-flex flex-wrap gap-2">
-                  {suggestions.map((sug, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => handleApplyRelaxation(sug)}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: {sug.description || sug.explanation || sug.label || 'Relax requirement'}
-                    </button>
-                  ))}
-                  {hasSkillsFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('Skills')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Remove skill filters
-                    </button>
-                  )}
-                  {hasBudgetFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('Budget')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Remove budget limit
-                    </button>
-                  )}
-                  {hasRatingFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('MinRating')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Show providers of any rating
-                    </button>
-                  )}
-                  {hasTimeFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('Availability')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Search any available time
-                    </button>
-                  )}
-                  {hasRadiusFix && (
-                    <button
-                      type="button"
-                      onClick={() => handleApplyConstraintFix('Location')}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                    >
-                      Apply: Widen radius to 30 km
-                    </button>
-                  )}
+                <div>
+                  <div className="small text-muted mb-2">Click an option below to apply that change:</div>
+                  <div className="d-grid d-sm-flex flex-sm-wrap gap-2">
+                    {suggestions.map((sug, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleApplyRelaxation(sug)}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: {sug.description || sug.explanation || sug.label || 'Relax requirement'}
+                      </button>
+                    ))}
+                    {hasSkillsFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('Skills')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Remove skill filters
+                      </button>
+                    )}
+                    {hasBudgetFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('Budget')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Remove budget limit
+                      </button>
+                    )}
+                    {hasRatingFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('MinRating')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Show providers of any rating
+                      </button>
+                    )}
+                    {hasTimeFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('Availability')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Search any available time
+                      </button>
+                    )}
+                    {hasRadiusFix && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyConstraintFix('Location')}
+                        className="av-btn av-btn-aubergine av-btn-press av-btn-wrap btn-sm px-3"
+                      >
+                        Apply: Widen radius to 30 km
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })()}
+              );
+            })()}
+          </div>
         </div>
       )}
         </div>

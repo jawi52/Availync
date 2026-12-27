@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 namespace Availync.Tests.Marketplace;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public class MarketplaceRepositoryTests : IAsyncLifetime
 {
     private readonly string _connectionString;
@@ -475,3 +476,5 @@ public class MarketplaceRepositoryTests : IAsyncLifetime
         await conn.ExecuteAsync(cleanupSql, new { CId = CustomerId, PId = ProviderId, TId = ThirdPartyId });
     }
 }
+
+// Integration-tests request, offer, and job lifecycle state transitions against SQL Server LocalDB.

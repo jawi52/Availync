@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import BrandLogo from '../components/BrandLogo.jsx';
 import LocationSelector from '../components/LocationSelector.jsx';
 import { ErrorBanner } from '../components/StateBanner.jsx';
-import { findAreaCoordinates } from '../data/pakistanLocations.js';
+import { findAreaCoordinates, findNearestCityArea } from '../data/pakistanLocations.js';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { formatPkr } from '../utils/formatters.js';
 
@@ -27,6 +27,7 @@ export default function CustomerOnboardingPage() {
   const [locationMode, setLocationMode] = useState('area');
   const [selectedCity, setSelectedCity] = useState('');
   const [selectedArea, setSelectedArea] = useState('');
+  const [selectedAreaCoords, setSelectedAreaCoords] = useState(null);
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [addressText, setAddressText] = useState('');
@@ -77,9 +78,16 @@ export default function CustomerOnboardingPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const nearest = findNearestCityArea(lat, lng);
+        if (nearest) {
+          setSelectedCity(nearest.city);
+          setSelectedArea(nearest.area);
+        }
         setLocationMode('coords');
-        setLatitude(pos.coords.latitude.toFixed(6));
-        setLongitude(pos.coords.longitude.toFixed(6));
+        setLatitude(lat.toFixed(6));
+        setLongitude(lng.toFixed(6));
         setValidationError(null);
       },
       () => setValidationError('Could not retrieve GPS coordinates. Please select your city and area.')
@@ -144,6 +152,15 @@ export default function CustomerOnboardingPage() {
     if (locationMode === 'area') {
       params.set('city', selectedCity);
       params.set('area', selectedArea);
+      const resolved =
+        selectedAreaCoords && selectedAreaCoords.latitude != null && selectedAreaCoords.longitude != null
+          ? selectedAreaCoords
+          : findAreaCoordinates(selectedCity, selectedArea);
+      if (resolved) {
+        params.set('lat', String(resolved.latitude));
+        params.set('lng', String(resolved.longitude));
+        params.set('locLabel', resolved.label || `${selectedArea}, ${selectedCity}`);
+      }
     } else if (latitude && longitude) {
       params.set('lat', String(latitude));
       params.set('lng', String(longitude));
@@ -160,7 +177,11 @@ export default function CustomerOnboardingPage() {
   };
 
   const areaCoords =
-    locationMode === 'area' ? findAreaCoordinates(selectedCity, selectedArea) : null;
+    locationMode === 'area'
+      ? (selectedAreaCoords && selectedAreaCoords.latitude != null && selectedAreaCoords.longitude != null
+          ? selectedAreaCoords
+          : findAreaCoordinates(selectedCity, selectedArea))
+      : null;
   const selectedLocationLabel =
     locationMode === 'coords'
       ? latitude && longitude
@@ -288,6 +309,15 @@ export default function CustomerOnboardingPage() {
                         setLocationMode('area');
                         setSelectedCity(loc.city);
                         setSelectedArea(loc.area);
+                        setSelectedAreaCoords(
+                          loc.latitude != null && loc.longitude != null
+                            ? {
+                                latitude: Number(loc.latitude),
+                                longitude: Number(loc.longitude),
+                                label: loc.label || `${loc.area}, ${loc.city}`,
+                              }
+                            : null
+                        );
                       }}
                     />
                   ) : (

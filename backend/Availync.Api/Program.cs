@@ -27,7 +27,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor |
         ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-    options.ForwardLimit = builder.Configuration.GetValue<int?>("ReverseProxy:ForwardLimit") ?? 2;
+    options.ForwardLimit = builder.Configuration.GetValue<int?>("ReverseProxy:ForwardLimit") ?? 1;
     foreach (var proxyAddress in trustedProxyAddresses)
     {
         if (!IPAddress.TryParse(proxyAddress, out var address))
@@ -114,66 +114,160 @@ if (await app.UseDemoSeederAsync(args))
 
 var enableStartupDbInit = app.Configuration.GetValue<bool>("Database:EnableStartupInitialization");
 var activationConnectionFactory = app.Services.GetRequiredService<Availync.Data.SqlConnectionFactory>();
-await using (var activationConnection = activationConnectionFactory.Create())
+const int maxDbStartupAttempts = 5;
+for (int attempt = 1; ; attempt++)
 {
-    await activationConnection.OpenAsync();
-
-    if (enableStartupDbInit && !app.Environment.IsProduction())
+    try
     {
-        const string reconcileProviderActivationSql = """
-            UPDATE dbo.ProviderProfiles
-            SET profile_status = CASE
-                WHEN profile_status = 'Suspended' THEN 'Suspended'
-                WHEN EXISTS (SELECT 1 FROM dbo.ProviderServices WHERE provider_user_id = ProviderProfiles.user_id AND is_active = 1)
-                 AND EXISTS (SELECT 1 FROM dbo.ProviderAvailabilityRules WHERE provider_user_id = ProviderProfiles.user_id)
-                    THEN 'Active'
-                ELSE 'Draft'
-            END,
-            updated_at = SYSUTCDATETIME()
-            WHERE profile_status <> 'Suspended';
-            """;
-        await activationConnection.ExecuteAsync(reconcileProviderActivationSql);
-        await NotificationMessagingSchemaInitializer.EnsureCreatedAsync(activationConnection);
+        await using var activationConnection = activationConnectionFactory.Create();
+        await activationConnection.OpenAsync();
 
-        using var scope = app.Services.CreateScope();
-        var locationRepo = scope.ServiceProvider.GetRequiredService<Availync.Data.Locations.ILocationRepository>();
-        await locationRepo.EnsureBaselineSeedAsync();
-    }
-    else
-    {
-        // Read-only startup check: report missing optional/new schema objects without altering the database.
-        var existingTables = (await activationConnection.QueryAsync<string>(
-            """
-            SELECT TABLE_NAME
-            FROM INFORMATION_SCHEMA.TABLES
-            WHERE TABLE_SCHEMA = 'dbo'
-            """)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (enableStartupDbInit && !app.Environment.IsProduction())
+        {
+            const string reconcileProviderActivationSql = """
+                UPDATE dbo.ProviderProfiles
+                SET profile_status = CASE
+                    WHEN profile_status = 'Suspended' THEN 'Suspended'
+                    WHEN EXISTS (SELECT 1 FROM dbo.ProviderServices WHERE provider_user_id = ProviderProfiles.user_id AND is_active = 1)
+                     AND EXISTS (SELECT 1 FROM dbo.ProviderAvailabilityRules WHERE provider_user_id = ProviderProfiles.user_id)
+                        THEN 'Active'
+                    ELSE 'Draft'
+                END,
+                updated_at = SYSUTCDATETIME()
+                WHERE profile_status <> 'Suspended';
+                """;
+            await activationConnection.ExecuteAsync(reconcileProviderActivationSql);
+            await NotificationMessagingSchemaInitializer.EnsureCreatedAsync(activationConnection);
 
-        var expectedTables = new List<string>
-        {
-            "ProviderProfiles", "ProviderServices", "ProviderAvailabilityRules",
-            "Notifications", "Conversations", "Messages",
-            "AdminAnnouncements", "AdminAnnouncementDeliveries", "NotificationOutbox",
-            "AdminAuditLogs", "Locations", "LocationImportBatches",
-            "UserConsentLogs", "AiUsageLedger", "AdminAiRuntimeSettings"
-        };
-        if (string.Equals(app.Configuration["Otp:StoreMode"]?.Trim(), "SqlServer", StringComparison.OrdinalIgnoreCase))
-            expectedTables.Add("AuthOtpCodes");
-        var missingTables = expectedTables.Where(t => !existingTables.Contains(t)).ToArray();
-        if (missingTables.Length > 0)
-        {
-            app.Logger.LogWarning(
-                "Database startup read-only check detected missing dbo tables ({MissingTables}). Startup DDL/seeding is disabled by Database:EnableStartupInitialization=false; apply reviewed SQL scripts manually when authorized.",
-                string.Join(", ", missingTables));
+            using var scope = app.Services.CreateScope();
+            var locationRepo = scope.ServiceProvider.GetRequiredService<Availync.Data.Locations.ILocationRepository>();
+            await locationRepo.EnsureBaselineSeedAsync();
         }
         else
         {
-            app.Logger.LogInformation("Database startup read-only check passed: all expected dbo tables are present.");
+            var existingTables = (await activationConnection.QueryAsync<string>(
+                """
+                SELECT TABLE_NAME
+                FROM INFORMATION_SCHEMA.TABLES
+                WHERE TABLE_SCHEMA = 'dbo'
+                """)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var expectedTables = new List<string>
+            {
+                "ProviderProfiles", "ProviderServices", "ProviderAvailabilityRules",
+                "Notifications", "Conversations", "Messages",
+                "AdminAnnouncements", "AdminAnnouncementDeliveries", "NotificationOutbox",
+                "AdminAuditLogs", "Locations", "LocationImportBatches",
+                "UserConsentLogs", "AiUsageLedger", "AdminAiRuntimeSettings"
+            };
+            if (string.Equals(app.Configuration["Otp:StoreMode"]?.Trim(), "SqlServer", StringComparison.OrdinalIgnoreCase))
+                expectedTables.Add("AuthOtpCodes");
+            var missingTables = expectedTables.Where(t => !existingTables.Contains(t)).ToArray();
+            if (missingTables.Length > 0)
+            {
+                app.Logger.LogWarning(
+                    "Database startup read-only check detected missing dbo tables ({MissingTables}). Startup DDL/seeding is disabled by Database:EnableStartupInitialization=false; apply reviewed SQL scripts manually when authorized.",
+                    string.Join(", ", missingTables));
+            }
+            else
+            {
+                app.Logger.LogInformation("Database startup read-only check passed: all expected dbo tables are present.");
+            }
         }
+        break;
+    }
+    catch (Exception ex) when (attempt < maxDbStartupAttempts && (ex is Microsoft.Data.SqlClient.SqlException || ex is TimeoutException))
+    {
+        var delay = TimeSpan.FromMilliseconds(Math.Min(5000, 500 * Math.Pow(2, attempt - 1)));
+        app.Logger.LogWarning(ex, "Transient database startup error on attempt {Attempt}/{MaxAttempts}. Retrying in {DelayMs}ms.",
+            attempt, maxDbStartupAttempts, (int)delay.TotalMilliseconds);
+        await Task.Delay(delay);
     }
 }
 
 app.UseForwardedHeaders();
+
+// Protect authentication endpoints from search-engine indexing and redirect www.<canonical>
+// requests cleanly to the canonical origin while preserving OAuth query parameters.
+var canonicalBaseUrl = app.Configuration["Frontend:BaseUrl"]?.TrimEnd('/');
+Uri.TryCreate(canonicalBaseUrl, UriKind.Absolute, out var canonicalUri);
+var canonicalApexHost = canonicalUri?.Host;
+var canonicalAllowedOrigins = app.Configuration.GetSection("Frontend:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+var canonicalHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+if (!string.IsNullOrWhiteSpace(canonicalApexHost) && !canonicalApexHost.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+    canonicalHosts.Add(canonicalApexHost);
+foreach (var origin in canonicalAllowedOrigins)
+{
+    if (Uri.TryCreate(origin, UriKind.Absolute, out var oUri) &&
+        !oUri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(oUri.Host, "localhost", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(oUri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase))
+    {
+        canonicalHosts.Add(oUri.Host);
+    }
+}
+
+app.Use(async (context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["X-Frame-Options"] = "DENY";
+    headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    headers["Permissions-Policy"] = "camera=(), microphone=(), payment=(), usb=(), geolocation=(self)";
+    headers["Content-Security-Policy"] =
+        "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://tiles.openfreemap.org https://*.openfreemap.org https://*.tile.openstreetmap.org https://*.openstreetmap.org https://lh3.googleusercontent.com https://*.googleusercontent.com; connect-src 'self' wss: ws: https://tiles.openfreemap.org https://*.openfreemap.org https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://router.project-osrm.org https://nominatim.openstreetmap.org; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none';";
+
+    var path = context.Request.Path;
+    if (path.StartsWithSegments("/api/auth", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWithSegments("/api/admin/auth", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+    }
+
+    var host = context.Request.Host.Host;
+    if (host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) && host.Length > 4)
+    {
+        var apexHost = host[4..];
+        if (canonicalHosts.Contains(apexHost))
+        {
+            var queryString = context.Request.QueryString.Value ?? string.Empty;
+            if (context.Request.Query.ContainsKey("returnOrigin"))
+            {
+                var updated = new List<KeyValuePair<string, string?>>();
+                foreach (var kvp in context.Request.Query)
+                {
+                    if (string.Equals(kvp.Key, "returnOrigin", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var val = kvp.Value.ToString();
+                        if (Uri.TryCreate(val, UriKind.Absolute, out var retUri) &&
+                            string.Equals(retUri.Host, host, StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(retUri.GetLeftPart(UriPartial.Authority), val.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                        {
+                            val = $"{Uri.UriSchemeHttps}://{apexHost}";
+                        }
+                        updated.Add(new KeyValuePair<string, string?>(kvp.Key, val));
+                    }
+                    else
+                    {
+                        foreach (var v in kvp.Value)
+                            updated.Add(new KeyValuePair<string, string?>(kvp.Key, v));
+                    }
+                }
+                queryString = QueryString.Create(updated).Value ?? string.Empty;
+            }
+
+            var target = $"{Uri.UriSchemeHttps}://{apexHost}{context.Request.PathBase}{path}{queryString}";
+            var statusCode = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)
+                ? StatusCodes.Status301MovedPermanently
+                : StatusCodes.Status308PermanentRedirect;
+            context.Response.StatusCode = statusCode;
+            context.Response.Headers.Location = target;
+            return;
+        }
+    }
+
+    await next();
+});
 
 app.UseExceptionHandler(exceptionApp =>
 {
@@ -250,3 +344,5 @@ if (File.Exists(spaIndex))
 app.Run();
 
 public partial class Program { }
+
+// Bootstraps Availync services, bounded DB startup checks, security headers, canonical redirects, SignalR hubs, and SPA fallback.

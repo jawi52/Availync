@@ -63,6 +63,9 @@ public static class SearchQueryValidator
         if (query.TopK < 1 || query.TopK > 100)
             errors.Add("TopK must be between 1 and 100.");
 
+        if (query.AvailabilityToleranceMinutes is < 0 or > 120)
+            errors.Add("AvailabilityToleranceMinutes must be between 0 and 120.");
+
         bool hasStart = query.RequestedStartUtc.HasValue;
         bool hasEnd = query.RequestedEndUtc.HasValue;
 

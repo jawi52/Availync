@@ -57,6 +57,14 @@ function extractErrorMessage(data, status) {
   return data.message || data.detail || data.error || data.title || `Request failed (${status}).`;
 }
 
+function isAntiforgeryFailure(data) {
+  if (!data) return false;
+  const text = typeof data === 'string'
+    ? data
+    : [data.title, data.detail, data.error, data.message].filter(Boolean).join(' ');
+  return /antiforgery|xsrf|csrf|verification token/i.test(text);
+}
+
 export async function apiRequest(path, options = {}, _retriedCsrf = false) {
   const method = (options.method || 'GET').toUpperCase();
   const isUnsafe = !['GET', 'HEAD', 'OPTIONS'].includes(method);
@@ -87,11 +95,19 @@ export async function apiRequest(path, options = {}, _retriedCsrf = false) {
   });
 
   if (response.status === 400 && isUnsafe && !options.skipCsrf && !_retriedCsrf) {
-
-    clearCsrfToken();
-    const freshToken = await fetchCsrfToken();
-    if (freshToken) {
-      return apiRequest(path, options, true);
+    const peekText = await response.clone().text().catch(() => '');
+    let peekData = peekText;
+    try {
+      peekData = JSON.parse(peekText);
+    } catch {
+      // keep raw text
+    }
+    if (isAntiforgeryFailure(peekData)) {
+      clearCsrfToken();
+      const freshToken = await fetchCsrfToken();
+      if (freshToken) {
+        return apiRequest(path, options, true);
+      }
     }
   }
 

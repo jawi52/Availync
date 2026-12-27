@@ -325,6 +325,12 @@ public sealed class PasswordResetServiceTests
             user.SecurityStamp = Guid.NewGuid().ToString("N");
             return Task.FromResult(IdentityResult.Success);
         }
+
+        public override Task<bool> IsInRoleAsync(ApplicationUser user, string role) =>
+            Task.FromResult(false);
+
+        public override Task<bool> IsLockedOutAsync(ApplicationUser user) =>
+            Task.FromResult(false);
     }
 
     private sealed class EmptyUserStore : IUserStore<ApplicationUser>
@@ -390,3 +396,5 @@ public sealed class PasswordResetServiceTests
             Task.FromResult<ApplicationUser?>(null);
     }
 }
+
+// Tests password-reset tokens, single-use expiry, security-stamp rotation, and SMTP sender registration.

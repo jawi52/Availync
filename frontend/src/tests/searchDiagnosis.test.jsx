@@ -138,4 +138,98 @@ describe('SearchResultsPage zero-result diagnosis and relaxation apply', () => {
     );
     expect(await screen.findByText('Bilal Electric')).toBeInTheDocument();
   });
+
+  it('renders search radius select with full options and roomy non-clipping responsive column classes', async () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/search']}>
+        <SearchResultsPage />
+      </MemoryRouter>
+    );
+
+    const radiusSelect = await screen.findByLabelText(/search radius/i);
+    expect(radiusSelect).toHaveClass('av-select-compact');
+    expect(radiusSelect.parentElement.className).toContain('col-12');
+    expect(radiusSelect.parentElement.className).toContain('col-sm-6');
+    expect(radiusSelect.parentElement.className).not.toContain('col-4');
+    expect(radiusSelect.parentElement.className).not.toContain('col-sm-2');
+
+    const values = Array.from(container.querySelectorAll('#filter-radius option')).map((o) => o.value);
+    expect(values).toEqual(['5', '10', '20', '50']);
+  });
+
+  it('renders near-miss availability badge alongside exact match', async () => {
+    searchApi.search.mockResolvedValue({
+      results: [
+        {
+          provider: {
+            id: 1,
+            name: 'Exact Match Pro',
+            rating: 4.5,
+            reviewCount: 10,
+            completedJobs: 12,
+            claimedExperienceYears: 5,
+          },
+          distanceKm: 1.2,
+          budgetStatus: 'WithinBudget',
+          quotedPrice: 1200,
+          reasons: ['1.2 km away'],
+          isNearMissAvailability: false,
+        },
+        {
+          provider: {
+            id: 2,
+            name: 'Nearby Slot Pro',
+            rating: 4.9,
+            reviewCount: 25,
+            completedJobs: 30,
+            claimedExperienceYears: 8,
+          },
+          distanceKm: 1.5,
+          budgetStatus: 'WithinBudget',
+          quotedPrice: 1500,
+          reasons: ['Available 30 min after requested time', '1.5 km away'],
+          isNearMissAvailability: true,
+          availabilityOffsetMinutes: 30,
+          availabilityNote: 'Available 30 min after requested time',
+        },
+      ],
+      stageFunnel: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/search?categoryId=1&city=Lahore&area=Anarkali']}>
+        <SearchResultsPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Exact Match Pro')).toBeInTheDocument();
+    expect(await screen.findByText('Nearby Slot Pro')).toBeInTheDocument();
+    expect(screen.getAllByText('Available 30 min after requested time').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Best match')).toBeInTheDocument();
+  });
+
+  it('renders responsive wrapping empty state with long explanation and no relaxation suggestions', async () => {
+    searchApi.search.mockResolvedValue({
+      results: [],
+      stageFunnel: [],
+      diagnosis: {
+        limitingConstraints: ['Category'],
+        explanation:
+          'No_unbroken_long_token_provider_service_matched_your_specialized_natural_language_request_in_this_area.',
+      },
+      relaxationSuggestions: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/search?categoryId=1&city=Lahore&area=Anarkali']}>
+        <SearchResultsPage />
+      </MemoryRouter>
+    );
+
+    const emptyCard = await screen.findByTestId('search-empty-state');
+    expect(emptyCard.className).toContain('overflow-hidden');
+    const resetBtn = emptyCard.querySelector('button');
+    expect(resetBtn).not.toBeNull();
+    expect(resetBtn).toHaveClass('av-btn-wrap');
+  });
 });

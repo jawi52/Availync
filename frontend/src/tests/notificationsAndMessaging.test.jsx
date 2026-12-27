@@ -23,6 +23,7 @@ vi.mock('../services/notificationsApi.js', () => ({
     markAsRead: vi.fn(),
     markAllAsRead: vi.fn(),
     deleteNotification: vi.fn(),
+    clearAll: vi.fn(),
   },
 }));
 
@@ -145,6 +146,73 @@ describe('Navbar, NotificationsPage, and MessagesPage', () => {
 
     fireEvent.click(screen.getByText('Mark all as read'));
     await waitFor(() => expect(notificationsApi.markAllAsRead).toHaveBeenCalled());
+  });
+
+  it('deletes individual admin notifications, clears all, updates unread counts, and surfaces delete errors', async () => {
+    mockUseAuth.mockReturnValue({
+      isAuthenticated: true,
+      user: { id: 10, displayName: 'Sara Khan' },
+      isAdmin: false,
+      hasProviderProfile: false,
+      activeMode: 'customer',
+    });
+
+    notificationsApi.getNotifications.mockResolvedValue({
+      items: [
+        {
+          notificationId: 201,
+          eventType: 'Announcement:System',
+          title: '[High] Scheduled Maintenance',
+          description: 'System update tonight at 11 PM.',
+          relatedEntityType: null,
+          relatedEntityId: null,
+          isRead: false,
+          createdAtUtc: '2026-12-26T10:00:00Z',
+        },
+        {
+          notificationId: 202,
+          eventType: 'OfferReceived',
+          title: 'New offer received',
+          description: 'Provider sent an offer.',
+          relatedEntityType: 'ServiceRequest',
+          relatedEntityId: 5,
+          isRead: true,
+          createdAtUtc: '2026-12-26T09:00:00Z',
+        },
+      ],
+      totalCount: 2,
+    });
+    notificationsApi.deleteNotification
+      .mockRejectedValueOnce(new Error('Server encountered an unexpected error.'))
+      .mockResolvedValueOnce(null);
+    notificationsApi.clearAll.mockResolvedValue({ deletedCount: 1 });
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    try {
+      render(
+        <MemoryRouter>
+          <NotificationsPage />
+        </MemoryRouter>
+      );
+
+      expect(await screen.findByText('[High] Scheduled Maintenance')).toBeInTheDocument();
+
+      const deleteButtons = screen.getAllByText('Delete');
+      fireEvent.click(deleteButtons[0]);
+      expect(await screen.findByText(/Server encountered an unexpected error/i)).toBeInTheDocument();
+
+      fireEvent.click(screen.getAllByText('Delete')[0]);
+      await waitFor(() => expect(notificationsApi.deleteNotification).toHaveBeenCalledWith(201));
+      await waitFor(() =>
+        expect(screen.queryByText('[High] Scheduled Maintenance')).not.toBeInTheDocument()
+      );
+
+      fireEvent.click(screen.getByText('Clear all'));
+      await waitFor(() => expect(notificationsApi.clearAll).toHaveBeenCalledWith('customer'));
+      expect(await screen.findByText('No notifications yet')).toBeInTheDocument();
+    } finally {
+      confirmSpy.mockRestore();
+    }
   });
 
   it('renders conversations, sends a message, and shows cleared state when job completes', async () => {

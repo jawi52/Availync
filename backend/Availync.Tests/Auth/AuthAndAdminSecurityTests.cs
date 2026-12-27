@@ -56,6 +56,102 @@ public sealed class AuthAndAdminSecurityTests
     }
 
     [Fact]
+    public void StartGoogleLogin_normalizes_www_of_allowed_origin_to_canonical_apex_and_rejects_untrusted()
+    {
+        var userManager = new TestUserManager();
+        var authService = new FakeAuthService();
+        var signInManager = new TestSignInManager(userManager, authService);
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Authentication:Google:ClientId"] = "test-client-id",
+                ["Authentication:Google:ClientSecret"] = "test-client-secret",
+                ["Frontend:BaseUrl"] = "https://availync.app",
+                ["Frontend:AllowedOrigins:0"] = "https://availync.app"
+            })
+            .Build();
+        var controller = BuildAuthController(userManager, signInManager, authService, config, Environments.Production);
+
+        var wwwChallenge = Assert.IsType<ChallengeResult>(controller.StartGoogleLogin("https://www.availync.app", acceptTerms: true, termsVersion: AuthConstants.CurrentTermsVersion));
+        Assert.Equal("https://availync.app", wwwChallenge.Properties?.Items["availync:return-origin"]);
+        Assert.Equal("true", wwwChallenge.Properties?.Items["availync:terms-accepted"]);
+
+        Assert.IsType<BadRequestObjectResult>(controller.StartGoogleLogin("https://www.evil.example.com", acceptTerms: true));
+        Assert.IsType<BadRequestObjectResult>(controller.StartGoogleLogin("https://availync.app.evil.com", acceptTerms: true));
+    }
+
+    [Fact]
+    public async Task GoogleCallback_links_verified_google_identity_to_confirmed_existing_email_user_without_duplicates()
+    {
+        var existing = MakeUser(25, "existing@gmail.com", isActive: true, emailConfirmed: true);
+        existing.TermsAcceptedAtUtc = DateTime.UtcNow;
+        var userManager = new TestUserManager(existing, "Customer");
+        var authService = new FakeAuthService
+        {
+            ExternalAuthenticateResult = BuildExternalAuthenticateResult(
+                email: "existing@gmail.com",
+                termsAccepted: true,
+                returnOrigin: "http://localhost:5173")
+        };
+        var signInManager = new TestSignInManager(userManager, authService);
+        var controller = BuildAuthController(userManager, signInManager, authService);
+
+        var result = await controller.GoogleCallback();
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("http://localhost:5173/auth/callback?status=success", redirect.Url);
+        Assert.Null(userManager.CreatedUser);
+        Assert.Single(userManager.AddedLogins);
+        Assert.NotNull(authService.LastSignedInPrincipal);
+    }
+
+    [Fact]
+    public async Task GoogleCallback_rejects_silent_link_for_unverified_existing_email_user()
+    {
+        var unverified = MakeUser(26, "pending@gmail.com", isActive: true, emailConfirmed: false);
+        var userManager = new TestUserManager(unverified, "Customer");
+        var authService = new FakeAuthService
+        {
+            ExternalAuthenticateResult = BuildExternalAuthenticateResult(
+                email: "pending@gmail.com",
+                termsAccepted: true,
+                returnOrigin: "http://localhost:5173")
+        };
+        var signInManager = new TestSignInManager(userManager, authService);
+        var controller = BuildAuthController(userManager, signInManager, authService);
+
+        var result = await controller.GoogleCallback();
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("http://localhost:5173/auth/callback?status=account_exists_link_required", redirect.Url);
+        Assert.Empty(userManager.AddedLogins);
+        Assert.Null(authService.LastSignedInPrincipal);
+    }
+
+    [Fact]
+    public async Task GoogleCallback_rejects_locked_out_linked_user()
+    {
+        var linked = MakeUser(27, "locked@gmail.com", isActive: true, emailConfirmed: true);
+        linked.TermsAcceptedAtUtc = DateTime.UtcNow;
+        var userManager = new TestUserManager(linked, "Customer") { LinkedUser = linked, LockoutUsers = { linked.Id } };
+        var authService = new FakeAuthService
+        {
+            ExternalAuthenticateResult = BuildExternalAuthenticateResult(
+                email: "locked@gmail.com",
+                termsAccepted: true,
+                returnOrigin: "http://localhost:5173")
+        };
+        var signInManager = new TestSignInManager(userManager, authService);
+        var controller = BuildAuthController(userManager, signInManager, authService);
+
+        var result = await controller.GoogleCallback();
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("http://localhost:5173/auth/callback?status=account_locked", redirect.Url);
+        Assert.Null(authService.LastSignedInPrincipal);
+    }
+
+    [Fact]
     public async Task Normal_login_blocks_admin_accounts_from_ordinary_customer_endpoint()
     {
         var admin = MakeUser(10, "admin@availync.pk", isActive: true, emailConfirmed: true);
@@ -63,6 +159,10 @@ public sealed class AuthAndAdminSecurityTests
         var authService = new FakeAuthService();
         var signInManager = new TestSignInManager(userManager, authService);
         var controller = BuildAuthController(userManager, signInManager, authService);
+
+        var wrongResult = await controller.Login(new AuthController.LoginRequest("admin@availync.pk", "WrongPass#999"));
+        var wrongStatus = Assert.IsType<UnauthorizedObjectResult>(wrongResult);
+        Assert.DoesNotContain("admin_portal_required", wrongStatus.Value?.ToString() ?? string.Empty);
 
         var result = await controller.Login(new AuthController.LoginRequest("admin@availync.pk", "StrongPass#123"));
 
@@ -110,7 +210,30 @@ public sealed class AuthAndAdminSecurityTests
         // Step 2: Fetch setup key/uri using setupToken
         var setupInit = await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(setupToken));
         var setupOk = Assert.IsType<OkObjectResult>(setupInit);
-        Assert.Contains("otpauth://totp/Availync:", ExtractStringProperty(setupOk.Value!, "authenticatorUri"));
+        var uri = ExtractStringProperty(setupOk.Value!, "authenticatorUri");
+        var qrDataUrl = ExtractStringProperty(setupOk.Value!, "qrCodeDataUrl");
+        var sharedKey = ExtractStringProperty(setupOk.Value!, "sharedKey");
+        Assert.Contains("otpauth://totp/Availync:", uri);
+        Assert.Contains("issuer=Availync", uri);
+        Assert.Contains("algorithm=SHA1", uri);
+        Assert.Contains("digits=6", uri);
+        Assert.Contains("period=30", uri);
+        Assert.StartsWith("data:image/png;base64,", qrDataUrl);
+        Assert.Equal("Availync", ExtractStringProperty(setupOk.Value!, "issuer"));
+        Assert.Equal("admin@availync.pk", ExtractStringProperty(setupOk.Value!, "accountEmail"));
+        Assert.False(string.IsNullOrWhiteSpace(sharedKey));
+
+        // Step 2b: Calling GetMfaSetup again preserves the existing key (no unnecessary rotation)
+        var setupInitAgain = await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(setupToken));
+        var setupAgainOk = Assert.IsType<OkObjectResult>(setupInitAgain);
+        Assert.Equal(sharedKey, ExtractStringProperty(setupAgainOk.Value!, "sharedKey"));
+
+        // Step 2c: Invalid TOTP during enrollment does NOT enable TwoFactorEnabled
+        var badConfirm = await controller.ConfirmMfaSetup(
+            new AdminAuthController.MfaConfirmRequest("999999", setupToken),
+            CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(badConfirm);
+        Assert.False(admin.TwoFactorEnabled);
 
         // Step 3: Invalid setupToken rejected
         var invalidSetup = await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest("tampered-token"));
@@ -153,6 +276,108 @@ public sealed class AuthAndAdminSecurityTests
             new AdminAuthController.MfaVerifyRequest(RecoveryCode: recovery),
             CancellationToken.None);
         Assert.IsType<UnauthorizedObjectResult>(reuseVerify);
+
+        // Step 6: Already-enrolled admin CANNOT use GetMfaSetup with old setupToken
+        var postEnrollSetup = await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(setupToken));
+        Assert.IsType<UnauthorizedObjectResult>(postEnrollSetup);
+
+        // Step 7: Authenticated MFA-verified admin can regenerate recovery codes and re-enroll
+        controller.ControllerContext.HttpContext.User = authService.LastSignedInPrincipal!;
+        var regenBad = await controller.RegenerateRecoveryCodes(
+            new AdminAuthController.MfaRegenerateRequest("000000"),
+            CancellationToken.None);
+        Assert.IsType<UnauthorizedObjectResult>(regenBad);
+
+        var regenOk = Assert.IsType<OkObjectResult>(await controller.RegenerateRecoveryCodes(
+            new AdminAuthController.MfaRegenerateRequest("123456"),
+            CancellationToken.None));
+        var newCodes = ExtractStringArrayProperty(regenOk.Value!, "recoveryCodes");
+        Assert.Equal(10, newCodes.Length);
+
+        var reenrollRes = Assert.IsType<OkObjectResult>(await controller.StartMfaReenroll(
+            new AdminAuthController.MfaReenrollStartRequest("AdminSecret#123"),
+            CancellationToken.None));
+        Assert.Equal("mfa_setup_required", ExtractStringProperty(reenrollRes.Value!, "status"));
+        Assert.False(admin.TwoFactorEnabled);
+        Assert.True(await userManager.IsInRoleAsync(admin, "Admin"));
+    }
+
+    [Fact]
+    public async Task AdminMfa_unauthorized_reset_and_regen_are_rejected()
+    {
+        var admin = MakeUser(2, "admin@availync.pk", isActive: true, emailConfirmed: true, twoFactorEnabled: true);
+        var userManager = new TestUserManager(admin, "Admin") { ValidTotpCode = "123456" };
+        var authService = new FakeAuthService();
+        var signInManager = new TestSignInManager(userManager, authService) { PasswordCheckSucceeded = true };
+        var audit = new FakeAdminAuditService();
+        var controller = BuildAdminAuthController(userManager, signInManager, authService, audit);
+
+        // Unauthenticated requests rejected
+        Assert.IsType<UnauthorizedObjectResult>(await controller.RegenerateRecoveryCodes(
+            new AdminAuthController.MfaRegenerateRequest("123456"), CancellationToken.None));
+        Assert.IsType<UnauthorizedObjectResult>(await controller.StartMfaReenroll(
+            new AdminAuthController.MfaReenrollStartRequest("AdminSecret#123"), CancellationToken.None));
+        Assert.IsType<UnauthorizedObjectResult>(await controller.GetMfaSetup(
+            new AdminAuthController.MfaSetupInitRequest(null)));
+        Assert.True(admin.TwoFactorEnabled);
+    }
+
+    [Fact]
+    public async Task AdminMfa_expired_setup_token_and_non_admin_user_are_rejected()
+    {
+        var admin = MakeUser(3, "uzairumar.1029@gmail.com", isActive: true, emailConfirmed: true, twoFactorEnabled: false);
+        var userManager = new TestUserManager(admin, "Admin") { ValidTotpCode = "123456" };
+        var authService = new FakeAuthService();
+        var signInManager = new TestSignInManager(userManager, authService) { PasswordCheckSucceeded = true };
+        var audit = new FakeAdminAuditService();
+        var controller = BuildAdminAuthController(userManager, signInManager, authService, audit);
+
+        // Generate a setupToken with an already-expired lifetime using a separate protector
+        var services = new ServiceCollection();
+        services.AddDataProtection();
+        var dp = services.BuildServiceProvider().GetRequiredService<IDataProtectionProvider>();
+        var protector = dp.CreateProtector(AuthConstants.MfaSetupPurpose).ToTimeLimitedDataProtector();
+        var expiredToken = protector.Protect($"{admin.Id}|{admin.SecurityStamp}", DateTimeOffset.UtcNow.AddMinutes(-1));
+
+        Assert.IsType<UnauthorizedObjectResult>(await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(expiredToken)));
+        Assert.IsType<UnauthorizedObjectResult>(await controller.ConfirmMfaSetup(new AdminAuthController.MfaConfirmRequest("123456", expiredToken), CancellationToken.None));
+        Assert.False(admin.TwoFactorEnabled);
+
+        // Non-admin authenticated user cannot access admin MFA setup, confirm, regen, or reenroll endpoints
+        var customer = MakeUser(44, "customer@availync.pk", isActive: true, emailConfirmed: true, twoFactorEnabled: false);
+        var custManager = new TestUserManager(customer, "Customer");
+        var custController = BuildAdminAuthController(custManager, new TestSignInManager(custManager, authService), authService, audit);
+        custController.ControllerContext.HttpContext.User = new ClaimsPrincipal(
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, customer.Id.ToString())], IdentityConstants.ApplicationScheme));
+
+        Assert.IsType<UnauthorizedObjectResult>(await custController.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(null)));
+        Assert.IsType<UnauthorizedObjectResult>(await custController.ConfirmMfaSetup(new AdminAuthController.MfaConfirmRequest("123456", null), CancellationToken.None));
+        Assert.IsType<UnauthorizedObjectResult>(await custController.RegenerateRecoveryCodes(new AdminAuthController.MfaRegenerateRequest("123456"), CancellationToken.None));
+        Assert.IsType<UnauthorizedObjectResult>(await custController.StartMfaReenroll(new AdminAuthController.MfaReenrollStartRequest("Pass#1234"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task AdminMfa_preserves_preexisting_key_when_enrollment_not_yet_completed()
+    {
+        var admin = MakeUser(4, "uzairumar.1029@gmail.com", isActive: true, emailConfirmed: true, twoFactorEnabled: false);
+        var userManager = new TestUserManager(admin, "Admin") { ValidTotpCode = "123456" };
+        // Simulate an authenticator key already generated during provisioning before QR scan
+        await userManager.ResetAuthenticatorKeyAsync(admin);
+        var originalKey = await userManager.GetAuthenticatorKeyAsync(admin);
+
+        var authService = new FakeAuthService();
+        var signInManager = new TestSignInManager(userManager, authService) { PasswordCheckSucceeded = true };
+        var controller = BuildAdminAuthController(userManager, signInManager, authService, new FakeAdminAuditService());
+
+        var loginOk = Assert.IsType<OkObjectResult>(await controller.Login(
+            new AdminAuthController.AdminLoginRequest("uzairumar.1029@gmail.com", "AdminSecret#123"), CancellationToken.None));
+        Assert.Equal("mfa_setup_required", ExtractStringProperty(loginOk.Value!, "status"));
+        var setupToken = ExtractStringProperty(loginOk.Value!, "setupToken");
+
+        var setupOk = Assert.IsType<OkObjectResult>(await controller.GetMfaSetup(new AdminAuthController.MfaSetupInitRequest(setupToken)));
+        var uri = ExtractStringProperty(setupOk.Value!, "authenticatorUri");
+        Assert.Contains($"secret={originalKey}", uri);
+        Assert.Equal(originalKey, await userManager.GetAuthenticatorKeyAsync(admin));
     }
 
     [Fact]
@@ -272,13 +497,15 @@ public sealed class AuthAndAdminSecurityTests
     private static AuthController BuildAuthController(
         TestUserManager userManager,
         TestSignInManager signInManager,
-        FakeAuthService authService)
+        FakeAuthService authService,
+        IConfiguration? configOverride = null,
+        string? environmentName = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IAuthenticationService>(authService);
         var sp = services.BuildServiceProvider();
 
-        var config = new ConfigurationBuilder()
+        var config = configOverride ?? new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Authentication:Google:ClientId"] = "test-client-id",
@@ -297,7 +524,7 @@ public sealed class AuthAndAdminSecurityTests
             signInManager,
             new FakeProviderProfileRepo(),
             config,
-            new SimpleHostEnv(Environments.Development),
+            new SimpleHostEnv(environmentName ?? Environments.Development),
             new FakeAdminAuditService())
         {
             ControllerContext = new ControllerContext(actionContext),
@@ -434,6 +661,9 @@ public sealed class AuthAndAdminSecurityTests
         private readonly HashSet<string> _recoveryCodes = [];
         private string? _authKey;
         public ApplicationUser? CreatedUser { get; private set; }
+        public ApplicationUser? LinkedUser { get; set; }
+        public HashSet<int> LockoutUsers { get; } = [];
+        public List<UserLoginInfo> AddedLogins { get; } = [];
         public string ValidTotpCode { get; set; } = "123456";
 
         public override Task<ApplicationUser?> FindByEmailAsync(string email) =>
@@ -443,7 +673,16 @@ public sealed class AuthAndAdminSecurityTests
             Task.FromResult(_users.FirstOrDefault(u => u.Id.ToString() == userId));
 
         public override Task<ApplicationUser?> FindByLoginAsync(string loginProvider, string providerKey) =>
-            Task.FromResult<ApplicationUser?>(null);
+            Task.FromResult(LinkedUser);
+
+        public override Task<IList<UserLoginInfo>> GetLoginsAsync(ApplicationUser user) =>
+            Task.FromResult<IList<UserLoginInfo>>(AddedLogins.ToList());
+
+        public override Task<IdentityResult> AddLoginAsync(ApplicationUser user, UserLoginInfo login)
+        {
+            AddedLogins.Add(login);
+            return Task.FromResult(IdentityResult.Success);
+        }
 
         public override Task<IdentityResult> CreateAsync(ApplicationUser user)
         {
@@ -451,6 +690,9 @@ public sealed class AuthAndAdminSecurityTests
             _users.Add(user);
             return Task.FromResult(IdentityResult.Success);
         }
+
+        public override Task<bool> CheckPasswordAsync(ApplicationUser user, string password) =>
+            Task.FromResult(string.Equals(password, "StrongPass#123", StringComparison.Ordinal));
 
         public override Task<bool> IsInRoleAsync(ApplicationUser user, string role) =>
             Task.FromResult(_rolesByUser.TryGetValue(user.Id, out var roles) &&
@@ -494,7 +736,7 @@ public sealed class AuthAndAdminSecurityTests
             return Task.FromResult(IdentityResult.Failed(new IdentityError { Description = "Invalid recovery code." }));
         }
 
-        public override Task<bool> IsLockedOutAsync(ApplicationUser user) => Task.FromResult(false);
+        public override Task<bool> IsLockedOutAsync(ApplicationUser user) => Task.FromResult(LockoutUsers.Contains(user.Id));
         public override Task<IdentityResult> AccessFailedAsync(ApplicationUser user)
         {
             user.AccessFailedCount++;
@@ -503,6 +745,12 @@ public sealed class AuthAndAdminSecurityTests
         public override Task<IdentityResult> ResetAccessFailedCountAsync(ApplicationUser user)
         {
             user.AccessFailedCount = 0;
+            return Task.FromResult(IdentityResult.Success);
+        }
+
+        public override Task<IdentityResult> UpdateSecurityStampAsync(ApplicationUser user)
+        {
+            user.SecurityStamp = $"stamp-{user.Id}-{Guid.NewGuid():N}";
             return Task.FromResult(IdentityResult.Success);
         }
     }
@@ -535,6 +783,9 @@ public sealed class AuthAndAdminSecurityTests
             Task.FromResult(PasswordCheckSucceeded
                 ? Microsoft.AspNetCore.Identity.SignInResult.Success
                 : Microsoft.AspNetCore.Identity.SignInResult.Failed);
+
+        public override async Task SignInAsync(ApplicationUser user, bool isPersistent, string? authenticationMethod = null) =>
+            await authService.SignInAsync(new DefaultHttpContext(), IdentityConstants.ApplicationScheme, await CreateUserPrincipalAsync(user), null);
 
         public override async Task<ClaimsPrincipal> CreateUserPrincipalAsync(ApplicationUser user)
         {
@@ -619,3 +870,5 @@ public sealed class AuthAndAdminSecurityTests
         public Task<IdentityResult> UpdateAsync(ApplicationRole role, CancellationToken cancellationToken) => Task.FromResult(IdentityResult.Success);
     }
 }
+
+// Verifies Google OAuth origin checks, login enumeration defenses, admin MFA lifecycles, and role policies.

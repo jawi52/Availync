@@ -74,7 +74,7 @@ public class ProviderLoader : IProviderLoader
             FROM ProviderAvailabilityExceptions pae
             JOIN ProviderProfiles pp ON pp.user_id = pae.provider_user_id AND pp.profile_status = 'Active';
 
-            -- 5. Busy Intervals (Accepted or InProgress Jobs)
+            -- 5. Busy Intervals (Accepted or InProgress Jobs and Inspections)
             SELECT
                 ps.provider_user_id   AS ProviderUserId,
                 ro.proposed_start_utc AS StartUtc,
@@ -85,7 +85,16 @@ public class ProviderLoader : IProviderLoader
             JOIN RequestOffers ro ON ro.offer_id = j.accepted_offer_id
             JOIN ProviderProfiles pp ON pp.user_id = ps.provider_user_id AND pp.profile_status = 'Active'
             JOIN AspNetUsers pu ON pu.Id = pp.user_id AND pu.IsActive = 1 AND pu.EmailConfirmed = 1
-            WHERE j.status IN ('Accepted', 'InProgress');
+            WHERE j.status IN ('Accepted', 'InProgress')
+            UNION ALL
+            SELECT
+                si.provider_user_id   AS ProviderUserId,
+                si.proposed_start_utc AS StartUtc,
+                si.proposed_end_utc   AS EndUtc
+            FROM ServiceInspections si
+            JOIN ProviderProfiles pp ON pp.user_id = si.provider_user_id AND pp.profile_status = 'Active'
+            JOIN AspNetUsers pu ON pu.Id = pp.user_id AND pu.IsActive = 1 AND pu.EmailConfirmed = 1
+            WHERE si.status IN ('Accepted', 'InProgress');
         ";
 
         await using var connection = _connectionFactory.Create();
@@ -161,7 +170,7 @@ public class ProviderLoader : IProviderLoader
             FROM ProviderAvailabilityExceptions pae
             WHERE pae.provider_user_id = @ProviderId;
 
-            -- 5. Busy Intervals (Accepted or InProgress Jobs)
+            -- 5. Busy Intervals (Accepted or InProgress Jobs and Inspections)
             SELECT
                 ps.provider_user_id   AS ProviderUserId,
                 ro.proposed_start_utc AS StartUtc,
@@ -170,7 +179,14 @@ public class ProviderLoader : IProviderLoader
             JOIN ServiceRequests sr ON sr.request_id = j.request_id
             JOIN ProviderServices ps ON ps.provider_service_id = sr.provider_service_id
             JOIN RequestOffers ro ON ro.offer_id = j.accepted_offer_id
-            WHERE ps.provider_user_id = @ProviderId AND j.status IN ('Accepted', 'InProgress');
+            WHERE ps.provider_user_id = @ProviderId AND j.status IN ('Accepted', 'InProgress')
+            UNION ALL
+            SELECT
+                si.provider_user_id   AS ProviderUserId,
+                si.proposed_start_utc AS StartUtc,
+                si.proposed_end_utc   AS EndUtc
+            FROM ServiceInspections si
+            WHERE si.provider_user_id = @ProviderId AND si.status IN ('Accepted', 'InProgress');
         ";
 
         await using var connection = _connectionFactory.Create();

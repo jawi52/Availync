@@ -24,7 +24,7 @@ public sealed class PasswordResetService(
             var trimmed = email.Trim();
             var user = await users.FindByEmailAsync(trimmed);
 
-            if (user is null || !user.IsActive || !user.EmailConfirmed)
+            if (user is null || !user.IsActive || !user.EmailConfirmed || await users.IsInRoleAsync(user, "Admin"))
                 return;
 
             string token = await users.GeneratePasswordResetTokenAsync(user);
@@ -85,7 +85,10 @@ public sealed class PasswordResetService(
 
         var user = await users.FindByIdAsync(request.UserId.ToString());
 
-        if (user is null || !user.IsActive || !user.EmailConfirmed)
+        if (user is null || !user.IsActive || !user.EmailConfirmed || await users.IsInRoleAsync(user, "Admin"))
+            return PasswordResetOutcome.InvalidRequest;
+
+        if (await users.IsLockedOutAsync(user))
             return PasswordResetOutcome.InvalidRequest;
 
         string token;
@@ -129,13 +132,21 @@ public sealed class PasswordResetService(
 
         var trimmed = request.Email.Trim();
         var user = await users.FindByEmailAsync(trimmed);
-        if (user is null || !user.IsActive || !user.EmailConfirmed)
+        if (user is null || !user.IsActive || !user.EmailConfirmed || await users.IsInRoleAsync(user, "Admin"))
+            return PasswordResetOutcome.InvalidRequest;
+
+        if (await users.IsLockedOutAsync(user))
             return PasswordResetOutcome.InvalidRequest;
 
         var verify = await (otpStore?.VerifyAndConsumeAsync(user.Id, user.Email ?? trimmed, OtpPurpose.PasswordReset, request.Code, cancellationToken)
             ?? Task.FromResult(otpService.VerifyAndConsume(user.Id, user.Email ?? trimmed, OtpPurpose.PasswordReset, request.Code)));
         if (!verify.Succeeded)
+        {
+            await users.AccessFailedAsync(user);
             return PasswordResetOutcome.InvalidRequest;
+        }
+
+        await users.ResetAccessFailedCountAsync(user);
 
         var identityResetToken = await users.GeneratePasswordResetTokenAsync(user);
         var reset = await users.ResetPasswordAsync(user, identityResetToken, request.NewPassword);
@@ -189,3 +200,5 @@ public sealed class PasswordResetService(
         return Encoding.UTF8.GetString(Convert.FromBase64String(normalized));
     }
 }
+
+// Coordinates password-reset link and OTP flows for non-admin accounts with lockout tracking and security-stamp rotation.

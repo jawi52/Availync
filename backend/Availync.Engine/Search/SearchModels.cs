@@ -38,7 +38,12 @@ public sealed record SearchDiagnosis(
     IReadOnlyList<SearchConstraint> LimitingConstraints,
     string Explanation);
 
-public sealed record SearchHit(ProviderMatch Match, IReadOnlyList<string> RelaxedRequirements)
+public sealed record SearchHit(
+    ProviderMatch Match,
+    IReadOnlyList<string> RelaxedRequirements,
+    bool IsNearMissAvailability = false,
+    int? AvailabilityOffsetMinutes = null,
+    string? AvailabilityNote = null)
 {
     public bool IsRelaxed => RelaxedRequirements.Count > 0;
 }

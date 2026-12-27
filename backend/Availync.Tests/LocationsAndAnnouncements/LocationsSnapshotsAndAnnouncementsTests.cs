@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Availync.Tests.LocationsAndAnnouncements;
 
 [Collection("DatabaseIntegrationTests")]
+[Trait("Category", "DatabaseIntegration")]
 public class LocationsSnapshotsAndAnnouncementsTests : IAsyncLifetime
 {
     private readonly string _connectionString;
@@ -204,3 +205,5 @@ public class LocationsSnapshotsAndAnnouncementsTests : IAsyncLifetime
             """, new { AId = AdminUserId, CId = CustomerUserId, PId = ProviderUserId });
     }
 }
+
+// Integration-tests location lookups, destination snapshots, and admin announcements against LocalDB.

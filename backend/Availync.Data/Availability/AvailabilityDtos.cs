@@ -9,9 +9,12 @@ public sealed record AvailabilityExceptionDto(
     bool IsAvailable,
     string? Reason);
 
+public sealed record BookedJobIntervalDto(DateTime StartsAtUtc, DateTime EndsAtUtc);
+
 public sealed record ProviderAvailabilityDto(
     IReadOnlyList<WeeklyRuleDto> WeeklyRules,
-    IReadOnlyList<AvailabilityExceptionDto> Exceptions);
+    IReadOnlyList<AvailabilityExceptionDto> Exceptions,
+    IReadOnlyList<BookedJobIntervalDto>? BookedJobs = null);
 
 public sealed record CreateAvailabilityExceptionCommand(
     DateTime StartsAtUtc,
@@ -20,3 +23,5 @@ public sealed record CreateAvailabilityExceptionCommand(
     string? Reason);
 
 public sealed record EffectiveAvailabilityIntervalDto(DateTime StartsAtUtc, DateTime EndsAtUtc);
+
+// Declares DTOs for weekly rules, exceptions, booked job intervals, and effective availability windows.
