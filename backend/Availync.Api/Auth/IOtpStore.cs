@@ -136,7 +136,7 @@ public sealed class SqlOtpStore : IOtpStore
 
         if (ToUtcOffset(record.ExpiresAtUtc) <= now)
         {
-            await conn.ExecuteAsync(new CommandDefinition("UPDATE dbo.AuthOtpCodes SET is_consumed=1 WHERE otp_id=@Id;",
+            await conn.ExecuteAsync(new CommandDefinition("UPDATE dbo.AuthOtpCodes SET is_consumed=1 WHERE otp_id=@OtpId;",
                 new { record.OtpId }, tx, cancellationToken: ct));
             await tx.CommitAsync(ct);
             return new OtpVerifyOutcome(false, "otp_expired", "Verification code has expired. Please request a new code.");
@@ -144,7 +144,7 @@ public sealed class SqlOtpStore : IOtpStore
 
         if (record.FailedAttempts >= _maxAttempts)
         {
-            await conn.ExecuteAsync(new CommandDefinition("UPDATE dbo.AuthOtpCodes SET is_consumed=1 WHERE otp_id=@Id;",
+            await conn.ExecuteAsync(new CommandDefinition("UPDATE dbo.AuthOtpCodes SET is_consumed=1 WHERE otp_id=@OtpId;",
                 new { record.OtpId }, tx, cancellationToken: ct));
             await tx.CommitAsync(ct);
             return new OtpVerifyOutcome(false, "otp_attempts_exceeded", "Too many incorrect verification attempts. Request a new code.");
@@ -166,7 +166,7 @@ public sealed class SqlOtpStore : IOtpStore
             await conn.ExecuteAsync(new CommandDefinition("""
                 UPDATE dbo.AuthOtpCodes
                 SET failed_attempts=@Failed, is_consumed=CASE WHEN @Failed >= @MaxAttempts THEN 1 ELSE is_consumed END
-                WHERE otp_id=@Id;
+                WHERE otp_id=@OtpId;
                 """, new { Failed = failed, MaxAttempts = _maxAttempts, record.OtpId }, tx, cancellationToken: ct));
             await tx.CommitAsync(ct);
             return failed >= _maxAttempts
@@ -174,7 +174,7 @@ public sealed class SqlOtpStore : IOtpStore
                 : new OtpVerifyOutcome(false, "otp_incorrect", "Incorrect verification code.");
         }
 
-        await conn.ExecuteAsync(new CommandDefinition("UPDATE dbo.AuthOtpCodes SET is_consumed=1 WHERE otp_id=@Id;",
+        await conn.ExecuteAsync(new CommandDefinition("UPDATE dbo.AuthOtpCodes SET is_consumed=1 WHERE otp_id=@OtpId;",
             new { record.OtpId }, tx, cancellationToken: ct));
         await tx.CommitAsync(ct);
         return new OtpVerifyOutcome(true);

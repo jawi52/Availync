@@ -207,10 +207,41 @@ public sealed class AuthController(
                 return Redirect($"{frontend}/auth/callback?status=admin_portal_required");
             }
 
-            if (!existingEmailUser.EmailConfirmed)
+            bool wasUnconfirmed = !existingEmailUser.EmailConfirmed;
+            if (wasUnconfirmed)
             {
-                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-                return Redirect($"{frontend}/auth/callback?status=account_exists_link_required");
+                if (existingEmailUser.TermsAcceptedAtUtc is null && !oauthTermsAccepted)
+                {
+                    await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                    return Redirect($"{frontend}/auth/callback?status=terms_required");
+                }
+
+                // Clear any unverified password before confirming via authoritative Google OAuth to prevent pre-hijacking.
+                if (await users.HasPasswordAsync(existingEmailUser))
+                {
+                    var removePwd = await users.RemovePasswordAsync(existingEmailUser);
+                    if (!removePwd.Succeeded)
+                    {
+                        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                        return Redirect($"{frontend}/auth/callback?status=account_update_failed");
+                    }
+                    await users.UpdateSecurityStampAsync(existingEmailUser);
+                }
+
+                existingEmailUser.EmailConfirmed = true;
+                if (existingEmailUser.TermsAcceptedAtUtc is null)
+                {
+                    existingEmailUser.TermsAcceptedAtUtc = DateTime.UtcNow;
+                }
+                var confirmUpdate = await users.UpdateAsync(existingEmailUser);
+                if (!confirmUpdate.Succeeded)
+                {
+                    await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                    return Redirect($"{frontend}/auth/callback?status=account_update_failed");
+                }
+                if (auditService is not null)
+                    await auditService.RecordTermsAcceptanceAsync(existingEmailUser.Id, termsVersion, "GoogleOAuth", HttpContext.RequestAborted);
+                await ConsumePendingVerificationOtpsAsync(existingEmailUser.Id, HttpContext.RequestAborted);
             }
 
             if (existingEmailUser.TermsAcceptedAtUtc is null)
@@ -251,13 +282,16 @@ public sealed class AuthController(
             await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
             if (!string.IsNullOrWhiteSpace(existingEmailUser.Email))
             {
-                await QueueOrSendEmailSafeAsync(
-                    existingEmailUser.Email,
-                    AvailyncEmailTemplates.BuildSecurityAlertEmail(
+                var emailContent = wasUnconfirmed
+                    ? AvailyncEmailTemplates.BuildWelcomeEmail(existingEmailUser.DisplayName, frontend)
+                    : AvailyncEmailTemplates.BuildSecurityAlertEmail(
                         existingEmailUser.DisplayName,
                         "Google sign-in linked",
                         $"Your verified Google account was used to sign in to Availync on {DateTimeOffset.UtcNow:yyyy-MM-dd HH:mm 'UTC'}.",
-                        $"{frontend}/account/security"),
+                        $"{frontend}/account/security");
+                await QueueOrSendEmailSafeAsync(
+                    existingEmailUser.Email,
+                    emailContent,
                     HttpContext.RequestAborted);
             }
             return Redirect($"{frontend}/auth/callback?status=success");
@@ -432,24 +466,52 @@ public sealed class AuthController(
             return BadRequest(new { error = "Passwords do not match." });
 
         var email = request.Email.Trim();
+        bool requireEmailOtp = configuration.GetValue<bool>("Authentication:RequireVerifiedEmailOtpOnRegister")
+            && otpService is not null
+            && emailService is not null;
+
         var existingUser = await users.FindByEmailAsync(email);
         if (existingUser is not null)
         {
             if (existingUser.IsActive && !existingUser.EmailConfirmed)
             {
+                string pendingMessage = "An unverified account with this email already exists. Enter your 6-digit verification code or request a new code.";
+                if (requireEmailOtp)
+                {
+                    try
+                    {
+                        var retryOtp = await IssueOtpAsync(existingUser.Id, email, OtpPurpose.EmailVerification, HttpContext.RequestAborted);
+                        if (retryOtp.Issued && !string.IsNullOrWhiteSpace(retryOtp.Code))
+                        {
+                            await SendEmailSafeAsync(
+                                email,
+                                AvailyncEmailTemplates.BuildEmailVerificationOtpEmail(
+                                    existingUser.DisplayName,
+                                    retryOtp.Code,
+                                    retryOtp.ExpiryMinutes),
+                                HttpContext.RequestAborted);
+                            pendingMessage = "An unverified account already exists for this email. We sent a fresh 6-digit verification code to your inbox.";
+                        }
+                        else if (retryOtp.CooldownRemainingSeconds > 0)
+                        {
+                            pendingMessage = $"An unverified account already exists for this email. Enter your existing 6-digit code or wait {retryOtp.CooldownRemainingSeconds}s to request a new one.";
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        logger?.LogWarning(ex, "Could not re-issue verification OTP on registration retry for UserId={UserId}.", existingUser.Id);
+                    }
+                }
+
                 return Conflict(new
                 {
                     error = "email_verification_required",
-                    message = "An unverified account with this email already exists. Enter your 6-digit verification code or request a new code.",
+                    message = pendingMessage,
                     email = existingUser.Email
                 });
             }
             return Conflict(new { error = "An account with this email already exists." });
         }
-
-        bool requireEmailOtp = configuration.GetValue<bool>("Authentication:RequireVerifiedEmailOtpOnRegister")
-            && otpService is not null
-            && emailService is not null;
 
         if (!environment.IsDevelopment() && requireEmailOtp && !emailService!.IsDeliveryEnabled)
         {
@@ -1089,6 +1151,36 @@ public sealed class AuthController(
         }
 
         await HttpContext.SignInAsync(IdentityConstants.ApplicationScheme, principal);
+    }
+
+    private async Task ConsumePendingVerificationOtpsAsync(int userId, CancellationToken ct)
+    {
+        if (sqlConnectionFactory is null)
+            return;
+        try
+        {
+            await using var conn = sqlConnectionFactory.Create();
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                IF OBJECT_ID(N'dbo.AuthOtpCodes', N'U') IS NOT NULL
+                    UPDATE dbo.AuthOtpCodes SET is_consumed = 1
+                    WHERE user_id = @UserId AND purpose = @Purpose AND is_consumed = 0;
+                """;
+            var pUser = cmd.CreateParameter();
+            pUser.ParameterName = "@UserId";
+            pUser.Value = userId;
+            cmd.Parameters.Add(pUser);
+            var pPurpose = cmd.CreateParameter();
+            pPurpose.ParameterName = "@Purpose";
+            pPurpose.Value = OtpPurpose.EmailVerification.ToString();
+            cmd.Parameters.Add(pPurpose);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Could not consume pending verification OTPs for UserId={UserId}.", userId);
+        }
     }
 
     private async Task CleanupPendingUserDataAsync(int userId, CancellationToken ct)

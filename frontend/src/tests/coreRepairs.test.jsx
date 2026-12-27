@@ -8,6 +8,7 @@ import DashboardLayout from '../layouts/DashboardLayout.jsx';
 import AdminLoginPage from '../pages/AdminLoginPage.jsx';
 import LandingPage from '../pages/LandingPage.jsx';
 import LegalPages from '../pages/LegalPages.jsx';
+import ProviderDashboardPage from '../pages/ProviderDashboardPage.jsx';
 import { AuthProvider, useAuth } from '../context/AuthContext.jsx';
 import { CookieConsentProvider } from '../context/CookieConsentContext.jsx';
 import { RealtimeProvider } from '../context/RealtimeContext.jsx';
@@ -443,6 +444,44 @@ describe('Core Availync Repairs', () => {
     expect(providerView.container.querySelector('aside a[href="/customer/messages"]')).toBeNull();
     expect(providerView.container.querySelector('.av-navbar a[href="/provider/messages"]')).not.toBeNull();
     expect(providerView.container.querySelector('.av-navbar a[href="/provider/notifications"]')).not.toBeNull();
+  });
+
+  it('ProviderDashboardPage incoming requests wrap long unbroken customer messages cleanly', async () => {
+    const unbroken = 'a'.repeat(160);
+    const fetchMock = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/api/auth/session')) {
+        return new Response(
+          JSON.stringify({ authenticated: true, user: { id: 6, displayName: 'Pro', roles: ['Customer', 'Provider'], hasProviderProfile: true } }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.includes('/api/provider/profile')) {
+        return new Response(JSON.stringify({ providerUserId: 6, profileStatus: 'Active' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.includes('/api/marketplace/requests/inbox') || u.includes('/api/requests/inbox')) {
+        return new Response(
+          JSON.stringify({ items: [{ requestId: 99, description: unbroken, locationLabel: 'Gulberg_Lahore_' + 'x'.repeat(80), status: 'Open', scheduledStartUtc: '2026-12-28T10:00:00Z' }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/provider/requests']}>
+        <AuthProvider>
+          <RealtimeProvider>
+            <ProviderDashboardPage initialTab="requests" />
+          </RealtimeProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const descEl = await screen.findByText(unbroken);
+    expect(descEl.className).toContain('av-wrap-anywhere');
+    expect(container.querySelector('.av-tag.flex-shrink-0')).not.toBeNull();
   });
 });
 

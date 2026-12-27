@@ -822,13 +822,13 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                   </div>
                 </div>
 
-                <div className="col-lg-4">
-                  <div className="av-card p-4 h-100 d-flex flex-column">
+                <div className="col-lg-4 min-w-0">
+                  <div className="av-card p-4 h-100 d-flex flex-column min-w-0">
                     <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
                       <h2 className="h6 fw-bold mb-0" style={{ color: 'var(--av-dark)' }}>
                         Incoming Requests
                       </h2>
-                      <Link to="/provider/requests" className="small text-decoration-none fw-semibold" style={{ color: 'var(--av-aubergine)', fontSize: '0.76rem' }}>
+                      <Link to="/provider/requests" className="small text-decoration-none fw-semibold flex-shrink-0" style={{ color: 'var(--av-aubergine)', fontSize: '0.76rem' }}>
                         View all
                       </Link>
                     </div>
@@ -836,13 +836,13 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                     {inbox.length === 0 ? (
                       <p className="small text-muted my-auto text-center py-3">No incoming requests right now.</p>
                     ) : (
-                      <div className="d-flex flex-column gap-3 my-auto">
+                      <div className="d-flex flex-column gap-3 my-auto min-w-0">
                         {inbox.slice(0, 3).map((r) => {
                           const rid = r.requestId || r.id;
                           return (
-                            <div key={rid} className="pb-2 border-bottom" style={{ borderColor: 'var(--av-border)' }}>
-                              <div className="d-flex justify-content-between align-items-start gap-2">
-                                <div className="min-w-0">
+                            <div key={rid} className="pb-2 border-bottom min-w-0" style={{ borderColor: 'var(--av-border)' }}>
+                              <div className="d-flex justify-content-between align-items-start gap-2 min-w-0">
+                                <div className="min-w-0 flex-grow-1">
                                   <div className="fw-semibold small text-dark text-truncate">{r.description}</div>
                                   <div className="text-muted text-truncate" style={{ fontSize: '0.74rem' }}>
                                     {r.locationLabel || 'Customer request'}
@@ -958,24 +958,24 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                 </div>
               </div>
 
-              <div className="av-card p-4 mb-4">
+              <div className="av-card p-4 mb-4 min-w-0">
                 <h2 className="h6 fw-bold mb-3">All incoming requests</h2>
                 {inbox.length === 0 ? (
                   <EmptyState title="Inbox empty" description="No customer requests have arrived yet." />
                 ) : (
-                  <div className="d-flex flex-column gap-3">
+                  <div className="d-flex flex-column gap-3 min-w-0">
                     {inbox.map((r) => {
                       const rid = r.requestId || r.id;
                       return (
-                        <div key={rid} className="p-3 rounded-3 border" style={{ borderColor: 'var(--av-border)' }}>
-                          <div className="d-flex justify-content-between align-items-start gap-2">
-                            <div>
-                              <div className="fw-bold">{r.description}</div>
-                              <div className="small text-muted">
+                        <div key={rid} className="p-3 rounded-3 border min-w-0" style={{ borderColor: 'var(--av-border)' }}>
+                          <div className="d-flex flex-wrap flex-sm-nowrap justify-content-between align-items-start gap-2 min-w-0">
+                            <div className="min-w-0 flex-grow-1">
+                              <div className="fw-bold av-wrap-anywhere">{r.description}</div>
+                              <div className="small text-muted av-wrap-anywhere">
                                 {r.locationLabel} &middot; {formatDateTimePkt(r.scheduledStartUtc)}
                               </div>
                             </div>
-                            <span className="av-tag av-tag-amber">{r.status}</span>
+                            <span className="av-tag av-tag-amber flex-shrink-0">{r.status}</span>
                           </div>
                           <div className="d-flex flex-wrap gap-2 mt-2 align-items-center">
                             {r.status === 'Open' && !r.activeInspectionId && !r.completedInspectionId && !r.activeOfferId && (

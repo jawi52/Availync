@@ -16,7 +16,8 @@ public sealed class ProviderProfileController(
     ICurrentUser currentUser,
     IProviderCatalogueRepository repository,
     IProviderIndexRefresher indexRefresher,
-    UserManager<ApplicationUser> users)
+    UserManager<ApplicationUser> users,
+    SignInManager<ApplicationUser>? signInManager = null)
     : ControllerBase
 {
     [HttpGet]
@@ -108,6 +109,9 @@ public sealed class ProviderProfileController(
                 if (!roleResult.Succeeded)
                     return Problem(statusCode: StatusCodes.Status500InternalServerError,
                         title: "The provider profile was saved, but role synchronization failed.");
+
+                if (signInManager is not null)
+                    await signInManager.RefreshSignInAsync(account);
             }
 
             await indexRefresher.RefreshProviderAsync(providerUserId);

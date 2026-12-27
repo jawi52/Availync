@@ -106,9 +106,10 @@ public sealed class AuthAndAdminSecurityTests
     }
 
     [Fact]
-    public async Task GoogleCallback_rejects_silent_link_for_unverified_existing_email_user()
+    public async Task GoogleCallback_resolves_unverified_pending_account_safely_without_otp_and_strips_unverified_password()
     {
         var unverified = MakeUser(26, "pending@gmail.com", isActive: true, emailConfirmed: false);
+        unverified.PasswordHash = "AQAAAA_unverified_hash";
         var userManager = new TestUserManager(unverified, "Customer");
         var authService = new FakeAuthService
         {
@@ -123,9 +124,11 @@ public sealed class AuthAndAdminSecurityTests
         var result = await controller.GoogleCallback();
 
         var redirect = Assert.IsType<RedirectResult>(result);
-        Assert.Equal("http://localhost:5173/auth/callback?status=account_exists_link_required", redirect.Url);
-        Assert.Empty(userManager.AddedLogins);
-        Assert.Null(authService.LastSignedInPrincipal);
+        Assert.Equal("http://localhost:5173/auth/callback?status=success", redirect.Url);
+        Assert.True(unverified.EmailConfirmed);
+        Assert.Null(unverified.PasswordHash);
+        Assert.Single(userManager.AddedLogins);
+        Assert.NotNull(authService.LastSignedInPrincipal);
     }
 
     [Fact]
@@ -663,6 +666,7 @@ public sealed class AuthAndAdminSecurityTests
         public ApplicationUser? CreatedUser { get; private set; }
         public ApplicationUser? LinkedUser { get; set; }
         public HashSet<int> LockoutUsers { get; } = [];
+        public HashSet<int> RemovedPasswordUsers { get; } = [];
         public List<UserLoginInfo> AddedLogins { get; } = [];
         public string ValidTotpCode { get; set; } = "123456";
 
@@ -692,7 +696,20 @@ public sealed class AuthAndAdminSecurityTests
         }
 
         public override Task<bool> CheckPasswordAsync(ApplicationUser user, string password) =>
-            Task.FromResult(string.Equals(password, "StrongPass#123", StringComparison.Ordinal));
+            Task.FromResult(!RemovedPasswordUsers.Contains(user.Id) && string.Equals(password, "StrongPass#123", StringComparison.Ordinal));
+
+        public override Task<bool> HasPasswordAsync(ApplicationUser user) =>
+            Task.FromResult(!RemovedPasswordUsers.Contains(user.Id) && !string.IsNullOrEmpty(user.PasswordHash));
+
+        public override Task<IdentityResult> RemovePasswordAsync(ApplicationUser user)
+        {
+            RemovedPasswordUsers.Add(user.Id);
+            user.PasswordHash = null;
+            return Task.FromResult(IdentityResult.Success);
+        }
+
+        public override Task<IdentityResult> UpdateAsync(ApplicationUser user) =>
+            Task.FromResult(IdentityResult.Success);
 
         public override Task<bool> IsInRoleAsync(ApplicationUser user, string role) =>
             Task.FromResult(_rolesByUser.TryGetValue(user.Id, out var roles) &&

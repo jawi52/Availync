@@ -11,6 +11,13 @@ body {
   color: var(--av-dark);
   -webkit-font-smoothing: antialiased;
   line-height: 1.5;
+  overflow-x: clip;
+}
+
+.av-wrap-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
 }
 
 a {
@@ -227,6 +234,7 @@ select.av-filter-pill {
   border: 1px solid var(--av-border);
   border-radius: var(--av-radius-md);
   box-shadow: var(--av-shadow-sm);
+  min-width: 0;
 }
 
 .av-card-lg {
@@ -234,6 +242,7 @@ select.av-filter-pill {
   border: 1px solid var(--av-border);
   border-radius: var(--av-radius-lg);
   box-shadow: var(--av-shadow-md);
+  min-width: 0;
 }
 
 .av-card-gradient {
@@ -604,6 +613,7 @@ select.av-filter-pill {
 .av-dash-main {
   flex: 1;
   min-width: 0;
+  overflow-x: clip;
   padding: 1.5rem 2rem 3rem;
   background-color: #F7FAF8;
   background-image: radial-gradient(rgba(31, 75, 63, 0.055) 1px, transparent 1px);

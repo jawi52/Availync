@@ -192,6 +192,29 @@ public sealed class OtpAndTransactionalEmailTests
         Assert.True(userManager.FindByEmail("bilal@availync.pk")!.EmailConfirmed);
         Assert.Equal(2, emailService.Sent.Count);
         Assert.Equal("Welcome to Availync", emailService.Sent[1].Content.Subject);
+
+        // Retrying verification after already verified does NOT send duplicate Welcome email
+        var retryVerify = await controller.VerifyEmailOtp(new AuthController.VerifyEmailOtpRequest("bilal@availync.pk", otpCode));
+        Assert.IsType<OkObjectResult>(retryVerify);
+        Assert.Equal(2, emailService.Sent.Count);
+
+        // Verified user can log in with email + password directly without OTP
+        var verifiedLogin = await controller.Login(new AuthController.LoginRequest("bilal@availync.pk", "StrongPass#1234"));
+        Assert.IsType<OkObjectResult>(verifiedLogin);
+
+        // Invalid credentials are rejected with 401
+        var badLogin = await controller.Login(new AuthController.LoginRequest("bilal@availync.pk", "WrongPass#9999"));
+        Assert.IsType<UnauthorizedObjectResult>(badLogin);
+    }
+
+    [Fact]
+    public void SqlOtpStore_does_not_use_undeclared_Id_parameter_in_otp_queries()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        var ioOtpStorePath = Path.Combine(repoRoot, "Availync.Api", "Auth", "IOtpStore.cs");
+        var source = File.ReadAllText(ioOtpStorePath);
+        Assert.DoesNotContain("WHERE otp_id=@Id", source, StringComparison.Ordinal);
+        Assert.Contains("WHERE otp_id=@OtpId", source, StringComparison.Ordinal);
     }
 
     [Fact]
