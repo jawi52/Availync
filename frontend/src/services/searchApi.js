@@ -11,6 +11,7 @@ export const searchApi = {
     api.post('/api/search/relaxed', { query, acceptedRelaxations }, { skipCsrf: true }),
   describeProblem: (description) => api.post('/api/search/describe', { description }, { skipCsrf: true }),
   getEngineHealth: () => api.get('/api/search/engine/health'),
+  getIndexedProviders: () => api.get('/api/search/engine/indexed-providers'),
   rebuildEngine: () => api.post('/api/search/engine/rebuild', {}),
   buildTeam: (payload) => api.post('/api/team-builder', payload),
 };

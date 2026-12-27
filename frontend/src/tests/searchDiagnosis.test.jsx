@@ -232,4 +232,18 @@ describe('SearchResultsPage zero-result diagnosis and relaxation apply', () => {
     expect(resetBtn).not.toBeNull();
     expect(resetBtn).toHaveClass('av-btn-wrap');
   });
+
+  it('renders inline service area map by default and supports show/hide toggle', async () => {
+    render(
+      <MemoryRouter initialEntries={['/search']}>
+        <SearchResultsPage />
+      </MemoryRouter>
+    );
+
+    const mapCard = await screen.findByTestId('search-results-map');
+    expect(mapCard).toBeInTheDocument();
+    const toggleBtn = screen.getByRole('button', { name: /hide map/i });
+    fireEvent.click(toggleBtn);
+    expect(screen.getByRole('button', { name: /show map/i })).toBeInTheDocument();
+  });
 });

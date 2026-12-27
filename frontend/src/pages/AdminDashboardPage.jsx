@@ -29,6 +29,13 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
   const [loading, setLoading] = useState(true);
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState(null);
+  const [showIndexedPros, setShowIndexedPros] = useState(false);
+  const [indexedPros, setIndexedPros] = useState([]);
+  const [indexedProsLoaded, setIndexedProsLoaded] = useState(false);
+  const [indexedProsLoading, setIndexedProsLoading] = useState(false);
+  const [indexedProsError, setIndexedProsError] = useState(null);
+  const [indexedProsSearch, setIndexedProsSearch] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
 
   const reviewsPageSize = 15;
   const auditPageSize = 15;
@@ -68,18 +75,64 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
     return () => clearTimeout(id);
   }, [loadAll]);
 
+  const loadIndexedProviders = useCallback(async () => {
+    setIndexedProsLoading(true);
+    setIndexedProsError(null);
+    try {
+      const data = await searchApi.getIndexedProviders();
+      setIndexedPros(Array.isArray(data?.providers) ? data.providers : []);
+      setIndexedProsLoaded(true);
+      setEngineHealth((prev) => ({
+        ...(prev || {}),
+        ready: data?.ready ?? prev?.ready,
+        activeProviderCount: data?.activeProviderCount ?? prev?.activeProviderCount,
+        categoryCount: data?.categoryCount ?? prev?.categoryCount,
+        skillCount: data?.skillCount ?? prev?.skillCount,
+      }));
+    } catch (err) {
+      setIndexedProsError(err);
+    } finally {
+      setIndexedProsLoading(false);
+    }
+  }, []);
+
+  const handleToggleIndexedPros = async () => {
+    const nextOpen = !showIndexedPros;
+    setShowIndexedPros(nextOpen);
+    if (nextOpen && !indexedProsLoading) {
+      await loadIndexedProviders();
+    }
+  };
+
   const handleRebuildIndex = async () => {
+    if (rebuilding) return;
     setRebuilding(true);
     setError(null);
+    setActionNotice('');
     try {
-      await searchApi.rebuildEngine();
+      const res = await searchApi.rebuildEngine();
       await loadAll();
+      if (showIndexedPros || indexedProsLoaded) {
+        await loadIndexedProviders();
+      }
+      setActionNotice(
+        `Search index rebuilt (${res?.activeProviderCount ?? 0} active indexed professionals).`
+      );
     } catch (err) {
       setError(err);
     } finally {
       setRebuilding(false);
     }
   };
+
+  const filteredIndexedPros = indexedPros.filter((p) => {
+    const q = indexedProsSearch.trim().toLowerCase();
+    if (!q) return true;
+    const nameMatch = String(p.name || '').toLowerCase().includes(q);
+    const catMatch = Array.isArray(p.categoryNames)
+      && p.categoryNames.some((c) => String(c).toLowerCase().includes(q));
+    return nameMatch || catMatch || String(p.providerId || '').includes(q);
+  });
 
   const handleToggleReview = async (reviewId, currentVisibility) => {
     setError(null);
@@ -124,6 +177,12 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
 
       {loading && <LoadingState message="Loading admin metrics..." />}
       <ErrorBanner error={error} onRetry={loadAll} />
+      {actionNotice && (
+        <div className="alert alert-success py-2 small d-flex align-items-center justify-content-between gap-2" role="status">
+          <span>{actionNotice}</span>
+          <button type="button" className="btn-close btn-sm" aria-label="Dismiss message" onClick={() => setActionNotice('')} />
+        </div>
+      )}
 
       {!loading && !error && (
         <>
@@ -176,23 +235,41 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
                 </div>
 
                 <div className="col-6 col-lg-3">
-                  <div className="av-card p-4 h-100 d-flex flex-column justify-content-between">
+                  <div
+                    className="av-card p-4 h-100 d-flex flex-column justify-content-between"
+                    style={showIndexedPros ? { borderColor: 'var(--av-aubergine)', boxShadow: 'var(--av-shadow-md)' } : undefined}
+                  >
                     <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
                       <span className="small fw-semibold text-dark">Indexed Pros</span>
-                      <span
-                        className="av-kpi-arrow border text-dark"
-                        style={{ borderColor: 'var(--av-border)' }}
-                        aria-hidden="true"
+                      <button
+                        type="button"
+                        onClick={handleToggleIndexedPros}
+                        disabled={indexedProsLoading}
+                        aria-expanded={showIndexedPros}
+                        aria-controls="indexed-pros-panel"
+                        aria-label="View indexed professionals"
+                        className="av-kpi-arrow border text-dark bg-white"
+                        style={{
+                          borderColor: showIndexedPros ? 'var(--av-aubergine)' : 'var(--av-border)',
+                          color: showIndexedPros ? 'var(--av-aubergine)' : undefined,
+                          cursor: indexedProsLoading ? 'wait' : 'pointer',
+                        }}
                       >
                         <ArrowUpRightIcon />
-                      </span>
+                      </button>
                     </div>
                     <div className="h2 fw-bold mb-2" style={{ color: 'var(--av-aubergine)' }}>
                       {engineHealth?.activeProviderCount ?? 0}
                     </div>
-                    <div className="small text-muted" style={{ fontSize: '0.75rem' }}>
-                      live in search engine
-                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleIndexedPros}
+                      disabled={indexedProsLoading}
+                      className="btn btn-link p-0 text-start small fw-semibold text-decoration-none"
+                      style={{ color: 'var(--av-aubergine)', fontSize: '0.75rem' }}
+                    >
+                      {indexedProsLoading ? 'Loading indexed pros...' : showIndexedPros ? 'Hide indexed list' : 'View live indexed pros →'}
+                    </button>
                   </div>
                 </div>
 
@@ -218,6 +295,120 @@ export default function AdminDashboardPage({ initialTab = 'overview' }) {
                   </div>
                 </div>
               </div>
+
+              {/* Row 1b: Interactive Indexed Professionals Panel */}
+              {showIndexedPros && (
+                <div id="indexed-pros-panel" className="av-card p-4 mb-4 overflow-hidden min-w-0" data-testid="indexed-pros-panel">
+                  <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                    <div className="min-w-0">
+                      <h2 className="h6 fw-bold mb-1" style={{ color: 'var(--av-dark)' }}>
+                        Indexed Professionals ({indexedPros.length})
+                      </h2>
+                      <p className="small text-muted mb-0">
+                        Active, email-confirmed professionals currently loaded in the live search engine snapshot.
+                      </p>
+                    </div>
+                    <div className="d-flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={loadIndexedProviders}
+                        disabled={indexedProsLoading || rebuilding}
+                        className="av-btn av-btn-outline btn-sm py-1 px-3"
+                      >
+                        {indexedProsLoading ? 'Refreshing...' : 'Refresh list'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRebuildIndex}
+                        disabled={rebuilding || indexedProsLoading}
+                        className="av-btn av-btn-aubergine btn-sm py-1 px-3"
+                      >
+                        {rebuilding ? 'Rebuilding...' : 'Rebuild index'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowIndexedPros(false)}
+                        className="av-btn av-btn-ghost btn-sm py-1 px-2"
+                        aria-label="Close indexed professionals panel"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mb-3" style={{ maxWidth: 320 }}>
+                    <input
+                      type="search"
+                      className="av-input av-input-pill"
+                      placeholder="Filter by name, category, or ID..."
+                      aria-label="Filter indexed professionals"
+                      value={indexedProsSearch}
+                      onChange={(e) => setIndexedProsSearch(e.target.value)}
+                    />
+                  </div>
+
+                  {indexedProsLoading && <LoadingState message="Loading indexed professionals..." />}
+                  <ErrorBanner error={indexedProsError} onRetry={loadIndexedProviders} />
+
+                  {!indexedProsLoading && !indexedProsError && filteredIndexedPros.length === 0 && (
+                    <div className="p-4 rounded-3 text-center small text-muted" style={{ backgroundColor: 'var(--av-cream-alt)' }}>
+                      {indexedPros.length === 0
+                        ? 'No eligible active professionals are currently indexed in the search engine.'
+                        : 'No indexed professionals match your filter.'}
+                    </div>
+                  )}
+
+                  {!indexedProsLoading && !indexedProsError && filteredIndexedPros.length > 0 && (
+                    <div className="table-responsive">
+                      <table className="table table-sm align-middle mb-0 small">
+                        <thead>
+                          <tr className="text-muted">
+                            <th>Provider</th>
+                            <th>Categories</th>
+                            <th>Rating</th>
+                            <th>Jobs</th>
+                            <th>Radius</th>
+                            <th>Skills</th>
+                            <th>Coordinates</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredIndexedPros.map((p) => (
+                            <tr key={p.providerId}>
+                              <td className="fw-semibold">
+                                <Link
+                                  to={`/providers/${p.providerId}`}
+                                  className="text-decoration-none"
+                                  style={{ color: 'var(--av-aubergine)' }}
+                                >
+                                  {p.name}
+                                </Link>
+                                <span className="text-muted ms-1" style={{ fontSize: '0.72rem' }}>
+                                  #{p.providerId}
+                                </span>
+                              </td>
+                              <td className="av-wrap-anywhere">
+                                {Array.isArray(p.categoryNames) && p.categoryNames.length > 0
+                                  ? p.categoryNames.join(', ')
+                                  : 'None'}
+                              </td>
+                              <td className="text-nowrap">
+                                {Number(p.rating || 0).toFixed(1)} ★ ({p.reviewCount ?? 0})
+                              </td>
+                              <td>{p.completedJobs ?? 0}</td>
+                              <td className="text-nowrap">{p.serviceRadiusKm ?? 0} km</td>
+                              <td>{p.skillCount ?? 0}</td>
+                              <td className="text-muted text-nowrap">
+                                {Number(p.latitude).toFixed(4)}, {Number(p.longitude).toFixed(4)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Row 2: Engine Health (4) + Marketplace Gauge (5) + Wavy Admin Actions (3) */}
               <div className="row g-3 mb-4">

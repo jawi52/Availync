@@ -14,6 +14,10 @@ body {
   overflow-x: clip;
 }
 
+.min-w-0 {
+  min-width: 0 !important;
+}
+
 .av-wrap-anywhere {
   overflow-wrap: anywhere;
   word-break: break-word;

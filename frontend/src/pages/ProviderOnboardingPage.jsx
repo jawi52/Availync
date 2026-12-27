@@ -22,7 +22,7 @@ const STEPS = [
 ];
 
 export default function ProviderOnboardingPage() {
-  const { isAuthenticated, refreshUser } = useAuth();
+  const { isAuthenticated, refreshUser, setActiveMode } = useAuth();
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
@@ -95,7 +95,7 @@ export default function ProviderOnboardingPage() {
     providersApi
       .getMyProfile()
       .then((prof) => {
-        if (!prof) return;
+        if (!prof) return null;
         const inferred = inferCityAndAreaFromProfile(prof, areas);
         if (inferred.city && inferred.area) {
           setLocationMode('area');
@@ -112,47 +112,48 @@ export default function ProviderOnboardingPage() {
         if (prof.serviceRadiusKm) setServiceRadiusKm(String(prof.serviceRadiusKm));
         if (prof.claimedExperienceYears != null) setClaimedExperienceYears(String(prof.claimedExperienceYears));
         if (prof.bio) setBio(prof.bio);
+        return prof;
+      })
+      .then((prof) => {
+        if (!prof || prof.profileStatus === 'Suspended' || hydratedRef.current) return;
+        hydratedRef.current = true;
+        return providersApi
+          .getMyListings()
+          .then((listings) => {
+            if (!Array.isArray(listings) || listings.length === 0) return;
+            const listing = listings[0];
+            if (listing.categoryId) {
+              const savedCategoryId = String(listing.categoryId);
+              setSkills([]);
+              setSkillsError(null);
+              setSkillsLoading(true);
+              setCategoryId(savedCategoryId);
+              if (Array.isArray(listing.skills)) {
+                const savedSkillIds = listing.skills.map((skill) => Number(skill.id)).filter((id) => id > 0);
+                catalogueApi
+                  .getCategorySkills(savedCategoryId)
+                  .then((categorySkills) => {
+                    const validIds = new Set((Array.isArray(categorySkills) ? categorySkills : []).map((skill) => skill.id));
+                    setSelectedSkillIds(savedSkillIds.filter((id) => validIds.has(id)));
+                  })
+                  .catch(() => setSelectedSkillIds([]));
+              }
+            }
+            if (listing.title) setListingTitle(listing.title);
+            if (listing.description) setListingDescription(listing.description);
+            if (listing.priceModel) setPriceModel(listing.priceModel);
+            if (listing.priceAmount != null) setBasePrice(String(listing.priceAmount));
+          })
+          .catch((err) => {
+            if (err?.status !== 404 && err?.status !== 403) setLoadError(err);
+          });
       })
       .catch((err) => {
-        if (err?.status !== 404) {
+        if (err?.status !== 404 && err?.status !== 403) {
           setLoadError(err);
         }
       });
   }, [isAuthenticated, refDataLoaded, areas]);
-
-  useEffect(() => {
-    if (!isAuthenticated || hydratedRef.current) return;
-    hydratedRef.current = true;
-
-    providersApi.getMyListings()
-      .then((listings) => {
-        if (!Array.isArray(listings) || listings.length === 0) return;
-        const listing = listings[0];
-        if (listing.categoryId) {
-          const savedCategoryId = String(listing.categoryId);
-          setSkills([]);
-          setSkillsError(null);
-          setSkillsLoading(true);
-          setCategoryId(savedCategoryId);
-          if (Array.isArray(listing.skills)) {
-            const savedSkillIds = listing.skills.map((skill) => Number(skill.id)).filter((id) => id > 0);
-            catalogueApi.getCategorySkills(savedCategoryId)
-              .then((categorySkills) => {
-                const validIds = new Set((Array.isArray(categorySkills) ? categorySkills : []).map((skill) => skill.id));
-                setSelectedSkillIds(savedSkillIds.filter((id) => validIds.has(id)));
-              })
-              .catch(() => setSelectedSkillIds([]));
-          }
-        }
-        if (listing.title) setListingTitle(listing.title);
-        if (listing.description) setListingDescription(listing.description);
-        if (listing.priceModel) setPriceModel(listing.priceModel);
-        if (listing.priceAmount != null) setBasePrice(String(listing.priceAmount));
-      })
-      .catch((err) => {
-        if (err?.status !== 404) setLoadError(err);
-      });
-  }, [isAuthenticated]);
 
   useEffect(() => {
     const requestId = ++skillRequestRef.current;
@@ -353,6 +354,9 @@ export default function ProviderOnboardingPage() {
 
       const updatedProfile = await providersApi.getMyProfile().catch(() => profRes);
       await refreshUser();
+      if (typeof setActiveMode === 'function') {
+        setActiveMode('provider');
+      }
       setSubmitResult(updatedProfile || profRes);
     } catch (err) {
       setValidationError(err);

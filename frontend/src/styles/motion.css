@@ -5,7 +5,7 @@
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -30,11 +30,11 @@
 }
 
 .av-page-enter {
-  animation: avFadeSlideUp var(--av-dur-step) var(--av-ease) both;
+  animation: avFadeSlideUp var(--av-dur-step) var(--av-ease) backwards;
 }
 
 .av-step-enter {
-  animation: avFadeSlideUp var(--av-dur-step) var(--av-ease) both;
+  animation: avFadeSlideUp var(--av-dur-step) var(--av-ease) backwards;
 }
 
 .av-modal-backdrop {

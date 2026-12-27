@@ -29,6 +29,21 @@ public sealed class SearchEngineAdminController : ControllerBase
         });
     }
 
+    [HttpGet("indexed-providers")]
+    [Authorize(Policy = AuthPolicies.Admin)]
+    public IActionResult IndexedProviders()
+    {
+        var providers = _host.GetIndexedProviders();
+        return Ok(new
+        {
+            ready = _host.IsReady,
+            activeProviderCount = _host.ProviderCount,
+            categoryCount = _host.CategoryCount,
+            skillCount = _host.SkillCount,
+            providers
+        });
+    }
+
     [HttpPost("rebuild")]
     [Authorize(Policy = AuthPolicies.Admin)]
     public async Task<IActionResult> Rebuild(

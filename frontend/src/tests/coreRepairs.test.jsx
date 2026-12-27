@@ -5,7 +5,9 @@ import BrandLogo from '../components/BrandLogo.jsx';
 import Footer from '../components/Footer.jsx';
 import Navbar from '../components/Navbar.jsx';
 import DashboardLayout from '../layouts/DashboardLayout.jsx';
+import AdminDashboardPage from '../pages/AdminDashboardPage.jsx';
 import AdminLoginPage from '../pages/AdminLoginPage.jsx';
+import CustomerDashboardPage from '../pages/CustomerDashboardPage.jsx';
 import LandingPage from '../pages/LandingPage.jsx';
 import LegalPages from '../pages/LegalPages.jsx';
 import ProviderDashboardPage from '../pages/ProviderDashboardPage.jsx';
@@ -482,6 +484,210 @@ describe('Core Availync Repairs', () => {
     const descEl = await screen.findByText(unbroken);
     expect(descEl.className).toContain('av-wrap-anywhere');
     expect(container.querySelector('.av-tag.flex-shrink-0')).not.toBeNull();
+  });
+
+  it('ProviderDashboardPage hides Send Final Job Offer once final job is completed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const u = String(url);
+        if (u.includes('/api/auth/session')) {
+          return new Response(
+            JSON.stringify({ authenticated: true, user: { id: 6, displayName: 'Pro', roles: ['Customer', 'Provider'], hasProviderProfile: true } }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (u.includes('/api/provider/profile')) {
+          return new Response(JSON.stringify({ providerUserId: 6, profileStatus: 'Active' }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (u.includes('/api/inspections')) {
+          return new Response(
+            JSON.stringify({
+              items: [{
+                inspectionId: 12,
+                requestId: 34,
+                providerUserId: 6,
+                customerUserId: 2,
+                customerName: 'Ali',
+                categoryName: 'Plumber',
+                status: 'Completed',
+                feeAmount: 800,
+                proposedStartUtc: '2026-12-28T10:00:00Z',
+                scopeDescription: 'Leak check',
+                hasLiveFinalOffer: true,
+                requestStatus: 'Accepted',
+                jobId: 77,
+                jobStatus: 'Completed',
+                canSendFinalOffer: false,
+              }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (u.includes('/api/requests/inbox') || u.includes('/api/marketplace/requests/inbox')) {
+          return new Response(
+            JSON.stringify({
+              items: [{
+                requestId: 34,
+                description: 'Pipe leak fix',
+                locationLabel: 'Gulberg',
+                status: 'Accepted',
+                completedInspectionId: 12,
+                activeOfferId: null,
+                jobId: 77,
+                jobStatus: 'Completed',
+              }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/provider/dashboard']}>
+        <AuthProvider>
+          <RealtimeProvider>
+            <ProviderDashboardPage initialTab="overview" />
+          </RealtimeProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect((await screen.findAllByText('Final job completed')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByRole('button', { name: /send final job offer/i })).toBeNull();
+  });
+
+  it('CustomerDashboardPage portals review modal to body, scrolls top on submit, and wraps Top Categories', async () => {
+    const scrollSpy = vi.fn();
+    window.scrollTo = scrollSpy;
+    const longCat = 'SuperLongUnbrokenHomeMaintenanceCategoryName';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, opts) => {
+        const u = String(url);
+        if (u.includes('/api/auth/session')) {
+          return new Response(
+            JSON.stringify({ authenticated: true, user: { id: 2, displayName: 'Sara', roles: ['Customer'], hasProviderProfile: false } }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (u.includes('/api/auth/csrf')) {
+          return new Response(JSON.stringify({ requestToken: 'tok-rev' }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (u.includes('/api/jobs/91/review') || (u.includes('/api/reviews') && opts?.method === 'POST')) {
+          return new Response(JSON.stringify({ reviewId: 5 }), { status: 201, headers: { 'content-type': 'application/json' } });
+        }
+        if (u.includes('/api/jobs')) {
+          return new Response(
+            JSON.stringify({
+              items: [{
+                jobId: 91,
+                customerUserId: 2,
+                providerUserId: 6,
+                providerName: 'Usman',
+                categoryName: longCat,
+                status: 'Completed',
+                agreedPrice: 12500,
+                completedAtUtc: new Date().toISOString(),
+                hasReview: false,
+              }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (u.includes('/api/requests')) {
+          return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/customer/dashboard']}>
+        <AuthProvider>
+          <RealtimeProvider>
+            <CustomerDashboardPage initialTab="overview" />
+          </RealtimeProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const catEl = await screen.findByText(longCat);
+    expect(catEl.className).toContain('av-wrap-anywhere');
+
+    const reviewBtn = screen.getByRole('button', { name: /write a review/i });
+    fireEvent.click(reviewBtn);
+
+    const backdrop = await screen.findByTestId('review-modal-backdrop');
+    expect(backdrop.parentElement).toBe(document.body);
+
+    fireEvent.click(screen.getByRole('button', { name: /submit review/i }));
+    expect(await screen.findByTestId('review-confirmation-banner')).toHaveTextContent(/review submitted/i);
+    expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+  });
+
+  it('AdminDashboardPage Indexed Pros button opens live indexed professionals panel', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const u = String(url);
+        if (u.includes('/api/search/engine/health')) {
+          return new Response(JSON.stringify({ ready: true, activeProviderCount: 1, categoryCount: 2, skillCount: 4 }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u.includes('/api/search/engine/indexed-providers')) {
+          return new Response(
+            JSON.stringify({
+              ready: true,
+              activeProviderCount: 1,
+              categoryCount: 2,
+              skillCount: 4,
+              providers: [{
+                providerId: 17,
+                name: 'Kamran Electrician',
+                rating: 4.8,
+                reviewCount: 9,
+                completedJobs: 12,
+                serviceRadiusKm: 15,
+                latitude: 31.5204,
+                longitude: 74.3587,
+                categoryNames: ['Electrician'],
+                skillCount: 3,
+              }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (u.includes('/api/dashboard/admin') || u.includes('/api/marketplace/dashboard/admin')) {
+          return new Response(JSON.stringify({ totalUsers: 5, activeProviders: 1, totalJobs: 12, completedJobs: 10, hiddenReviews: 0 }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ items: [], totalCount: 0 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <AuthProvider>
+          <RealtimeProvider>
+            <AdminDashboardPage initialTab="overview" />
+          </RealtimeProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const indexedBtn = await screen.findByRole('button', { name: /view indexed professionals/i });
+    fireEvent.click(indexedBtn);
+
+    expect(await screen.findByTestId('indexed-pros-panel')).toBeInTheDocument();
+    expect(await screen.findByText('Kamran Electrician')).toBeInTheDocument();
   });
 });
 

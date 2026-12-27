@@ -64,12 +64,12 @@ export default function RegisterPage() {
         confirmPassword,
         acceptTerms,
       });
-      if (res?.verificationRequired) {
+      if (res?.verificationRequired !== false) {
         setVerificationStep({
           email: email.trim(),
-          expiresInMinutes: res.expiresInMinutes || 5,
+          expiresInMinutes: res?.expiresInMinutes || 5,
         });
-        setInfoMessage(res.message || 'Enter the 6-digit verification code sent to your email.');
+        setInfoMessage(res?.message || 'Enter the 6-digit verification code sent to your email.');
         return;
       }
       await refreshUser();

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
+import { Link } from 'react-router-dom';
+import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { availabilityApi } from '../services/availabilityApi.js';
+import { providersApi } from '../services/providersApi.js';
 import {
   DAYS_OF_WEEK,
   formatDateTimePkt,
@@ -27,6 +29,8 @@ export default function ProviderAvailabilityPage() {
   const [saving, setSaving] = useState(false);
   const [submittingException, setSubmittingException] = useState(false);
   const [error, setError] = useState(null);
+  const [onboardingRequired, setOnboardingRequired] = useState(false);
+  const [suspended, setSuspended] = useState(false);
   const [saveMessage, setSaveMessage] = useState(null);
 
   const [showExForm, setShowExForm] = useState(false);
@@ -39,7 +43,22 @@ export default function ProviderAvailabilityPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setOnboardingRequired(false);
+    setSuspended(false);
     try {
+      const prof = await providersApi.getMyProfile().catch((err) => {
+        if (err?.status === 404) return null;
+        throw err;
+      });
+      if (!prof) {
+        setOnboardingRequired(true);
+        return;
+      }
+      if (prof.profileStatus === 'Suspended') {
+        setSuspended(true);
+        return;
+      }
+
       const now = new Date();
       const fromUtc = now.toISOString().replace(/\.\d{3}Z$/, 'Z');
       const toUtc = new Date(now.getTime() + 7 * 86400000).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -157,7 +176,7 @@ export default function ProviderAvailabilityPage() {
         <button
           type="button"
           onClick={handleSaveRules}
-          disabled={saving || loading}
+          disabled={saving || loading || onboardingRequired || suspended}
           className="av-btn av-btn-aubergine av-btn-press px-4"
         >
           {saving ? 'Saving...' : 'Save changes'}
@@ -170,7 +189,20 @@ export default function ProviderAvailabilityPage() {
         <div className="alert alert-success py-2 small">{saveMessage}</div>
       )}
 
-      {!loading && (
+      {!loading && onboardingRequired && (
+        <EmptyState
+          title="Complete your provider profile first"
+          description="Set up your base location and service details before configuring weekly availability."
+          action={<Link to="/become-a-pro" className="av-btn av-btn-aubergine av-btn-press btn-sm px-4">Start provider setup</Link>}
+        />
+      )}
+      {!loading && suspended && (
+        <div className="alert alert-warning small" role="alert">
+          Your provider profile is currently suspended and availability cannot be modified.
+        </div>
+      )}
+
+      {!loading && !onboardingRequired && !suspended && (
         <div className="row g-4">
 
           <div className="col-lg-7">

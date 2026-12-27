@@ -53,6 +53,69 @@ public sealed class EngineHost : IHostedService, IProviderIndexRefresher
     public int SkillCount =>
         _skills.Values.Sum(x => x.Count);
 
+    public IReadOnlyList<IndexedProviderDto> GetIndexedProviders()
+    {
+        var holder = Volatile.Read(ref _holder);
+        var snapshot = holder?.Current;
+        if (snapshot is null)
+            return Array.Empty<IndexedProviderDto>();
+
+        var categoryMap = _categories
+            .GroupBy(c => c.Id)
+            .ToDictionary(g => g.Key, g => g.First().Name);
+
+        return snapshot.Providers.Values
+            .Select(p =>
+            {
+                var catIds = p.Services.Values
+                    .Select(s => s.CategoryId)
+                    .Distinct()
+                    .OrderBy(id => id)
+                    .ToArray();
+                var catNames = catIds
+                    .Select(id => categoryMap.TryGetValue(id, out var name) ? name : $"Category #{id}")
+                    .ToArray();
+                var skillCount = p.Services.Values
+                    .SelectMany(s => s.SkillIds)
+                    .Distinct()
+                    .Count();
+
+                return new IndexedProviderDto(
+                    p.Id,
+                    p.Name,
+                    p.RatingAvg,
+                    p.ReviewCount,
+                    p.CompletedJobs,
+                    p.ClaimedExperienceYears ?? 0,
+                    p.ServiceRadiusKm,
+                    p.Latitude,
+                    p.Longitude,
+                    catIds,
+                    catNames,
+                    skillCount,
+                    p.WeeklyRules.Count);
+            })
+            .OrderByDescending(p => p.CompletedJobs)
+            .ThenByDescending(p => p.Rating)
+            .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    public sealed record IndexedProviderDto(
+        int ProviderId,
+        string Name,
+        double Rating,
+        int ReviewCount,
+        int CompletedJobs,
+        int ExperienceYears,
+        double ServiceRadiusKm,
+        double Latitude,
+        double Longitude,
+        IReadOnlyList<int> CategoryIds,
+        IReadOnlyList<string> CategoryNames,
+        int SkillCount,
+        int WeeklyRuleCount);
+
     public async Task StartAsync(
         CancellationToken cancellationToken)
     {

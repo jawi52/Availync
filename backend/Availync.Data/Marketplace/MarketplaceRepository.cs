@@ -748,10 +748,23 @@ public class MarketplaceRepository : IMarketplaceRepository
                     SELECT 1 FROM dbo.RequestOffers ro
                     WHERE ro.source_inspection_id = si.inspection_id
                       AND ro.status IN ('Pending','Accepted')
-                ) THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS HasLiveFinalOffer
+                ) THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS HasLiveFinalOffer,
+                r.status AS RequestStatus,
+                j.job_id AS JobId,
+                j.status AS JobStatus,
+                CAST(CASE WHEN si.status = 'Completed'
+                    AND r.status IN ('Open', 'Negotiating')
+                    AND j.job_id IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM dbo.RequestOffers ro
+                        WHERE ro.source_inspection_id = si.inspection_id
+                          AND ro.status IN ('Pending','Accepted')
+                    ) THEN 1 ELSE 0 END AS bit) AS CanSendFinalOffer
             FROM ServiceInspections si
+            JOIN ServiceRequests r ON r.request_id = si.request_id
             JOIN AspNetUsers pu ON pu.Id = si.provider_user_id
             JOIN AspNetUsers cu ON cu.Id = si.customer_user_id
+            LEFT JOIN Jobs j ON j.request_id = si.request_id
             WHERE si.request_id = @RequestId
             ORDER BY si.created_at ASC;
 
@@ -1938,7 +1951,18 @@ public class MarketplaceRepository : IMarketplaceRepository
                     SELECT 1 FROM RequestOffers fo
                     WHERE fo.source_inspection_id = si.inspection_id
                       AND fo.status IN ('Pending','Accepted')
-                ) THEN 1 ELSE 0 END AS bit) AS HasLiveFinalOffer
+                ) THEN 1 ELSE 0 END AS bit) AS HasLiveFinalOffer,
+                r.status AS RequestStatus,
+                j.job_id AS JobId,
+                j.status AS JobStatus,
+                CAST(CASE WHEN si.status = 'Completed'
+                    AND r.status IN ('Open', 'Negotiating')
+                    AND j.job_id IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM RequestOffers fo
+                        WHERE fo.source_inspection_id = si.inspection_id
+                          AND fo.status IN ('Pending','Accepted')
+                    ) THEN 1 ELSE 0 END AS bit) AS CanSendFinalOffer
             FROM ServiceInspections si
             JOIN ServiceRequests r ON r.request_id = si.request_id
             JOIN ProviderServices ps ON ps.provider_service_id = r.provider_service_id
@@ -1946,6 +1970,7 @@ public class MarketplaceRepository : IMarketplaceRepository
             JOIN AspNetUsers cu ON cu.Id = si.customer_user_id
             JOIN AspNetUsers pu ON pu.Id = si.provider_user_id
             LEFT JOIN Conversations conv ON conv.request_id = si.request_id
+            LEFT JOIN Jobs j ON j.request_id = si.request_id
             WHERE {roleFilter}
               {statusFilter}
             ORDER BY si.created_at DESC, si.inspection_id DESC
@@ -1986,7 +2011,11 @@ public class MarketplaceRepository : IMarketplaceRepository
             si.CancellationReason,
             si.ConversationId,
             si.ConversationStatus,
-            si.HasLiveFinalOffer
+            si.HasLiveFinalOffer,
+            si.RequestStatus,
+            si.JobId,
+            si.JobStatus,
+            si.CanSendFinalOffer
         )).ToList();
 
         return new PagedResult<InspectionListItemDto>(items, total, page, pageSize);
@@ -2024,11 +2053,24 @@ public class MarketplaceRepository : IMarketplaceRepository
                     SELECT 1 FROM RequestOffers fo
                     WHERE fo.source_inspection_id = si.inspection_id
                       AND fo.status IN ('Pending','Accepted')
-                ) THEN 1 ELSE 0 END AS bit) AS HasLiveFinalOffer
+                ) THEN 1 ELSE 0 END AS bit) AS HasLiveFinalOffer,
+                r.status AS RequestStatus,
+                j.job_id AS JobId,
+                j.status AS JobStatus,
+                CAST(CASE WHEN si.status = 'Completed'
+                    AND r.status IN ('Open', 'Negotiating')
+                    AND j.job_id IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM RequestOffers fo
+                        WHERE fo.source_inspection_id = si.inspection_id
+                          AND fo.status IN ('Pending','Accepted')
+                    ) THEN 1 ELSE 0 END AS bit) AS CanSendFinalOffer
             FROM ServiceInspections si
+            JOIN ServiceRequests r ON r.request_id = si.request_id
             JOIN AspNetUsers cu ON cu.Id = si.customer_user_id
             JOIN AspNetUsers pu ON pu.Id = si.provider_user_id
             LEFT JOIN Conversations conv ON conv.request_id = si.request_id
+            LEFT JOIN Jobs j ON j.request_id = si.request_id
             WHERE si.inspection_id = @InspectionId;
 
             SELECT
@@ -2411,6 +2453,14 @@ public class MarketplaceRepository : IMarketplaceRepository
                     throw new IllegalTransitionException("ServiceInspection", inspStatus.ToString(), "FinalOffer",
                         "A final job offer can only be sent after the inspection is completed.");
 
+                var existingJobId = await conn.ExecuteScalarAsync<int?>(@"
+                    SELECT TOP 1 job_id
+                    FROM Jobs WITH (UPDLOCK, HOLDLOCK)
+                    WHERE request_id = @RequestId;",
+                    new { RequestId = requestId }, trans);
+                if (existingJobId.HasValue)
+                    throw new ConcurrencyConflictException("A final job has already been created for this request.");
+
                 var liveOfferExists = await conn.ExecuteScalarAsync<int>(@"
                     SELECT COUNT(*)
                     FROM RequestOffers WITH (UPDLOCK, HOLDLOCK)
@@ -2781,7 +2831,11 @@ public class MarketplaceRepository : IMarketplaceRepository
             history,
             si.ConversationId,
             si.ConversationStatus,
-            si.HasLiveFinalOffer
+            si.HasLiveFinalOffer,
+            si.RequestStatus,
+            si.JobId,
+            si.JobStatus,
+            si.CanSendFinalOffer
         );
     }
 
@@ -2887,6 +2941,10 @@ public class MarketplaceRepository : IMarketplaceRepository
         public int? ConversationId { get; set; }
         public string? ConversationStatus { get; set; }
         public bool HasLiveFinalOffer { get; set; }
+        public string RequestStatus { get; set; } = "";
+        public int? JobId { get; set; }
+        public string? JobStatus { get; set; }
+        public bool CanSendFinalOffer { get; set; }
     }
 
     private sealed class RawInspectionHistoryRow
@@ -2927,6 +2985,10 @@ public class MarketplaceRepository : IMarketplaceRepository
         public int? ConversationId { get; set; }
         public string? ConversationStatus { get; set; }
         public bool HasLiveFinalOffer { get; set; }
+        public string RequestStatus { get; set; } = "";
+        public int? JobId { get; set; }
+        public string? JobStatus { get; set; }
+        public bool CanSendFinalOffer { get; set; }
     }
 
     private sealed class RawJobRow

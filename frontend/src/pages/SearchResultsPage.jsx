@@ -95,8 +95,9 @@ export default function SearchResultsPage() {
   const [whenDate, setWhenDate] = useState(() => searchParams.get('date') || '');
   const [whenTime, setWhenTime] = useState(() => searchParams.get('time') || '');
   const [otherSkillOpen, setOtherSkillOpen] = useState(false);
-  const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [showMap, setShowMap] = useState(true);
   const [sortBy, setSortBy] = useState('rank');
+  const mapSectionRef = useRef(null);
 
   const [searchOutcome, setSearchOutcome] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -673,74 +674,20 @@ export default function SearchResultsPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMapModalOpen((prev) => !prev)}
+                  onClick={() => {
+                    setShowMap(true);
+                    setTimeout(() => {
+                      mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 0);
+                  }}
                   className="av-btn av-btn-aubergine av-btn-press flex-fill px-3 text-nowrap"
                   style={{ height: 42, fontSize: '0.82rem' }}
-                  aria-expanded={mapModalOpen}
-                  title="Pick a location from the interactive map"
+                  aria-expanded={showMap}
+                  title="Pin or view providers on the interactive map"
                 >
                   Select from map
                 </button>
               </div>
-
-              {mapModalOpen && (
-                <>
-                  <div
-                    className="position-fixed top-0 start-0 w-100 h-100"
-                    style={{ zIndex: 1040 }}
-                    onClick={() => setMapModalOpen(false)}
-                    aria-hidden="true"
-                  />
-                  <div
-                    className="av-card p-3 position-absolute end-0"
-                    style={{
-                      top: 'calc(100% + 10px)',
-                      width: 'min(440px, calc(100vw - 2rem))',
-                      zIndex: 1050,
-                      boxShadow: 'var(--av-shadow-lg)',
-                      border: '1px solid var(--av-border-strong)',
-                    }}
-                    role="dialog"
-                    aria-label="Select location from map"
-                  >
-                    <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
-                      <span className="small fw-semibold" style={{ color: 'var(--av-dark)' }}>
-                        Click map to pin location
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-link btn-sm p-0 text-decoration-none fw-semibold"
-                        style={{ color: 'var(--av-muted)' }}
-                        onClick={() => setMapModalOpen(false)}
-                      >
-                        Close
-                      </button>
-                    </div>
-                    <AvailyncMap
-                      center={activeLocation || { lat: 31.5204, lng: 74.3587 }}
-                      zoom={activeLocation ? 13 : 11}
-                      destinationPin={activeLocation}
-                      onSelectDestination={({ lat, lng }) => {
-                        setCustomCoords({
-                          lat,
-                          lng,
-                          label: `Map Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
-                        });
-                        setMapModalOpen(false);
-                      }}
-                      markers={results
-                        .filter((h) => h.provider?.latitude != null && h.provider?.longitude != null)
-                        .map((h) => ({
-                          id: h.provider.id,
-                          lat: h.provider.latitude,
-                          lng: h.provider.longitude,
-                          title: `${h.provider.name}${h.quotedPrice != null ? ` · ${formatPkr(h.quotedPrice)}` : ''}`,
-                        }))}
-                      height={280}
-                    />
-                  </div>
-                </>
-              )}
             </div>
           </div>
 
@@ -943,6 +890,62 @@ export default function SearchResultsPage() {
           )}
           {loading && <LoadingState message="Searching ranked providers..." />}
           <ErrorBanner error={error} onRetry={runSearch} />
+
+          {/* Inline Interactive Map (visible by default for Find a Professional) */}
+          <div
+            ref={mapSectionRef}
+            className="av-card p-3 mb-4 overflow-hidden min-w-0"
+            data-testid="search-results-map"
+          >
+            <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+              <div className="min-w-0">
+                <h2 className="h6 fw-bold mb-0" style={{ color: 'var(--av-dark)' }}>
+                  Service area map
+                </h2>
+                <p className="small text-muted mb-0">
+                  {(() => {
+                    const pinCount = results.filter((h) => h.provider?.latitude != null && h.provider?.longitude != null).length;
+                    if (!activeLocation) return 'Click anywhere on the map to pin your location across Pakistan.';
+                    if (pinCount > 0) return `Showing ${pinCount} provider ${pinCount === 1 ? 'pin' : 'pins'} near ${activeLocation.label || 'your selected location'}. Click anywhere on the map to move your pin.`;
+                    return `Showing your selected search area near ${activeLocation.label || 'your location'}. Click anywhere on the map to move your pin.`;
+                  })()}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMap((prev) => !prev)}
+                className="av-btn av-btn-outline btn-sm py-1 px-3 flex-shrink-0"
+                aria-expanded={showMap}
+              >
+                {showMap ? 'Hide map' : 'Show map'}
+              </button>
+            </div>
+            {showMap && (
+              <div style={{ minHeight: 300 }}>
+                <AvailyncMap
+                  center={activeLocation || { lat: 31.5204, lng: 74.3587 }}
+                  zoom={activeLocation ? 12 : 10}
+                  destinationPin={activeLocation}
+                  onSelectDestination={({ lat, lng }) => {
+                    setCustomCoords({
+                      lat,
+                      lng,
+                      label: `Map Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+                    });
+                  }}
+                  markers={results
+                    .filter((h) => h.provider?.latitude != null && h.provider?.longitude != null)
+                    .map((h) => ({
+                      id: h.provider.id,
+                      lat: h.provider.latitude,
+                      lng: h.provider.longitude,
+                      title: `${h.provider.name}${h.quotedPrice != null ? ` · ${formatPkr(h.quotedPrice)}` : ''}`,
+                    }))}
+                  height={300}
+                />
+              </div>
+            )}
+          </div>
 
           {!loading && !error && (!categoryId || !activeLocation) && (
             <div className="av-card p-3 p-sm-4 p-md-5 text-center mb-4">

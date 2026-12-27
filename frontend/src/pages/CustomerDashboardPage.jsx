@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -208,6 +209,23 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
     setReviewJobId(null);
   };
 
+  useEffect(() => {
+    if (!reviewJobId) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !reviewSubmitting) {
+        setReviewError(null);
+        setReviewJobId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [reviewJobId, reviewSubmitting]);
+
   const handleSubmitReview = async (e) => {
     e.preventDefault();
     if (!reviewJobId || reviewSubmitting) return;
@@ -220,6 +238,12 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
       setReviewJobId(null);
       setReviewComment('');
       await loadData();
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.scrollTop = 0;
+      }
     } catch (err) {
       setReviewError(err);
     } finally {
@@ -512,6 +536,21 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
           {actionSuccess}
         </div>
       )}
+      {reviewDoneMsg && (
+        <div
+          className="alert alert-success py-2 small d-flex align-items-center justify-content-between gap-2"
+          role="status"
+          data-testid="review-confirmation-banner"
+        >
+          <span>{reviewDoneMsg}</span>
+          <button
+            type="button"
+            className="btn-close btn-sm"
+            aria-label="Dismiss confirmation"
+            onClick={() => setReviewDoneMsg(null)}
+          />
+        </div>
+      )}
 
       {!loading && !error && (
         <>
@@ -738,14 +777,14 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                 </div>
 
                 <div className="col-lg-4">
-                  <div className="av-card p-4 h-100 d-flex flex-column">
+                  <div className="av-card p-4 h-100 d-flex flex-column overflow-hidden min-w-0">
                     <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
-                      <h2 className="h6 fw-bold mb-0" style={{ color: 'var(--av-dark)' }}>
+                      <h2 className="h6 fw-bold mb-0 min-w-0 text-truncate" style={{ color: 'var(--av-dark)' }}>
                         Top Categories
                       </h2>
                       <Link
                         to="/request/new"
-                        className="av-btn av-btn-outline btn-sm py-0 px-2 text-decoration-none"
+                        className="av-btn av-btn-outline btn-sm py-0 px-2 text-decoration-none flex-shrink-0"
                         style={{ fontSize: '0.74rem' }}
                       >
                         + New
@@ -757,10 +796,10 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                         Complete a job to see category spending.
                       </div>
                     ) : (
-                      <div className="d-flex flex-column gap-3 my-auto">
+                      <div className="d-flex flex-column gap-3 my-auto min-w-0">
                         {categoryBreakdown.map((cat) => (
-                          <div key={cat.name} className="d-flex align-items-center justify-content-between gap-2">
-                            <div className="d-flex align-items-center gap-2 min-w-0">
+                          <div key={cat.name} className="d-flex align-items-start justify-content-between gap-2 min-w-0">
+                            <div className="d-flex align-items-center gap-2 flex-grow-1 min-w-0">
                               <span
                                 className="rounded-3 d-inline-flex align-items-center justify-content-center flex-shrink-0 fw-bold"
                                 style={{
@@ -773,14 +812,16 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
                               >
                                 {cat.name.slice(0, 2).toUpperCase()}
                               </span>
-                              <div className="min-w-0">
-                                <div className="small fw-semibold text-dark text-truncate">{cat.name}</div>
-                                <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                              <div className="min-w-0 flex-grow-1">
+                                <div className="small fw-semibold text-dark av-wrap-anywhere" title={cat.name}>
+                                  {cat.name}
+                                </div>
+                                <div className="text-muted text-nowrap" style={{ fontSize: '0.72rem' }}>
                                   {cat.count} {cat.count === 1 ? 'job' : 'jobs'}
                                 </div>
                               </div>
                             </div>
-                            <span className="small fw-bold text-nowrap" style={{ color: 'var(--av-aubergine)' }}>
+                            <span className="small fw-bold text-nowrap flex-shrink-0 text-end" style={{ color: 'var(--av-aubergine)' }}>
                               {formatPkr(cat.spent)}
                             </span>
                           </div>
@@ -1392,102 +1433,119 @@ export default function CustomerDashboardPage({ initialTab = 'overview' }) {
               </div>
             </>
           )}
-          {reviewJobId && (
-            <div
-              className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
-              style={{ backgroundColor: 'rgba(19, 46, 38, 0.55)', zIndex: 1060 }}
-              role="dialog"
-              aria-modal="true"
-              aria-label="Write a review"
-            >
-              <div className="av-card p-4 w-100" style={{ maxWidth: 440, boxShadow: 'var(--av-shadow-lg)' }}>
-                <div className="d-flex align-items-center justify-content-between mb-3">
-                  <h2 className="h5 fw-bold mb-0" style={{ color: 'var(--av-dark)' }}>
-                    Write a review
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={closeReviewModal}
-                    className="btn-close"
-                    aria-label="Close review modal"
-                  />
-                </div>
-                <form onSubmit={handleSubmitReview} className="d-flex flex-column gap-3">
-                  <div>
-                    <label htmlFor="review-job-select" className="form-label small fw-semibold mb-1">
-                      Completed job
-                    </label>
-                    <select
-                      id="review-job-select"
-                      className="form-select av-select"
-                      value={reviewJobId}
-                      onChange={(e) => {
-                        setReviewError(null);
-                        setReviewJobId(Number(e.target.value));
-                      }}
-                    >
-                      {(unreviewedCompletedJobs.length > 0 ? unreviewedCompletedJobs : completedJobs).map((j) => {
-                        const jid = j.jobId || j.id;
-                        return (
-                          <option key={jid} value={jid}>
-                            {j.providerName || 'Provider'} · {j.categoryName || 'Job'}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="review-rating-select" className="form-label small fw-semibold mb-1">
-                      Rating
-                    </label>
-                    <select
-                      id="review-rating-select"
-                      className="form-select av-select"
-                      value={reviewRating}
-                      onChange={(e) => setReviewRating(e.target.value)}
-                    >
-                      {[5, 4, 3, 2, 1].map((n) => (
-                        <option key={n} value={n}>
-                          {n} {n === 1 ? 'star' : 'stars'}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="review-comment-input" className="form-label small fw-semibold mb-1">
-                      Comment (optional)
-                    </label>
-                    <textarea
-                      id="review-comment-input"
-                      rows={3}
-                      className="av-textarea"
-                      placeholder="Share how the service went..."
-                      value={reviewComment}
-                      onChange={(e) => setReviewComment(e.target.value)}
-                    />
-                  </div>
-                  <ErrorBanner error={reviewError} />
-                  <div className="d-flex justify-content-end gap-2 pt-1">
+          {reviewJobId &&
+            createPortal(
+              <div
+                className="av-modal-backdrop position-fixed d-flex align-items-center justify-content-center p-3"
+                style={{
+                  inset: 0,
+                  width: '100vw',
+                  height: '100dvh',
+                  backgroundColor: 'rgba(19, 46, 38, 0.55)',
+                  zIndex: 1080,
+                  overflowY: 'auto',
+                  overscrollBehavior: 'contain',
+                }}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Write a review"
+                data-testid="review-modal-backdrop"
+                onMouseDown={(e) => {
+                  if (e.target === e.currentTarget && !reviewSubmitting) {
+                    closeReviewModal();
+                  }
+                }}
+              >
+                <div className="av-modal-dialog av-card p-4 w-100 my-auto" style={{ maxWidth: 440, boxShadow: 'var(--av-shadow-lg)' }}>
+                  <div className="d-flex align-items-center justify-content-between mb-3">
+                    <h2 className="h5 fw-bold mb-0" style={{ color: 'var(--av-dark)' }}>
+                      Write a review
+                    </h2>
                     <button
                       type="button"
                       onClick={closeReviewModal}
                       disabled={reviewSubmitting}
-                      className="av-btn av-btn-ghost btn-sm px-3"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={reviewSubmitting}
-                      className="av-btn av-btn-aubergine av-btn-press btn-sm px-4"
-                    >
-                      {reviewSubmitting ? 'Submitting...' : 'Submit review'}
-                    </button>
+                      className="btn-close"
+                      aria-label="Close review modal"
+                    />
                   </div>
-                </form>
-              </div>
-            </div>
-          )}
+                  <form onSubmit={handleSubmitReview} className="d-flex flex-column gap-3">
+                    <div>
+                      <label htmlFor="review-job-select" className="form-label small fw-semibold mb-1">
+                        Completed job
+                      </label>
+                      <select
+                        id="review-job-select"
+                        className="form-select av-select"
+                        value={reviewJobId}
+                        onChange={(e) => {
+                          setReviewError(null);
+                          setReviewJobId(Number(e.target.value));
+                        }}
+                      >
+                        {(unreviewedCompletedJobs.length > 0 ? unreviewedCompletedJobs : completedJobs).map((j) => {
+                          const jid = j.jobId || j.id;
+                          return (
+                            <option key={jid} value={jid}>
+                              {j.providerName || 'Provider'} · {j.categoryName || 'Job'}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="review-rating-select" className="form-label small fw-semibold mb-1">
+                        Rating
+                      </label>
+                      <select
+                        id="review-rating-select"
+                        className="form-select av-select"
+                        value={reviewRating}
+                        onChange={(e) => setReviewRating(e.target.value)}
+                      >
+                        {[5, 4, 3, 2, 1].map((n) => (
+                          <option key={n} value={n}>
+                            {n} {n === 1 ? 'star' : 'stars'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="review-comment-input" className="form-label small fw-semibold mb-1">
+                        Comment (optional)
+                      </label>
+                      <textarea
+                        id="review-comment-input"
+                        rows={3}
+                        className="av-textarea"
+                        placeholder="Share how the service went..."
+                        value={reviewComment}
+                        onChange={(e) => setReviewComment(e.target.value)}
+                      />
+                    </div>
+                    <ErrorBanner error={reviewError} />
+                    <div className="d-flex justify-content-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={closeReviewModal}
+                        disabled={reviewSubmitting}
+                        className="av-btn av-btn-ghost btn-sm px-3"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={reviewSubmitting}
+                        className="av-btn av-btn-aubergine av-btn-press btn-sm px-4"
+                      >
+                        {reviewSubmitting ? 'Submitting...' : 'Submit review'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>,
+              document.body
+            )}
         </>
       )}
     </div>

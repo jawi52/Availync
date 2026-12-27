@@ -45,6 +45,32 @@ function inspectionStatusTagClass(status) {
   return 'av-tag-aubergine';
 }
 
+function canSendFinalOfferForInspection(si) {
+  if (!si || si.status !== 'Completed') return false;
+  if (typeof si.canSendFinalOffer === 'boolean') return si.canSendFinalOffer;
+  if (si.hasLiveFinalOffer || si.jobId) return false;
+  if (si.requestStatus && si.requestStatus !== 'Open' && si.requestStatus !== 'Negotiating') return false;
+  return true;
+}
+
+function canSendFinalOfferForRequest(r, matchedInsp) {
+  if (!r || !r.completedInspectionId) return false;
+  if (r.status !== 'Open' && r.status !== 'Negotiating') return false;
+  if (r.jobId || r.activeOfferId) return false;
+  if (matchedInsp) return canSendFinalOfferForInspection(matchedInsp);
+  return true;
+}
+
+function getFinalJobBadgeForInspection(si) {
+  if (!si || si.status !== 'Completed') return null;
+  if (si.jobStatus === 'Completed') return { label: 'Final job completed', cls: 'av-tag-success' };
+  if (si.jobStatus === 'InProgress') return { label: 'Final job in progress', cls: 'av-tag-amber' };
+  if (si.jobStatus === 'Accepted') return { label: 'Final job booked', cls: 'av-tag-aubergine' };
+  if (si.requestStatus === 'Cancelled') return { label: 'Request cancelled', cls: 'av-tag-danger' };
+  if (si.hasLiveFinalOffer) return { label: 'Final offer sent', cls: 'av-tag-aubergine' };
+  return null;
+}
+
 export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const { user } = useAuth();
   const [summary, setSummary] = useState(null);
@@ -120,7 +146,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
       setIsDraftMode(draft);
 
       const [ruleList, jobList, inspList] = await Promise.all([
-        prof ? availabilityApi.getRules() : Promise.resolve([]),
+        prof && prof.profileStatus !== 'Suspended' ? availabilityApi.getRules() : Promise.resolve([]),
         marketplaceApi.getMyJobs(1, 50, '', 'provider'),
         marketplaceApi.getMyInspections(1, 50, '', 'provider'),
       ]);
@@ -138,6 +164,11 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
           ? rawInsp
           : rawInsp.filter((si) => Number(si.providerUserId) === currentUserId);
       setInspections(providerOnlyInsp);
+      setFinalOfferInsp((prev) => {
+        if (!prev) return null;
+        const latest = providerOnlyInsp.find((si) => si.inspectionId === prev.inspectionId);
+        return latest && canSendFinalOfferForInspection(latest) ? latest : null;
+      });
 
       if (!draft) {
         const [dash, reqInbox] = await Promise.all([
@@ -474,7 +505,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
   const activeArc = (activePct / 100) * arcLen;
 
   const renderInspectionsSection = () => (
-    <div className="av-card p-4 mb-4">
+    <div className="av-card p-4 mb-4 overflow-hidden min-w-0">
       <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <div>
           <h2 className="h6 fw-bold mb-0">Inspections</h2>
@@ -571,7 +602,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                       Cancel
                     </button>
                   )}
-                  {si.status === 'Completed' && !si.hasLiveFinalOffer && (
+                  {canSendFinalOfferForInspection(si) && (
                     <button
                       type="button"
                       onClick={() => openFinalOfferForm(si)}
@@ -581,11 +612,14 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                       Send Final Job Offer
                     </button>
                   )}
-                  {si.status === 'Completed' && si.hasLiveFinalOffer && (
-                    <span className="av-tag av-tag-aubergine" style={{ fontSize: '0.72rem' }}>
-                      Final offer sent
-                    </span>
-                  )}
+                  {!canSendFinalOfferForInspection(si) && (() => {
+                    const badge = getFinalJobBadgeForInspection(si);
+                    return badge ? (
+                      <span className={`av-tag ${badge.cls}`} style={{ fontSize: '0.72rem' }}>
+                        {badge.label}
+                      </span>
+                    ) : null;
+                  })()}
                 </div>
 
                 {cancelInspId === sid && (
@@ -823,9 +857,9 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                 </div>
 
                 <div className="col-lg-4 min-w-0">
-                  <div className="av-card p-4 h-100 d-flex flex-column min-w-0">
+                  <div className="av-card p-4 h-100 d-flex flex-column min-w-0 overflow-hidden">
                     <div className="d-flex align-items-center justify-content-between gap-2 mb-3">
-                      <h2 className="h6 fw-bold mb-0" style={{ color: 'var(--av-dark)' }}>
+                      <h2 className="h6 fw-bold mb-0 min-w-0 text-truncate" style={{ color: 'var(--av-dark)' }}>
                         Incoming Requests
                       </h2>
                       <Link to="/provider/requests" className="small text-decoration-none fw-semibold flex-shrink-0" style={{ color: 'var(--av-aubergine)', fontSize: '0.76rem' }}>
@@ -839,12 +873,19 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                       <div className="d-flex flex-column gap-3 my-auto min-w-0">
                         {inbox.slice(0, 3).map((r) => {
                           const rid = r.requestId || r.id;
+                          const matchedInsp = r.completedInspectionId
+                            ? inspections.find((si) => si.inspectionId === r.completedInspectionId)
+                            : null;
+                          const allowFinalOffer = canSendFinalOfferForRequest(r, matchedInsp);
+                          const finalBadge = matchedInsp ? getFinalJobBadgeForInspection(matchedInsp) : null;
                           return (
                             <div key={rid} className="pb-2 border-bottom min-w-0" style={{ borderColor: 'var(--av-border)' }}>
                               <div className="d-flex justify-content-between align-items-start gap-2 min-w-0">
                                 <div className="min-w-0 flex-grow-1">
-                                  <div className="fw-semibold small text-dark text-truncate">{r.description}</div>
-                                  <div className="text-muted text-truncate" style={{ fontSize: '0.74rem' }}>
+                                  <div className="fw-semibold small text-dark text-truncate" title={r.description}>
+                                    {r.description}
+                                  </div>
+                                  <div className="text-muted text-truncate" style={{ fontSize: '0.74rem' }} title={r.locationLabel || 'Customer request'}>
                                     {r.locationLabel || 'Customer request'}
                                   </div>
                                 </div>
@@ -852,7 +893,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                                   {r.status}
                                 </span>
                               </div>
-                              {r.status === 'Open' && !r.activeInspectionId && !r.completedInspectionId && !r.activeOfferId && (
+                              {r.status === 'Open' && !r.activeInspectionId && !r.completedInspectionId && !r.activeOfferId && !r.jobId && (
                                 <div className="d-flex flex-wrap gap-3 mt-1">
                                   <button
                                     type="button"
@@ -881,18 +922,24 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                                   Inspection #{r.activeInspectionId} ({r.activeInspectionStatus})
                                 </div>
                               )}
-                              {r.completedInspectionId && !r.activeOfferId && (
+                              {allowFinalOffer && (
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const inspObj = inspections.find((si) => si.inspectionId === r.completedInspectionId);
-                                    if (inspObj) openFinalOfferForm(inspObj);
+                                    if (matchedInsp) openFinalOfferForm(matchedInsp);
                                   }}
                                   className="btn btn-link p-0 small fw-semibold text-decoration-none mt-1"
                                   style={{ color: 'var(--av-aubergine)', fontSize: '0.76rem' }}
                                 >
                                   Send Final Job Offer &rarr;
                                 </button>
+                              )}
+                              {!allowFinalOffer && finalBadge && (
+                                <div className="mt-1">
+                                  <span className={`av-tag ${finalBadge.cls}`} style={{ fontSize: '0.68rem' }}>
+                                    {finalBadge.label}
+                                  </span>
+                                </div>
                               )}
                             </div>
                           );
@@ -903,7 +950,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                 </div>
 
                 <div className="col-lg-3">
-                  <div className="av-card-wavy p-4 h-100 d-flex flex-column justify-content-between">
+                  <div className="av-card-wavy p-4 h-100 d-flex flex-column justify-content-between min-w-0 overflow-hidden">
                     <div>
                       <div className="small fw-semibold mb-1" style={{ color: '#A7E8BE', fontSize: '0.72rem' }}>
                         Profile Status
@@ -958,7 +1005,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                 </div>
               </div>
 
-              <div className="av-card p-4 mb-4 min-w-0">
+              <div className="av-card p-4 mb-4 min-w-0 overflow-hidden">
                 <h2 className="h6 fw-bold mb-3">All incoming requests</h2>
                 {inbox.length === 0 ? (
                   <EmptyState title="Inbox empty" description="No customer requests have arrived yet." />
@@ -966,8 +1013,13 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                   <div className="d-flex flex-column gap-3 min-w-0">
                     {inbox.map((r) => {
                       const rid = r.requestId || r.id;
+                      const matchedInsp = r.completedInspectionId
+                        ? inspections.find((si) => si.inspectionId === r.completedInspectionId)
+                        : null;
+                      const allowFinalOffer = canSendFinalOfferForRequest(r, matchedInsp);
+                      const finalBadge = matchedInsp ? getFinalJobBadgeForInspection(matchedInsp) : null;
                       return (
-                        <div key={rid} className="p-3 rounded-3 border min-w-0" style={{ borderColor: 'var(--av-border)' }}>
+                        <div key={rid} className="p-3 rounded-3 border min-w-0 overflow-hidden" style={{ borderColor: 'var(--av-border)' }}>
                           <div className="d-flex flex-wrap flex-sm-nowrap justify-content-between align-items-start gap-2 min-w-0">
                             <div className="min-w-0 flex-grow-1">
                               <div className="fw-bold av-wrap-anywhere">{r.description}</div>
@@ -978,7 +1030,7 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                             <span className="av-tag av-tag-amber flex-shrink-0">{r.status}</span>
                           </div>
                           <div className="d-flex flex-wrap gap-2 mt-2 align-items-center">
-                            {r.status === 'Open' && !r.activeInspectionId && !r.completedInspectionId && !r.activeOfferId && (
+                            {r.status === 'Open' && !r.activeInspectionId && !r.completedInspectionId && !r.activeOfferId && !r.jobId && (
                               <>
                                 <button
                                   type="button"
@@ -1005,22 +1057,31 @@ export default function ProviderDashboardPage({ initialTab = 'overview' }) {
                                 Inspection #{r.activeInspectionId} &middot; {r.activeInspectionStatus}
                               </span>
                             )}
-                            {r.completedInspectionId && !r.activeOfferId && (
-                              <>
-                                <span className="av-tag av-tag-success">
-                                  Inspection #{r.completedInspectionId} Completed
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const inspObj = inspections.find((si) => si.inspectionId === r.completedInspectionId);
-                                    if (inspObj) openFinalOfferForm(inspObj);
-                                  }}
-                                  className="av-btn av-btn-aubergine av-btn-press btn-sm"
-                                >
-                                  Send Final Job Offer
-                                </button>
-                              </>
+                            {r.completedInspectionId && (
+                              <span className="av-tag av-tag-success">
+                                Inspection #{r.completedInspectionId} Completed
+                              </span>
+                            )}
+                            {allowFinalOffer && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (matchedInsp) openFinalOfferForm(matchedInsp);
+                                }}
+                                className="av-btn av-btn-aubergine av-btn-press btn-sm"
+                              >
+                                Send Final Job Offer
+                              </button>
+                            )}
+                            {!allowFinalOffer && finalBadge && (
+                              <span className={`av-tag ${finalBadge.cls}`}>
+                                {finalBadge.label}
+                              </span>
+                            )}
+                            {!allowFinalOffer && !finalBadge && r.jobStatus && (
+                              <span className={`av-tag ${r.jobStatus === 'Completed' ? 'av-tag-success' : 'av-tag-aubergine'}`}>
+                                Job {r.jobStatus}
+                              </span>
                             )}
                             {(r.status === 'Negotiating' || r.activeOfferId) && (
                               <button

@@ -158,7 +158,11 @@ public record InspectionDto(
     List<InspectionHistoryDto> History,
     int? ConversationId = null,
     string? ConversationStatus = null,
-    bool HasLiveFinalOffer = false
+    bool HasLiveFinalOffer = false,
+    string RequestStatus = "",
+    int? JobId = null,
+    string? JobStatus = null,
+    bool CanSendFinalOffer = false
 );
 
 public sealed record InspectionListItemDto(
@@ -185,7 +189,11 @@ public sealed record InspectionListItemDto(
     string? CancellationReason,
     int? ConversationId = null,
     string? ConversationStatus = null,
-    bool HasLiveFinalOffer = false
+    bool HasLiveFinalOffer = false,
+    string RequestStatus = "",
+    int? JobId = null,
+    string? JobStatus = null,
+    bool CanSendFinalOffer = false
 );
 
 public record JobHistoryDto(

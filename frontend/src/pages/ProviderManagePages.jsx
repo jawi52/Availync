@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateBanner.jsx';
 import { catalogueApi } from '../services/catalogueApi.js';
 import { providersApi } from '../services/providersApi.js';
@@ -20,13 +21,29 @@ export function ProviderListingsPage() {
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState(null);
+  const [onboardingRequired, setOnboardingRequired] = useState(false);
+  const [suspended, setSuspended] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const skillRequestRef = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setOnboardingRequired(false);
+    setSuspended(false);
     try {
+      const prof = await providersApi.getMyProfile().catch((err) => {
+        if (err?.status === 404) return null;
+        throw err;
+      });
+      if (!prof) {
+        setOnboardingRequired(true);
+        return;
+      }
+      if (prof.profileStatus === 'Suspended') {
+        setSuspended(true);
+        return;
+      }
       const [list, cats] = await Promise.all([
         providersApi.getMyListings(),
         catalogueApi.getCategories(),
@@ -171,6 +188,21 @@ export function ProviderListingsPage() {
         </div>
       )}
 
+      {!loading && onboardingRequired && (
+        <EmptyState
+          title="Complete your provider profile first"
+          description="Set up your base location and service details before creating service listings."
+          action={<Link to="/become-a-pro" className="av-btn av-btn-aubergine av-btn-press btn-sm px-4">Start provider setup</Link>}
+        />
+      )}
+      {!loading && suspended && (
+        <div className="alert alert-warning small" role="alert">
+          Your provider profile is currently suspended and service listings cannot be modified.
+        </div>
+      )}
+
+      {!onboardingRequired && !suspended && (
+      <>
       <div className="av-card p-4 mb-4">
         <div className="d-flex align-items-center justify-content-between mb-3">
           <h2 className="h6 fw-bold mb-0">{editingId ? `Edit listing #${editingId}` : 'Add service listing'}</h2>
@@ -343,6 +375,8 @@ export function ProviderListingsPage() {
           })}
         </div>
       )}
+      </>
+      )}
     </div>
   );
 }
@@ -357,12 +391,28 @@ export function ProviderPortfolioPage() {
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState(null);
+  const [onboardingRequired, setOnboardingRequired] = useState(false);
+  const [suspended, setSuspended] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setOnboardingRequired(false);
+    setSuspended(false);
     try {
+      const prof = await providersApi.getMyProfile().catch((err) => {
+        if (err?.status === 404) return null;
+        throw err;
+      });
+      if (!prof) {
+        setOnboardingRequired(true);
+        return;
+      }
+      if (prof.profileStatus === 'Suspended') {
+        setSuspended(true);
+        return;
+      }
       const list = await providersApi.getMyPortfolio();
       setItems(Array.isArray(list) ? list : []);
     } catch (err) {
@@ -451,6 +501,21 @@ export function ProviderPortfolioPage() {
         </div>
       )}
 
+      {!loading && onboardingRequired && (
+        <EmptyState
+          title="Complete your provider profile first"
+          description="Set up your provider profile before adding portfolio items."
+          action={<Link to="/become-a-pro" className="av-btn av-btn-aubergine av-btn-press btn-sm px-4">Start provider setup</Link>}
+        />
+      )}
+      {!loading && suspended && (
+        <div className="alert alert-warning small" role="alert">
+          Your provider profile is currently suspended and portfolio items cannot be modified.
+        </div>
+      )}
+
+      {!onboardingRequired && !suspended && (
+      <>
       <div className="av-card p-4 mb-4">
         <div className="d-flex align-items-center justify-content-between mb-3">
           <h2 className="h6 fw-bold mb-0">{editingId ? `Edit portfolio item #${editingId}` : 'Add portfolio item'}</h2>
@@ -548,6 +613,8 @@ export function ProviderPortfolioPage() {
             );
           })}
         </div>
+      )}
+      </>
       )}
     </div>
   );

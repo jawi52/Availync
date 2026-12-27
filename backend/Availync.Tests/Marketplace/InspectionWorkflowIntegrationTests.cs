@@ -291,6 +291,51 @@ public sealed class InspectionWorkflowIntegrationTests : IAsyncLifetime
         Assert.DoesNotContain(custNotifs.Items, n => n.RelatedEntityId == inspAsProv);
     }
 
+    [Fact]
+    public async Task FinalOfferDisallowedAfterFinalJobCompleted_AndCanSendFinalOfferIsFalse()
+    {
+        int reqId = await CreateRequestAsync(UserCustomer, _serviceProvider, "Final offer completed lifecycle");
+        var inspStart = DateTime.UtcNow.AddDays(10);
+        int inspId = await _repo.CreateInspectionAsync(new CreateInspectionCommand(
+            reqId, UserProvider, 800m, inspStart, inspStart.AddHours(1), "Site diagnostic"));
+        await _repo.AcceptInspectionAsync(inspId, UserCustomer);
+        await _repo.StartInspectionAsync(inspId, UserProvider);
+        await _repo.CompleteInspectionAsync(inspId, UserProvider);
+
+        var beforeFinalOffer = await _repo.GetInspectionDetailsAsync(inspId, UserProvider);
+        Assert.NotNull(beforeFinalOffer);
+        Assert.True(beforeFinalOffer!.CanSendFinalOffer);
+
+        var jobStart = DateTime.UtcNow.AddDays(11);
+        int finalOfferId = await _repo.CreateFinalOfferFromInspectionAsync(
+            new CreateFinalOfferFromInspectionCommand(
+                inspId, UserProvider, 5000m, true, jobStart, jobStart.AddHours(2), "Full repair"));
+
+        var afterFinalOffer = await _repo.GetInspectionDetailsAsync(inspId, UserProvider);
+        Assert.False(afterFinalOffer!.CanSendFinalOffer);
+        Assert.True(afterFinalOffer.HasLiveFinalOffer);
+
+        int jobId = await _repo.AcceptOfferAsync(finalOfferId, UserCustomer);
+        await _repo.StartJobAsync(jobId, UserProvider);
+        await _repo.CompleteJobAsync(jobId, UserProvider);
+
+        var afterJobComplete = await _repo.GetInspectionDetailsAsync(inspId, UserProvider);
+        Assert.NotNull(afterJobComplete);
+        Assert.False(afterJobComplete!.CanSendFinalOffer);
+        Assert.Equal(jobId, afterJobComplete.JobId);
+        Assert.Equal("Completed", afterJobComplete.JobStatus);
+
+        var listed = await _repo.GetMyInspectionsAsync(UserProvider, role: "provider", pageSize: 50);
+        var listItem = Assert.Single(listed.Items, i => i.InspectionId == inspId);
+        Assert.False(listItem.CanSendFinalOffer);
+        Assert.Equal("Completed", listItem.JobStatus);
+
+        await Assert.ThrowsAsync<IllegalTransitionException>(() =>
+            _repo.CreateFinalOfferFromInspectionAsync(
+                new CreateFinalOfferFromInspectionCommand(
+                    inspId, UserProvider, 4500m, false, jobStart.AddDays(1), jobStart.AddDays(1).AddHours(2), "Duplicate")));
+    }
+
     private async Task<int> CreateRequestAsync(int customerId, int providerServiceId, string description)
     {
         return await _repo.CreateRequestAsync(new CreateRequestCommand(

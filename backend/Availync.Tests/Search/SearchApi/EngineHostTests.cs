@@ -84,6 +84,43 @@ public sealed class EngineHostTests
                 8));
     }
 
+    [Fact]
+    public async Task GetIndexedProvidersAndAdminEndpointReturnLiveProjectionWithAdminPolicy()
+    {
+        var loader = new FakeProviderLoader();
+        var provider = ProviderWithName(11, "Zain Plumbing");
+        provider.RatingAvg = 4.9;
+        provider.ReviewCount = 14;
+        provider.CompletedJobs = 8;
+        provider.ClaimedExperienceYears = 6;
+        loader.Active[11] = provider;
+
+        var host = new EngineHost(
+            loader,
+            new FakeCatalogue(),
+            NullLogger<EngineHost>.Instance);
+        await host.StartAsync(CancellationToken.None);
+
+        var list = host.GetIndexedProviders();
+        var item = Assert.Single(list);
+        Assert.Equal(11, item.ProviderId);
+        Assert.Equal("Zain Plumbing", item.Name);
+        Assert.Equal(new[] { "Plumbing" }, item.CategoryNames);
+        Assert.Equal(6, item.ExperienceYears);
+        Assert.Equal(8, item.CompletedJobs);
+        Assert.Equal(4.9, item.Rating);
+
+        var method = typeof(SearchEngineAdminController).GetMethod(nameof(SearchEngineAdminController.IndexedProviders));
+        Assert.NotNull(method);
+        var authAttr = Assert.Single(method!.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
+        Assert.Equal(Availync.Api.Auth.AuthPolicies.Admin, authAttr.Policy);
+
+        var controller = new SearchEngineAdminController(host);
+        var ok = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(controller.IndexedProviders());
+        Assert.NotNull(ok.Value);
+    }
+
     private static Provider ProviderWithName(
         int id,
         string name)
